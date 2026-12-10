@@ -472,6 +472,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var subtitleFile by remember(viewModel, state.selectedLink) { mutableStateOf<File?>(null) }
     var syncJob by remember(viewModel, state.selectedLink) { mutableStateOf<Job?>(null) }
     var syncing by remember(viewModel, state.selectedLink) { mutableStateOf(false) }
+    // A copy at another speed is shown in place of the subtitle file
+    var retimedSubtitle by remember(viewModel, state.selectedLink) { mutableStateOf(false) }
     DisposableEffect(viewModel, state.selectedLink) {
         onDispose {
             subtitleJob?.cancel()
@@ -494,16 +496,44 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             syncing = true
             if (manual) subtitleNotice = tr("Syncing subtitles…")
             val found = try {
-                SubtitleSync.delayFor(link.playbackUrl(), file, engine.timeMs, engine.lengthMs)
+                SubtitleSync.timingFor(link.playbackUrl(), file, engine.timeMs, engine.lengthMs)
             } finally {
                 syncing = false
             }
+            fun seconds(ms: Long) = "${if (ms > 0) "+" else ""}${"%.1f".format(ms / 1000.0)}"
+            // Back to the file as it was when a copy at another speed was shown
+            suspend fun original() {
+                if (retimedSubtitle && engine.addSubtitleFile(file)) retimedSubtitle = false
+            }
             when {
                 found == null -> if (manual) showSubtitleNotice(tr("Could not sync these subtitles, change the delay by hand")) else subtitleNotice = null
-                kotlin.math.abs(found - engine.subtitleDelayMs) < 150 -> if (manual) showSubtitleNotice(tr("Subtitles are already in sync")) else subtitleNotice = null
+                // VLC only delays subtitles, ones made for another frame rate are rewritten at the right speed
+                found.scale != 1.0 -> {
+                    val retimed = withContext(Dispatchers.IO) { SubtitleSync.retimed(file, found) }
+                    if (engine.addSubtitleFile(retimed)) {
+                        retimedSubtitle = true
+                        engine.changeSubtitleDelay(0)
+                        showSubtitleNotice(tr("Subtitles synced, they were made for another frame rate"))
+                    } else if (manual) showSubtitleNotice(tr("Could not sync these subtitles, change the delay by hand"))
+                }
+                // Measured again a little ahead of the user every two minutes
+                found.varies -> {
+                    original()
+                    showSubtitleNotice(tr("Subtitles synced, kept in sync as the video plays"))
+                    while (true) {
+                        while (!engine.isPlaying) delay(1_000)
+                        SubtitleSync.delayAt(link.playbackUrl(), file, engine.timeMs)?.let { delay ->
+                            if (kotlin.math.abs(delay - engine.subtitleDelayMs) >= 150) engine.changeSubtitleDelay(delay)
+                        }
+                        delay(120_000)
+                    }
+                }
+                !retimedSubtitle && kotlin.math.abs(found.delayMs - engine.subtitleDelayMs) < 150 ->
+                    if (manual) showSubtitleNotice(tr("Subtitles are already in sync")) else subtitleNotice = null
                 else -> {
-                    engine.changeSubtitleDelay(found)
-                    showSubtitleNotice(tr("Subtitles synced ({0} s)", "${if (found > 0) "+" else ""}${"%.1f".format(found / 1000.0)}"))
+                    original()
+                    engine.changeSubtitleDelay(found.delayMs)
+                    showSubtitleNotice(tr("Subtitles synced ({0} s)", seconds(found.delayMs)))
                 }
             }
         }
@@ -527,6 +557,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 if (added) {
                     activeSubtitle = subtitle
                     subtitleFile = local
+                    retimedSubtitle = false
                     engine.changeSubtitleDelay(0)
                     subtitleNotice = null
                     if (AppData.settings.value.autoSyncSubtitles) syncSubtitle(manual = false)

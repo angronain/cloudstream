@@ -7,6 +7,31 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+/**
+ * ONNX Runtime ships the native library of every platform with debug symbols, 56 MB. Installers are built on the
+ * platform they are for, so only that platform's library is kept. It has none for Intel Macs, which sync subtitles
+ * with a simpler speech detector instead.
+ */
+val onnxruntime by configurations.creating { isTransitive = false }
+dependencies { onnxruntime(libs.onnxruntime) }
+val onnxPlatform = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arm = System.getProperty("os.arch") in setOf("aarch64", "arm64")
+    when {
+        "mac" in os -> if (arm) "osx-aarch64" else "osx-x64"
+        "win" in os -> "win-x64"
+        else -> if (arm) "linux-aarch64" else "linux-x64"
+    }
+}
+val onnxruntimeJar by tasks.registering(Jar::class) {
+    archiveFileName.set("onnxruntime-$onnxPlatform.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("onnxruntime"))
+    from({ zipTree(onnxruntime.singleFile) }) {
+        exclude { it.path.startsWith("ai/onnxruntime/native/") && !it.path.startsWith("ai/onnxruntime/native/$onnxPlatform") }
+        exclude("**/*.dSYM/**")
+    }
+}
+
 kotlin {
     jvm {}
     sourceSets {
@@ -37,6 +62,8 @@ kotlin {
 
             // Video playback through the system LibVLC
             implementation(libs.vlcj)
+            // Runs the Silero speech detector that syncs subtitles
+            implementation(files(onnxruntimeJar))
             // Converts Android-only (.cs3 / dex) extensions to JVM bytecode
             implementation(libs.dex2jar.translator)
         }

@@ -55,6 +55,7 @@ torrentserver = "7861970"
 tvprovider = "1.1.0"
 video = "1.0.0"
 vlcj = "4.11.0"
+onnxruntime = "1.32.0"
 workRuntimeKtx = "2.11.2"
 zipline = "1.27.0"
 composeMaterial3 = "1.12.0-alpha03"
@@ -149,6 +150,7 @@ torrentserver = { module = "com.github.recloudstream:torrentserver", version.ref
 tvprovider = { module = "androidx.tvprovider:tvprovider", version.ref = "tvprovider" }
 video = { module = "com.google.android.mediahome:video", version.ref = "video" }
 vlcj = { module = "uk.co.caprica:vlcj", version.ref = "vlcj" }
+onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntimeKtx" }
 zipline = { module = "app.cash.zipline:zipline-android", version.ref = "zipline" }
 

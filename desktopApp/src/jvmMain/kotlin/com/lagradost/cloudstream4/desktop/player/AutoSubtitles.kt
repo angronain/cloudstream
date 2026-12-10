@@ -1,5 +1,8 @@
 package com.lagradost.cloudstream4.desktop.player
 
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
@@ -9,6 +12,9 @@ import com.lagradost.cloudstream4.desktop.data.SUBTITLES_OFF
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,8 +22,11 @@ import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.sin
@@ -85,15 +94,33 @@ object SubtitleLanguage {
     }
 }
 
-/** Lines up a subtitle file with the speech of the video, like ffsubsync: the moments people speak are matched to the cues */
+/**
+ * What lines a subtitle up with the video: a delay, and a speed change when it was made for another frame rate.
+ * [varies] when the delay changes along the video, the subtitle being for a cut with other pauses or breaks.
+ */
+data class SubtitleTiming(val delayMs: Long, val scale: Double = 1.0, val varies: Boolean = false) {
+    /** Where a cue at [ms] in the subtitle file belongs in the video */
+    fun map(ms: Long): Long = (ms * scale + delayMs).toLong()
+}
+
+/**
+ * Lines up a subtitle file with the speech of the video, like ffsubsync. Three clips of the video's audio are taken
+ * across the episode, the moments people start speaking are found with the Silero speech detector, and the delay
+ * where the most lines start on speech wins, if the clips agree on it.
+ */
 object SubtitleSync {
     private const val RATE = 16_000
     private const val FRAME_MS = 10
-    private const val SAMPLE_MS = 300_000L
+    private const val CLIP_MS = 80_000L
     private const val MAX_SHIFT_MS = 60_000
+    private const val SHIFT = MAX_SHIFT_MS / FRAME_MS
+
+    /** Subtitles made for a PAL, film or NTSC release drift against the others by these factors */
+    private val scales = listOf(1.0, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25.0 / 24, 24.0 / 25)
 
     private val cueTime = Regex("""((?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3})""")
     private val assDialogue = Regex("""^Dialogue:\s*[^,]*,(\d+:\d{2}:\d{2}[.,]\d{1,3}),(\d+:\d{2}:\d{2}[.,]\d{1,3}),""", RegexOption.IGNORE_CASE)
+    private val timestamp = Regex("""(?:\d{1,3}:)?\d{1,2}:\d{2}[.,]\d{1,3}""")
 
     private fun parseTime(text: String): Long {
         val parts = text.replace(',', '.').split(':')
@@ -114,41 +141,59 @@ object SubtitleSync {
         }
     }.getOrDefault(emptyList())
 
+    /** A copy of [file] with every cue moved by [timing], for the speed changes VLC cannot do itself */
+    fun retimed(file: File, timing: SubtitleTiming): File {
+        val ass = file.extension.equals("ass", true) || file.extension.equals("ssa", true)
+        fun shift(text: String): String {
+            val ms = timing.map(parseTime(text)).coerceAtLeast(0)
+            val h = ms / 3_600_000
+            val m = ms / 60_000 % 60
+            val s = ms / 1000 % 60
+            return if (ass) "%d:%02d:%02d.%02d".format(h, m, s, ms % 1000 / 10)
+            else "%02d:%02d:%02d%s%03d".format(h, m, s, if (text.contains(',')) "," else ".", ms % 1000)
+        }
+        val lines = file.readLines().map { line ->
+            when {
+                ass && assDialogue.containsMatchIn(line) -> {
+                    var count = 0
+                    timestamp.replace(line) { if (count++ < 2) shift(it.value) else it.value }
+                }
+                !ass && line.contains("-->") -> timestamp.replace(line) { shift(it.value) }
+                else -> line
+            }
+        }
+        return File(file.parentFile, "${file.nameWithoutExtension}-synced.${file.extension}").apply { writeText(lines.joinToString("\n")) }
+    }
+
+    /** One stretch of the video's audio: how likely someone speaks in each 10 ms frame */
+    private class Clip(val startMs: Long, val speech: FloatArray)
+
     /**
-     * The delay to give [subtitle] so it follows the speech of [url], null when it cannot tell.
-     * A few minutes of audio are taken with a second, silent VLC player; it decodes faster than playback.
+     * How to line [subtitle] up with the speech of [url], null when the clips do not agree on it.
+     * The audio is taken with silent VLC players, which decode faster than playback.
      */
-    suspend fun delayFor(url: String, subtitle: File, positionMs: Long, lengthMs: Long): Long? {
+    suspend fun timingFor(url: String, subtitle: File, positionMs: Long, lengthMs: Long): SubtitleTiming? {
         val cues = cues(subtitle)
         AppLog.log("Subtitles: syncing ${cues.size} lines")
-        if (cues.size < 10) return null
-        // Where the user is, unless no lines are said there yet
-        var start = max(0, positionMs - 30_000)
-        if (cues.count { it.first in start..start + SAMPLE_MS } < 15) start = max(0, cues.first().first - 30_000)
-        val end = if (lengthMs > 0) minOf(start + SAMPLE_MS, lengthMs) else start + SAMPLE_MS
-        if (end - start < 60_000) return null
-        val wav = File(AppDirs.cacheDir, "subtitle-sync.wav")
-        try {
-            val decoded = withTimeoutOrNull(150_000) { extractAudio(url, wav, start, end) } ?: false
-            if (!decoded || !wav.isFile) return null
-            return withContext(Dispatchers.Default) {
-                val speech = speech(readWav(wav))
-                if (speech.size < 6_000) return@withContext null
-                // Both halves of the clip must agree, one peak alone can be music or noise lining up by chance
-                val whole = bestDelay(speech, cues, start) ?: return@withContext null
-                val half = speech.size / 2
-                val first = bestDelay(speech.copyOfRange(0, half), cues, start)
-                val second = bestDelay(speech.copyOfRange(half, speech.size), cues, start + half * FRAME_MS.toLong())
-                AppLog.log("Subtitles: sync halves say $first and $second ms")
-                // Under a second is within what the speech detection gets wrong, subtitles that close are left alone
-                whole.takeIf {
-                    first != null && second != null && kotlin.math.abs(first - whole) <= 500 && kotlin.math.abs(second - whole) <= 500 &&
-                        kotlin.math.abs(whole) >= 1_200
-                } ?: 0L
-            }
-        } finally {
-            wav.delete()
+        if (cues.size < 20) return null
+        // Spread over the video, at the user's place when the length is not known
+        val starts = if (lengthMs > 8 * CLIP_MS) listOf(0.15, 0.4, 0.65, 0.85).map { (lengthMs * it).toLong() - CLIP_MS / 2 }
+        else listOf(0L, 300_000L, 600_000L).map { max(0, positionMs - 30_000) + it }
+        val clips = coroutineScope {
+            starts.mapIndexed { index, start ->
+                async {
+                    val wav = File(AppDirs.cacheDir, "subtitle-sync-$index.wav")
+                    try {
+                        val decoded = withTimeoutOrNull(120_000) { extractAudio(url, wav, start, start + CLIP_MS) } ?: false
+                        if (decoded) withContext(Dispatchers.Default) { speechOf(readWav(wav))?.let { Clip(start, it) } } else null
+                    } finally {
+                        wav.delete()
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
+        if (clips.size < 2) return null
+        return withContext(Dispatchers.Default) { bestTiming(clips, cues) }
     }
 
     private suspend fun extractAudio(url: String, out: File, startMs: Long, endMs: Long): Boolean {
@@ -175,7 +220,7 @@ object SubtitleSync {
             val wanted = 44 + (endMs - startMs) * RATE * 2 / 1000
             while (!ended.isCompleted && out.length() < wanted) delay(250)
             AppLog.log("Subtitles: took ${out.length() / (RATE * 2)}s of audio")
-            return out.length() > RATE * 2 * 60L
+            return out.length() > RATE * 2 * 30L
         } catch (t: Throwable) {
             if (t !is CancellationException) logError(t)
             throw t
@@ -212,15 +257,18 @@ object SubtitleSync {
         return ShortArray(0)
     }
 
-    /**
-     * How likely someone speaks in each 10 ms frame, centred on zero.
-     * Energy in the voice band, low rumble and music bass taken out first, compared with the quiet and loud parts of the clip.
-     */
-    private fun speech(samples: ShortArray): FloatArray {
+    /** Speech likelihood per 10 ms frame, from Silero, else from the loudness of the voice band */
+    private fun speechOf(samples: ShortArray): FloatArray? {
+        if (samples.size < RATE * 30) return null
+        return SileroVad.frames(samples, RATE, FRAME_MS) ?: voiceBandLevel(samples)
+    }
+
+    /** Loudness of the voice band, 300 Hz to 3 kHz, from 0 for the quiet parts of the clip to 1 for the loud ones */
+    private fun voiceBandLevel(samples: ShortArray): FloatArray? {
         val frame = RATE * FRAME_MS / 1000
         val frames = samples.size / frame
         val energy = FloatArray(frames)
-        // The voice band, 300 Hz to 3 kHz: two band-pass biquads one after the other
+        // Two band-pass biquads one after the other
         val w = 2 * PI * 949 / RATE
         val alpha = sin(w) / (2 * 0.35)
         val a0 = 1 + alpha
@@ -247,43 +295,216 @@ object SubtitleSync {
         val sorted = energy.sortedArray()
         val quiet = sorted[(sorted.size * 0.2).toInt()]
         val loud = sorted[(sorted.size * 0.95).toInt()]
-        if (loud - quiet < 0.5f) return FloatArray(0)
-        val score = FloatArray(frames) { ((energy[it] - quiet) / (loud - quiet)).coerceIn(0f, 1f) }
-        val mean = score.average().toFloat()
-        for (i in score.indices) score[i] -= mean
-        return score
+        if (loud - quiet < 0.5f) return null
+        return FloatArray(frames) { ((energy[it] - quiet) / (loud - quiet)).coerceIn(0f, 1f) }
     }
 
-    /** Tries every delay up to a minute either way and keeps the one where cues fall on speech the most */
-    private fun bestDelay(speech: FloatArray, cues: List<LongRange>, startMs: Long): Long? {
-        val frames = speech.size
-        val shift = MAX_SHIFT_MS / FRAME_MS
-        // Cue coverage around the clip, wide enough for every delay tried
-        val span = frames + 2 * shift
-        val shown = FloatArray(span)
-        val firstMs = startMs - MAX_SHIFT_MS
+    /** Where in a clip [speech] lines up best with [cues] slowed down by [scale]: the delay and how much it stands out */
+    private fun align(clip: Clip, cues: List<LongRange>, scale: Double): Pair<Long, Double> {
+        val n = clip.speech.size
+        // Speaking or not, and the moments speech starts
+        val talking = DoubleArray(n) { if (clip.speech[it] > 0.5f) 1.0 else -1.0 }
+        val smooth = DoubleArray(n) { i -> (max(0, i - 2)..minOf(n - 1, i + 2)).sumOf { clip.speech[it].toDouble() } / 5 }
+        val onsets = DoubleArray(n) { i -> if (i == 0) 0.0 else max(0.0, smooth[i] - smooth[i - 1]) }
+        center(talking)
+        center(onsets)
+        // Cue coverage and cue starts around the clip, wide enough for every delay tried
+        val span = n + 2 * SHIFT
+        val shown = DoubleArray(span)
+        val starts = DoubleArray(span)
+        val firstMs = clip.startMs - MAX_SHIFT_MS
         for (cue in cues) {
-            val from = ((cue.first - firstMs) / FRAME_MS).toInt().coerceIn(0, span)
-            val to = ((cue.last - firstMs) / FRAME_MS).toInt().coerceIn(0, span)
-            for (i in from until to) shown[i] = 1f
+            val from = ((cue.first * scale - firstMs) / FRAME_MS).toInt()
+            val to = ((cue.last * scale - firstMs) / FRAME_MS).toInt()
+            if (to < 0 || from >= span) continue
+            for (i in max(0, from) until minOf(span, to)) shown[i] = 1.0
+            for (i in max(0, from - 10) until minOf(span, from + 10)) starts[i] = 1.0
         }
-        if (shown.count { it > 0 } < 300) return null
-        val scores = FloatArray(2 * shift + 1)
-        // A delay d shows the cue that starts at t at t + d, so frame i of the clip shows coverage at i - d
-        for (k in scores.indices) {
-            val d = k - shift
-            var sum = 0f
-            val base = shift - d
-            for (i in 0 until frames) sum += speech[i] * shown[base + i]
-            scores[k] = sum
+        // A delay d shows the cue that starts at t at t + d, so frame i of the clip meets the cues at i - d
+        val combined = standardized(correlate(shown, talking)).also { other ->
+            val second = standardized(correlate(starts, onsets))
+            for (k in other.indices) other[k] += second[k]
         }
-        val best = scores.indices.maxBy { scores[it] }
-        val mean = scores.average()
-        val deviation = sqrt(scores.sumOf { (it - mean) * (it - mean) } / scores.size)
-        val confidence = if (deviation > 0) (scores[best] - mean) / deviation else 0.0
-        val delay = (best - shift).toLong() * FRAME_MS
-        AppLog.log("Subtitles: sync found ${delay}ms, confidence ${"%.1f".format(confidence)}")
-        // A peak that barely stands out is a guess, the subtitle is left as it is
-        return if (confidence >= 3.5) delay else null
+        val best = combined.indices.maxBy { combined[it] }
+        val confidence = standardized(combined)[best]
+        return (SHIFT - best).toLong() * FRAME_MS to confidence
+    }
+
+    private fun center(values: DoubleArray) {
+        val mean = values.average()
+        for (i in values.indices) values[i] -= mean
+    }
+
+    private fun standardized(values: DoubleArray): DoubleArray {
+        val mean = values.average()
+        val deviation = sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size).takeIf { it > 0 } ?: 1.0
+        return DoubleArray(values.size) { (values[it] - mean) / deviation }
+    }
+
+    /** result[k] = sum of wide[k + i] * narrow[i], for every k where narrow fits in wide, through an FFT */
+    private fun correlate(wide: DoubleArray, narrow: DoubleArray): DoubleArray {
+        var size = 1
+        while (size < wide.size) size = size shl 1
+        val aRe = wide.copyOf(size)
+        val aIm = DoubleArray(size)
+        val bRe = narrow.copyOf(size)
+        val bIm = DoubleArray(size)
+        fft(aRe, aIm, false)
+        fft(bRe, bIm, false)
+        for (i in 0 until size) {
+            // a times the conjugate of b
+            val re = aRe[i] * bRe[i] + aIm[i] * bIm[i]
+            val im = aIm[i] * bRe[i] - aRe[i] * bIm[i]
+            aRe[i] = re
+            aIm[i] = im
+        }
+        fft(aRe, aIm, true)
+        return DoubleArray(wide.size - narrow.size + 1) { aRe[it] / size }
+    }
+
+    private fun fft(re: DoubleArray, im: DoubleArray, inverse: Boolean) {
+        val n = re.size
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                re[i] = re[j].also { re[j] = re[i] }
+                im[i] = im[j].also { im[j] = im[i] }
+            }
+        }
+        var length = 2
+        while (length <= n) {
+            val angle = 2 * PI / length * if (inverse) 1 else -1
+            val wRe = cos(angle)
+            val wIm = sin(angle)
+            for (i in 0 until n step length) {
+                var curRe = 1.0
+                var curIm = 0.0
+                for (k in 0 until length / 2) {
+                    val uRe = re[i + k]
+                    val uIm = im[i + k]
+                    val vRe = re[i + k + length / 2] * curRe - im[i + k + length / 2] * curIm
+                    val vIm = re[i + k + length / 2] * curIm + im[i + k + length / 2] * curRe
+                    re[i + k] = uRe + vRe
+                    im[i + k] = uIm + vIm
+                    re[i + k + length / 2] = uRe - vRe
+                    im[i + k + length / 2] = uIm - vIm
+                    val next = curRe * wRe - curIm * wIm
+                    curIm = curRe * wIm + curIm * wRe
+                    curRe = next
+                }
+            }
+            length = length shl 1
+        }
+    }
+
+    /** The delay where a clip lines up, null unless it stands out and the clip's two halves find it on their own */
+    private fun checked(clip: Clip, cues: List<LongRange>, scale: Double): Pair<Long, Double>? {
+        val found = align(clip, cues, scale)
+        // Silero stands out far more than loudness does when it is right
+        if (found.second < if (SileroVad.available) 5.0 else 4.0) return null
+        val half = clip.speech.size / 2
+        val halves = listOf(
+            Clip(clip.startMs, clip.speech.copyOfRange(0, half)),
+            Clip(clip.startMs + half * FRAME_MS.toLong(), clip.speech.copyOfRange(half, clip.speech.size)),
+        )
+        return found.takeIf { halves.all { abs(align(it, cues, scale).first - found.first) <= 300 } }
+    }
+
+    /** One delay when the clips agree on it, else a frame rate that makes them agree, else a delay that varies */
+    private fun bestTiming(clips: List<Clip>, cues: List<LongRange>): SubtitleTiming? {
+        fun measure(scale: Double) = clips.mapNotNull { clip -> checked(clip, cues, scale)?.let { clip to it } }
+        fun median(values: List<Long>) = values.sorted()[values.size / 2]
+        fun agree(found: List<Pair<Clip, Pair<Long, Double>>>): Boolean {
+            val middle = median(found.map { it.second.first })
+            return found.all { abs(it.second.first - middle) <= 300 }
+        }
+        val same = measure(1.0)
+        AppLog.log("Subtitles: clips say ${same.joinToString { "${it.second.first}ms at ${it.first.startMs / 1000}s (${"%.1f".format(it.second.second)})" }}")
+        if (same.isEmpty()) return null
+        if (same.size >= 2 && agree(same)) return SubtitleTiming(median(same.map { it.second.first }))
+        scales.drop(1).firstNotNullOfOrNull { scale ->
+            measure(scale).takeIf { it.size >= 3 && agree(it) }?.let { SubtitleTiming(median(it.map { m -> m.second.first }), scale) }
+        }?.let {
+            AppLog.log("Subtitles: made for another frame rate, speed ${"%.4f".format(it.scale)}")
+            return it
+        }
+        AppLog.log("Subtitles: the delay changes along the video, following it")
+        return SubtitleTiming(median(same.map { it.second.first }), varies = true)
+    }
+
+    /** The delay just ahead of [positionMs], for subtitles whose delay changes along the video */
+    suspend fun delayAt(url: String, subtitle: File, positionMs: Long): Long? {
+        val cues = cues(subtitle)
+        val wav = File(AppDirs.cacheDir, "subtitle-follow.wav")
+        try {
+            val decoded = withTimeoutOrNull(120_000) { extractAudio(url, wav, positionMs, positionMs + CLIP_MS) } ?: false
+            if (!decoded) return null
+            return withContext(Dispatchers.Default) {
+                val speech = speechOf(readWav(wav)) ?: return@withContext null
+                checked(Clip(positionMs, speech), cues, 1.0)?.first.also { AppLog.log("Subtitles: ${it ?: "no"} delay at ${positionMs / 1000}s") }
+            }
+        } finally {
+            wav.delete()
+        }
+    }
+}
+
+/** Silero VAD, a small speech detection model run with ONNX Runtime. Not available where ONNX Runtime has no library (Intel Macs) */
+object SileroVad {
+    private const val CHUNK = 512
+    private const val CONTEXT = 64
+
+    private val session: OrtSession? by lazy {
+        try {
+            val model = SileroVad::class.java.getResourceAsStream("/silero/silero_vad.onnx")?.use { it.readBytes() } ?: return@lazy null
+            OrtEnvironment.getEnvironment().createSession(model, OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(1)
+                setInterOpNumThreads(1)
+            })
+        } catch (t: Throwable) {
+            AppLog.log("Subtitles: Silero is not available, ${t.message}")
+            null
+        }
+    }
+
+    val available: Boolean get() = session != null
+
+    /** How likely someone speaks in each frame of [frameMs], null when Silero cannot run */
+    fun frames(samples: ShortArray, rate: Int, frameMs: Int): FloatArray? {
+        val session = session ?: return null
+        val env = OrtEnvironment.getEnvironment()
+        return try {
+            val chunks = samples.size / CHUNK
+            val probabilities = FloatArray(chunks)
+            val state = FloatArray(2 * 128)
+            val input = FloatArray(CONTEXT + CHUNK)
+            OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(rate.toLong())), longArrayOf()).use { sr ->
+                for (c in 0 until chunks) {
+                    // The model looks at the end of the previous chunk too
+                    System.arraycopy(input, CHUNK, input, 0, CONTEXT)
+                    for (i in 0 until CHUNK) input[CONTEXT + i] = samples[c * CHUNK + i] / 32768f
+                    OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, (CONTEXT + CHUNK).toLong())).use { audio ->
+                        OnnxTensor.createTensor(env, FloatBuffer.wrap(state), longArrayOf(2, 1, 128)).use { stateIn ->
+                            session.run(mapOf("input" to audio, "state" to stateIn, "sr" to sr)).use { result ->
+                                probabilities[c] = (result[0] as OnnxTensor).floatBuffer.get(0)
+                                (result[1] as OnnxTensor).floatBuffer.get(state)
+                            }
+                        }
+                    }
+                }
+            }
+            // One value per frame, from the chunk the frame falls in
+            val frame = rate * frameMs / 1000
+            FloatArray(samples.size / frame) { probabilities[minOf(chunks - 1, it * frame / CHUNK)] }
+        } catch (t: Throwable) {
+            logError(t)
+            null
+        }
     }
 }
