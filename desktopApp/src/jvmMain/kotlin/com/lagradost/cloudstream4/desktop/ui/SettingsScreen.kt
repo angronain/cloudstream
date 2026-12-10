@@ -4,6 +4,12 @@ import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import com.lagradost.cloudstream4.desktop.data.SubDl
+import com.lagradost.cloudstream4.desktop.data.OpenSubtitles
+import com.lagradost.cloudstream4.desktop.data.SubtitleProvider
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -391,6 +397,16 @@ fun SettingsScreen() {
             }
         }
 
+        Section(tr("Subtitle sites")) {
+            Text(
+                tr("Subtitles are also searched on OpenSubtitles, SubSource and Addic7ed. An OpenSubtitles account allows more downloads a day, SubDL is only searched with an account."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SubtitleSiteAccount(OpenSubtitles, tr("Username"), "https://www.opensubtitles.com/en/users/sign_up")
+            SubtitleSiteAccount(SubDl, tr("Email"), "https://subdl.com/panel/register")
+        }
+
         Section(tr("Trakt")) {
             val trakt by Trakt.state.collectAsState()
             val traktMessage by Trakt.message.collectAsState()
@@ -568,4 +584,48 @@ private fun chooseFolder(window: java.awt.Frame?, title: String): File? {
         fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
     }
     return if (chooser.showOpenDialog(window) == javax.swing.JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+}
+
+/** Sign in to a subtitle site, or the account signed in and a way out */
+@Composable
+private fun SubtitleSiteAccount(site: SubtitleProvider, userLabel: String, registerUrl: String) {
+    val changed by AppData.subtitleAccountsChanged.collectAsState()
+    val account = remember(changed) { site.account }
+    val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Text(site.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    if (account != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Signed in as {0}", account.username), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = site::signOut) { Text(tr("Sign out")) }
+        }
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(user, { user = it }, label = { Text(userLabel) }, singleLine = true, modifier = Modifier.weight(1f))
+        OutlinedTextField(
+            password, { password = it }, label = { Text(tr("Password")) }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.weight(1f),
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = !busy && user.isNotBlank() && password.isNotBlank(), onClick = {
+            busy = true
+            error = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { site.signIn(user.trim(), password) }
+                    password = ""
+                } catch (t: Throwable) {
+                    error = t.message ?: tr("Could not sign in")
+                }
+                busy = false
+            }
+        }) { Text(if (busy) tr("Signing in…") else tr("Sign in")) }
+        TextButton(onClick = { openInBrowser(registerUrl) }) { Text(tr("Create an account")) }
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 }

@@ -502,6 +502,21 @@ object AppData {
         get() = store.get<TraktAccount>("trakt")
         set(value) = store.set("trakt", value)
 
+    /** Signed in subtitle site accounts by site name, kept out of backups and sync */
+    val subtitleAccounts: Map<String, SubtitleAccount>
+        get() = store.get<Map<String, SubtitleAccount>>("subtitleAccounts").orEmpty()
+
+    fun setSubtitleAccount(site: String, account: SubtitleAccount?) {
+        val next = subtitleAccounts.toMutableMap()
+        if (account == null) next.remove(site) else next[site] = account
+        store.set("subtitleAccounts", next)
+        _subtitleAccountsChanged.value++
+    }
+
+    private val _subtitleAccountsChanged = MutableStateFlow(0)
+    /** Changes whenever a subtitle site account is added or removed, for the settings screen */
+    val subtitleAccountsChanged: StateFlow<Int> = _subtitleAccountsChanged.asStateFlow()
+
     /** This computer, so it can tell its own sync file from the others' */
     val deviceId: String by lazy {
         store.get<String>("deviceId") ?: java.util.UUID.randomUUID().toString().also { store.set("deviceId", it) }

@@ -117,6 +117,15 @@ object Tmdb {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class ExternalIds(@JsonProperty("imdb_id") val imdbId: String? = null)
+
+    /** The IMDb id of [title], like tt0386676 */
+    suspend fun imdbId(title: TmdbTitle): String? {
+        val text = app.get("$HOST/${if (title.movie) "movie" else "tv"}/${title.id}/external_ids", params = mapOf("api_key" to API_KEY)).text
+        return mapper.readValue<ExternalIds>(text).imdbId?.takeIf { it.startsWith("tt") }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     private data class PersonResult(
         val id: Int,
         val name: String = "",

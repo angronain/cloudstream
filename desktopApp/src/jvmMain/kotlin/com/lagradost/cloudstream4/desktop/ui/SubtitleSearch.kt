@@ -35,7 +35,11 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream4.desktop.data.AppData
+import com.lagradost.cloudstream4.desktop.data.SubtitleProviders
+import com.lagradost.cloudstream4.desktop.data.SubtitleQuery
+import com.lagradost.cloudstream4.desktop.data.OnlineSubtitle
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
@@ -45,73 +49,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** A subtitle file on OpenSubtitles */
-data class OnlineSubtitle(val fileId: Int, val release: String, val language: String, val downloads: Int, val hearingImpaired: Boolean)
-
-/** OpenSubtitles.com, with the Android app's key. Downloads without an account are limited to a few a day */
-object OpenSubtitles {
-    private const val HOST = "https://api.opensubtitles.com/api/v1"
-    private val headers = mapOf("Api-Key" to "uyBLgFD17MgrYmA0gSXoKllMJBelOYj2", "User-Agent" to "Cloudstream3 v0.2")
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class FileInfo(@JsonProperty("file_id") val fileId: Int, @JsonProperty("file_name") val fileName: String? = null)
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class Attributes(
-        val language: String? = null,
-        val release: String? = null,
-        @JsonProperty("download_count") val downloadCount: Int = 0,
-        @JsonProperty("hearing_impaired") val hearingImpaired: Boolean = false,
-        val files: List<FileInfo> = emptyList(),
-    )
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class Item(val attributes: Attributes)
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class Results(val data: List<Item> = emptyList())
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class Download(val link: String? = null, val message: String? = null, val remaining: Int? = null)
-
-    suspend fun search(query: String, language: String, season: Int?, episode: Int?): List<OnlineSubtitle> {
-        // The api redirects unless the parameters are sorted and lowercase
-        val params = sortedMapOf(
-            "languages" to language.lowercase(),
-            "query" to query.lowercase(),
-        )
-        if (episode != null) params["episode_number"] = "$episode"
-        if (season != null) params["season_number"] = "$season"
-        val text = app.get("$HOST/subtitles", headers = headers, params = params).text
-        return mapper.readValue<Results>(text).data.mapNotNull { item ->
-            val a = item.attributes
-            val file = a.files.firstOrNull() ?: return@mapNotNull null
-            OnlineSubtitle(file.fileId, a.release ?: file.fileName ?: "", a.language ?: language, a.downloadCount, a.hearingImpaired)
-        }.sortedByDescending { it.downloads }
-    }
-
-    /** Downloads the file to the cache, an error says why it could not, usually the daily limit */
-    suspend fun download(subtitle: OnlineSubtitle): File = withContext(Dispatchers.IO) {
-        val file = File(File(AppDirs.cacheDir, "subtitles").also { it.mkdirs() }, "opensubtitles-${subtitle.fileId}.srt")
-        if (file.exists()) return@withContext file
-        val response = app.post(
-            "$HOST/download",
-            headers = headers + mapOf("Accept" to "application/json"),
-            json = mapOf("file_id" to subtitle.fileId),
-        )
-        val download = runCatching { mapper.readValue<Download>(response.text) }.getOrNull()
-        val link = download?.link ?: error(download?.message ?: tr("OpenSubtitles did not answer"))
-        file.apply { writeText(app.get(link).text) }
-    }
-}
-
-/** Search and pick a subtitle on OpenSubtitles, from the player's Subtitles menu */
+/** Search and pick a subtitle on the subtitle sites, from the player's Subtitles menu */
 @Composable
 fun SubtitleSearchPanel(
     title: String,
+    type: TvType?,
     season: Int?,
     episode: Int?,
-    onPicked: (File, String) -> Unit,
+    onPicked: (File, String, String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -122,12 +67,20 @@ fun SubtitleSearchPanel(
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
+    // Looked up once, the sites find more by IMDb id than by name
+    var imdbId by remember { mutableStateOf<String?>(null) }
+    var imdbFor by remember { mutableStateOf<String?>(null) }
+    fun subtitleQuery() = SubtitleQuery(query, language, season, episode, imdbId = imdbId)
     fun search() {
         loading = true
         message = null
         scope.launch {
             results = try {
-                OpenSubtitles.search(query, language, season, episode)
+                if (imdbFor != query) {
+                    imdbId = SubtitleProviders.imdbId(query, type)
+                    imdbFor = query
+                }
+                SubtitleProviders.search(subtitleQuery())
             } catch (t: Throwable) {
                 logError(t)
                 message = tr("Could not search: {0}", t.message)
@@ -161,14 +114,14 @@ fun SubtitleSearchPanel(
             val list = results
             if (list != null && list.isEmpty() && !loading && message == null) Text(tr("No results"))
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                items(list.orEmpty(), key = { it.fileId }) { subtitle ->
+                items(list.orEmpty(), key = { "${it.provider}:${it.id}" }) { subtitle ->
                     Column(
                         Modifier.fillMaxWidth().clickable {
                             message = null
                             loading = true
                             scope.launch {
                                 try {
-                                    onPicked(OpenSubtitles.download(subtitle), language)
+                                    onPicked(SubtitleProviders.download(subtitle, subtitleQuery()), language, subtitle.provider)
                                     onClose()
                                 } catch (t: Throwable) {
                                     logError(t)
@@ -181,8 +134,9 @@ fun SubtitleSearchPanel(
                         Text(subtitle.release, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             listOfNotNull(
+                                subtitle.provider,
                                 subtitle.language,
-                                tr("{0} downloads", subtitle.downloads),
+                                subtitle.downloads?.let { tr("{0} downloads", it) },
                                 if (subtitle.hearingImpaired) tr("Hearing impaired") else null,
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
@@ -192,7 +146,7 @@ fun SubtitleSearchPanel(
                 }
             }
             Text(
-                tr("From OpenSubtitles.com, a few downloads a day without an account."),
+                tr("From OpenSubtitles, SubSource, Addic7ed and SubDL. Accounts can be added in Settings, SubDL needs one."),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
