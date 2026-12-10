@@ -61,7 +61,9 @@ import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.data.PlayerKind
 import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
+import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.Vlc
+import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
@@ -169,6 +171,33 @@ fun SettingsScreen() {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            SwitchRow(
+                tr("Subtitles on by default"),
+                tr("Turns on subtitles in your language when a video starts, from the video, the extension or OpenSubtitles. Turning them off or picking another language in a show is remembered for that show."),
+                settings.autoSubtitles,
+            ) { on -> AppData.updateSettings { it.copy(autoSubtitles = on) } }
+            if (settings.autoSubtitles) {
+                Text(tr("Subtitle language"), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        settings.subtitleLanguage.isEmpty(),
+                        onClick = { AppData.updateSettings { it.copy(subtitleLanguage = "") } },
+                        label = { Text(tr("Same as the app ({0})", SubtitleLanguage.name(SubtitleLanguage.ofApp()))) },
+                    )
+                    subtitleLanguages.forEach { (code, name) ->
+                        FilterChip(
+                            settings.subtitleLanguage == code,
+                            onClick = { AppData.updateSettings { it.copy(subtitleLanguage = code) } },
+                            label = { Text(name) },
+                        )
+                    }
+                }
+            }
+            SwitchRow(
+                tr("Sync subtitles automatically"),
+                tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
+                settings.autoSyncSubtitles,
+            ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
             Text(tr("Seek {0} seconds with the arrow keys", settings.seekSeconds), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { seconds ->

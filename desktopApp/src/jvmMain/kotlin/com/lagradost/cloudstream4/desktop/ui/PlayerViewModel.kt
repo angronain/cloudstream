@@ -238,15 +238,30 @@ class PlayerViewModel(
         return next != null
     }
 
+    /** A subtitle found elsewhere (OpenSubtitles) is listed in the menu with the extension's */
+    fun addSubtitle(subtitle: SubtitleFile) = _state.update { s ->
+        if (s.subtitles.any { it.url == subtitle.url }) s else s.copy(subtitles = s.subtitles + subtitle)
+    }
+
     /** VLC handles local files far better than remote ones, so subtitles are downloaded first. */
     suspend fun downloadSubtitle(subtitle: SubtitleFile): File? = withContext(Dispatchers.IO) {
         try {
             if (subtitle.url.startsWith("file:")) {
                 return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }
             }
-            val response = app.get(subtitle.url, headers = subtitle.headers.orEmpty())
-            if (!response.isSuccessful) return@withContext null
-            val text = response.text.removePrefix("\uFEFF")
+            var response = app.get(subtitle.url, headers = subtitle.headers.orEmpty())
+            // Some sites only give subtitles to the page that plays the video, like the link's own requests
+            val link = _state.value.selectedLink
+            if (!response.isSuccessful && link != null && (link.headers.isNotEmpty() || link.referer.isNotBlank())) {
+                val headers = link.headers + subtitle.headers.orEmpty() +
+                    listOfNotNull(link.referer.takeIf { it.isNotBlank() }?.let { "Referer" to it }).toMap()
+                response = app.get(subtitle.url, headers = headers)
+            }
+            if (!response.isSuccessful) {
+                AppLog.log("Subtitles: download failed with HTTP ${response.code}")
+                return@withContext null
+            }
+            val text = repairMojibake(decodeSubtitle(response.okhttpResponse.body.bytes())).removePrefix("\uFEFF")
             // Providers sometimes return a successful HTTP status with an error page instead of cues.
             // Detect the format from the contents, since the URL may not have a meaningful extension.
             val extension = when {
@@ -255,7 +270,10 @@ class PlayerViewModel(
                 text.contains("[Script Info]", ignoreCase = true) &&
                     text.lineSequence().any { it.startsWith("Dialogue:", ignoreCase = true) } -> "ass"
                 !text.trimStart().startsWith("<") && subtitleTimestamp.containsMatchIn(text) -> "srt"
-                else -> return@withContext null
+                else -> {
+                    AppLog.log("Subtitles: the file has no cues, ${text.length} characters")
+                    return@withContext null
+                }
             }
             val dir = File(AppDirs.cacheDir, "subtitles").also { it.mkdirs() }
             File(dir, "${subtitle.url.hashCode()}.$extension").apply { writeText(text) }
@@ -267,6 +285,40 @@ class PlayerViewModel(
     }
 
     private companion object {
+        /** UTF-8 when the bytes are valid UTF-8, servers often say Latin-1 for it, else the Windows encoding old subtitles use */
+        fun decodeSubtitle(bytes: ByteArray): String = try {
+            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            String(bytes, charset("windows-1252"))
+        }
+
+        private val mojibake = Regex("[ÂÃâ][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2013-\u203A\u20AC\u2122]")
+        private val cp1252 = charset("windows-1252")
+
+        /**
+         * Text that was UTF-8 read as Windows-1252 and saved again, "â™ª" for "♪" and "Ã©" for "é", is turned back.
+         * Line by line, files often mix both.
+         */
+        fun repairMojibake(text: String): String {
+            if (!mojibake.containsMatchIn(text)) return text
+            return text.lines().joinToString("\n") { line ->
+                if (!mojibake.containsMatchIn(line)) return@joinToString line
+                val bytes = java.io.ByteArrayOutputStream()
+                for (char in line) {
+                    val encoded = char.toString().toByteArray(cp1252)
+                    // A character Windows-1252 cannot hold means the line was not mojibake
+                    if (encoded.size != 1 || (encoded[0] == '?'.code.toByte() && char != '?')) {
+                        if (char.code in 0x80..0xFF) bytes.write(char.code) else return@joinToString line
+                    } else bytes.write(encoded[0].toInt())
+                }
+                try {
+                    Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toByteArray())).toString()
+                } catch (_: java.nio.charset.CharacterCodingException) {
+                    line
+                }
+            }
+        }
+
         val subtitleTimestamp = Regex("""(?m)^\s*(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}""")
     }
 }

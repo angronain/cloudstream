@@ -149,6 +149,9 @@ enum class WatchList(private val english: String) {
 /** A source choice meaning every extension is searched */
 const val ALL_SOURCES = "*"
 
+/** A show's subtitle preference when the user turned them off */
+const val SUBTITLES_OFF = "off"
+
 data class Settings(
     val theme: CloudStreamThemeMode = CloudStreamThemeMode.Dark,
     val primaryColor: CloudStreamPrimaryColor = CloudStreamPrimaryColor.NORMAL,
@@ -176,6 +179,12 @@ data class Settings(
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
     val subtitleBackground: Boolean = false,
+    /** Turns on subtitles in [subtitleLanguage] when a video starts */
+    val autoSubtitles: Boolean = true,
+    /** Language code of the subtitles picked automatically, empty follows the app language */
+    val subtitleLanguage: String = "",
+    /** Lines up subtitles from another release with the video's speech */
+    val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
     val newEpisodeChecks: Boolean = true,
     /** A home row of titles like the ones the user rated, liked or watched, found on TMDB */
@@ -329,6 +338,19 @@ object AppData {
         LinkedHashMap(map).apply { this[episodeData] = Position(duration, duration) }
     }
 
+    /** Subtitle language the user picked per show, [SUBTITLES_OFF] when they turned them off */
+    private val _subtitlePreferences = MutableStateFlow(store.get("subtitlePreferences", emptyMap<String, String>()))
+
+    fun subtitlePreference(mediaUrl: String): String? = _subtitlePreferences.value[mediaUrl]
+
+    fun setSubtitlePreference(mediaUrl: String, language: String) = _subtitlePreferences.persist("subtitlePreferences") { map ->
+        val next = LinkedHashMap(map)
+        next.remove(mediaUrl)
+        next[mediaUrl] = language
+        if (next.size > 1000) next.keys.take(next.size - 1000).forEach { next.remove(it) }
+        next
+    }
+
     /** Audio track descriptions the user picked, per show url, "" holds the last one picked anywhere */
     private val _audioPreferences = MutableStateFlow(store.get("audioPreferences", emptyMap<String, String>()))
 
@@ -409,6 +431,7 @@ object AppData {
             "history" to _history,
             "positions" to _positions,
             "audioPreferences" to _audioPreferences,
+            "subtitlePreferences" to _subtitlePreferences,
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
@@ -450,6 +473,7 @@ object AppData {
         "history" to object : TypeReference<List<WatchProgress>>() {},
         "positions" to object : TypeReference<LinkedHashMap<String, Position>>() {},
         "audioPreferences" to object : TypeReference<LinkedHashMap<String, String>>() {},
+        "subtitlePreferences" to object : TypeReference<LinkedHashMap<String, String>>() {},
         "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
         "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
         "dismissedRecommendations" to object : TypeReference<Set<String>>() {},

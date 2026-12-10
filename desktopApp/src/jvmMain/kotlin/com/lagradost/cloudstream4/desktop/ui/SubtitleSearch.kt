@@ -35,8 +35,10 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
-import com.lagradost.cloudstream4.desktop.data.I18n
+import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
+import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
 import com.lagradost.cloudstream4.desktop.data.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -103,24 +105,19 @@ object OpenSubtitles {
     }
 }
 
-private val subtitleLanguages = listOf(
-    "en" to "English", "fr" to "Français", "zh-cn" to "中文", "es" to "Español", "de" to "Deutsch",
-    "it" to "Italiano", "pt-br" to "Português (BR)", "ja" to "日本語", "ko" to "한국어", "ar" to "العربية", "ru" to "Русский",
-)
-
 /** Search and pick a subtitle on OpenSubtitles, from the player's Subtitles menu */
 @Composable
 fun SubtitleSearchPanel(
     title: String,
     season: Int?,
     episode: Int?,
-    onPicked: (File) -> Unit,
+    onPicked: (File, String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(title) }
-    var language by remember { mutableStateOf(if (I18n.current == "zh") "zh-cn" else subtitleLanguages.firstOrNull { it.first == I18n.current }?.first ?: "en") }
+    var language by remember { mutableStateOf(AppData.settings.value.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }) }
     var results by remember { mutableStateOf<List<OnlineSubtitle>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -171,7 +168,7 @@ fun SubtitleSearchPanel(
                             loading = true
                             scope.launch {
                                 try {
-                                    onPicked(OpenSubtitles.download(subtitle))
+                                    onPicked(OpenSubtitles.download(subtitle), language)
                                     onClose()
                                 } catch (t: Throwable) {
                                     logError(t)
