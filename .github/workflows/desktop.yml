@@ -138,7 +138,10 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assemblePrereleaseRelease -PandroidApplicationIdSuffix=.fork --no-configuration-cache
+          # The app updates itself from this repository's releases, and needs the release's version to compare with
+          version=""
+          case "$GITHUB_REF" in refs/tags/desktop-v*) version="-PandroidVersionName=${GITHUB_REF#refs/tags/desktop-v}" ;; esac
+          ./gradlew :app:assemblePrereleaseRelease -PandroidApplicationIdSuffix=.fork -PandroidUpdateRepo=${{ github.repository }} $version --no-configuration-cache
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

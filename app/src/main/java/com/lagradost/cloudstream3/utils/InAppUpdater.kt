@@ -88,6 +88,8 @@ object InAppUpdater {
             when {
                 // No updates on debug version
                 BuildConfig.DEBUG -> Update(false, null, null, null, null)
+                // A fork updates from its own releases, never to the official app
+                BuildConfig.UPDATE_REPOSITORY.isNotBlank() -> getForkUpdate(BuildConfig.UPDATE_REPOSITORY)
                 BuildConfig.FLAVOR == "prerelease" || installPrerelease -> getPreReleaseUpdate()
                 else -> getReleaseUpdate()
             }
@@ -147,6 +149,32 @@ object InAppUpdater {
             foundVersion.groupValues[2],
             found.body,
             found.nodeId
+        )
+    }
+
+    /**
+     * The latest release of a fork, tagged like desktop-v4.8.40, with the APK among its files.
+     * Its version is compared with this app's, which the fork's build sets from the same tag.
+     */
+    private suspend fun getForkUpdate(repository: String): Update {
+        val headers = mapOf("Accept" to "application/vnd.github.v3+json")
+        val release = parseJson<GithubRelease>(
+            app.get("https://api.github.com/repos/$repository/releases/latest", headers = headers).text
+        )
+        val asset = release.assets.firstOrNull { it.name.endsWith(".apk", true) }
+            ?: return Update(false, null, null, null, null)
+        val versionRegex = Regex("""(\d+)\.(\d+)\.(\d+)""")
+        fun number(text: String) = versionRegex.find(text)?.groupValues?.let {
+            it[1].toLong() * 100_000_000 + it[2].toLong() * 10_000 + it[3].toLong()
+        }
+        val latest = number(release.tagName) ?: return Update(false, null, null, null, null)
+        val current = number(BuildConfig.VERSION_NAME) ?: 0
+        return Update(
+            latest > current,
+            asset.browserDownloadUrl,
+            versionRegex.find(release.tagName)?.value,
+            release.body,
+            release.nodeId
         )
     }
 

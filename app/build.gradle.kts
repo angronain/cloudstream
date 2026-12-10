@@ -107,13 +107,20 @@ android {
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = libs.versions.versionCode.get().toInt()
-        versionName = libs.versions.versionName.get()
+        // Forks pass the version of their release so the app can tell when a newer one is out
+        versionName = (findProperty("androidVersionName") as String?)?.takeIf { it.isNotBlank() } ?: libs.versions.versionName.get()
 
         manifestPlaceholders["target_sdk_version"] = libs.versions.targetSdk.get()
 
         // Reads local.properties
         val localProperties = gradleLocalProperties(rootDir, project.providers)
 
+        // A fork's GitHub repository (owner/name) whose releases the app updates from, empty for the official app
+        buildConfigField(
+            "String",
+            "UPDATE_REPOSITORY",
+            "\"" + ((findProperty("androidUpdateRepo") as String?) ?: "") + "\""
+        )
         buildConfigField(
             "long",
             "BUILD_DATE",
