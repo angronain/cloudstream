@@ -56,6 +56,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.newSubtitleFile
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
@@ -73,6 +74,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -133,6 +135,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
+import com.lagradost.cloudstream4.desktop.player.LinkStatus
+import com.lagradost.cloudstream4.desktop.player.ResumePlace
 import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
@@ -179,8 +183,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val scope = rememberCoroutineScope()
     // The next episode's links, loaded before this one ends so it starts right away
     var prefetched by remember { mutableStateOf<PlayerViewModel?>(null) }
+    val expected = remember(route) { expectedLength(route.media, playable) }
     val viewModel = remember(route) {
-        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url)
+        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url, expected)
     }
     val state by viewModel.state.collectAsState()
     LaunchedEffect(viewModel) { viewModel.loadLinksOnce() }
@@ -221,8 +226,35 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
 
+    // The link and episode the engine's clock belongs to, it is kept between episodes and links
+    var engineEpisode by remember { mutableStateOf<String?>(null) }
+    var playing by remember { mutableStateOf<ExtractorLink?>(null) }
+    var startedAtMs by remember { mutableStateOf(0L) }
+
+    /** If the engine plays the movie or episode itself, and not a short clip a host shows in place of a removed video */
+    fun isReal(): Boolean = engine.lengthMs > 0 && engineEpisode == playable.data &&
+        playing?.let { !viewModel.isTooShort(it, engine.lengthMs) } == true
+
+    // Where the user is, whatever the links tried on the way do
+    val place = remember(playable.data) {
+        val stored = AppData.positions.value[playable.data]?.takeIf { it.fraction < 0.95f && !expected.isTooShort(it.durationMs) }
+        ResumePlace(stored?.positionMs ?: 0L)
+    }
+
+    /** Streams that never say their length count once they played for longer than a placeholder lasts */
+    fun followsVideo(): Boolean = isReal() ||
+        (engine.lengthMs <= 0 && engineEpisode == playable.data && engine.timeMs - startedAtMs > 60_000)
+    LaunchedEffect(place) {
+        snapshotFlow { engine.timeMs }.collect { if (followsVideo()) place.watched(it) }
+    }
+    val currentOnSeek by rememberUpdatedState { ms: Long -> if (followsVideo()) place.sought(ms) }
+    DisposableEffect(engine) {
+        engine.onSeek = { currentOnSeek(it) }
+        onDispose { engine.onSeek = null }
+    }
+
     fun saveProgress() {
-        if (engine.lengthMs <= 0) return
+        if (!isReal()) return
         AppData.saveProgress(
             WatchProgress(
                 media = route.media,
@@ -230,16 +262,14 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 episodeData = playable.data,
                 season = playable.season,
                 episode = playable.episode,
-                positionMs = engine.timeMs,
+                positionMs = place.positionMs.coerceAtMost(engine.lengthMs),
                 durationMs = engine.lengthMs,
             ),
             // Downloads are found again without a source
-            source = state.selectedLink?.takeUnless { it.url.startsWith("file:") }?.let(SavedSource::from),
+            source = playing?.takeUnless { it.url.startsWith("file:") }?.let(SavedSource::from),
         )
     }
 
-    // The engine is kept between episodes, its current time only carries over when switching sources
-    var engineEpisode by remember { mutableStateOf<String?>(null) }
     // The previous episode stops while the next one's links load, instead of playing on under them
     LaunchedEffect(viewModel) {
         if (viewModel.state.value.selectedLink == null && engineEpisode != null) engine.stop()
@@ -247,10 +277,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
         val link = state.selectedLink ?: return@LaunchedEffect
-        val resume = AppData.positions.value[playable.data]?.takeIf { it.fraction < 0.95f }?.positionMs ?: 0L
-        val sameEpisode = engineEpisode == playable.data
         engineEpisode = playable.data
-        engine.play(link.playbackUrl(), if (sameEpisode && engine.timeMs > 0) engine.timeMs else resume)
+        playing = link
+        startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
+        engine.play(link.playbackUrl(), startedAtMs)
         link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
     }
 
@@ -265,10 +295,12 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     // A source that fails moves on to the next one, saying so for a few seconds
     var sourceNotice by remember { mutableStateOf<String?>(null) }
-    fun fallBack() {
+    fun fallBack(placeholderMs: Long? = null) {
         val failed = viewModel.state.value.selectedLink?.label() ?: return
-        if (!viewModel.nextLink()) return
+        if (!viewModel.nextLink(placeholderMs)) return
         val next = viewModel.state.value.selectedLink?.label()
+        // Nothing replaces it yet, a placeholder or a stalled stream would go on under the loading text
+        if (next == null) engine.stop()
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
         scope.launch {
             delay(6_000)
@@ -277,6 +309,19 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     LaunchedEffect(engine.hasError) {
         if (engine.hasError) fallBack()
+    }
+    val real = isReal()
+    val knowsVideo = engine.lengthMs > 0 && engineEpisode == playable.data && playing === state.selectedLink
+    // Short videos the user picked, or the best there is, play too, but nothing is saved from them
+    val accepted = knowsVideo && (real || playing?.url in state.trusted)
+    LaunchedEffect(playing, if (knowsVideo && !accepted) engine.lengthMs else 0L) {
+        if (!knowsVideo || accepted) return@LaunchedEffect
+        // VLC may still correct the length it first gives
+        delay(300)
+        fallBack(engine.lengthMs)
+    }
+    LaunchedEffect(viewModel, playing, real) {
+        if (real) viewModel.settled()
     }
     // A stalled stream never reports an error, it just buffers forever: move on when the time stops advancing
     LaunchedEffect(state.selectedLink) {
@@ -298,36 +343,36 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             } else {
                 stalledSeconds++
             }
-            if (stalledSeconds >= if (started) STALL_MID_PLAYBACK_SECONDS else STALL_START_SECONDS) {
+            if (stalledSeconds >= if (started) STALL_MID_PLAYBACK_SECONDS else viewModel.startPatienceSeconds()) {
                 fallBack()
                 break
             }
         }
     }
-    val nearEnd = hasNext && engine.lengthMs > 0 && engine.lengthMs - engine.timeMs < PREFETCH_MS
+    val nearEnd = hasNext && real && engine.lengthMs - engine.timeMs < PREFETCH_MS
     LaunchedEffect(nearEnd) {
         if (!nearEnd) return@LaunchedEffect
         val next = route.playlist[route.index + 1]
         if (prefetched?.data != next.data) {
             // Saved first, so the next episode prefers the source playing now
             saveProgress()
-            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url).also { it.loadLinksOnce() }
+            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce() }
         }
     }
 
     // Intro and credits of anime episodes, once the length is known since AniSkip matches times to it
     var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
-    val knowsLength = engine.lengthMs > 0
-    LaunchedEffect(route, knowsLength) {
+    LaunchedEffect(route, real) {
         val malId = playable.malId ?: return@LaunchedEffect
         val episode = playable.episode ?: return@LaunchedEffect
-        if (knowsLength) skipStamps = withContext(Dispatchers.IO) { AniSkip.stamps(malId, episode, engine.lengthMs) }
+        if (real) skipStamps = withContext(Dispatchers.IO) { AniSkip.stamps(malId, episode, engine.lengthMs) }
     }
 
     // Cancelling the next episode card keeps the player on this episode when it ends
     var nextCancelled by remember(route) { mutableStateOf(false) }
     LaunchedEffect(engine.hasFinished) {
-        if (engine.hasFinished) {
+        // The end of a placeholder is not the end of the episode
+        if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
             if (hasNext && !nextCancelled) playNext()
         }
@@ -409,12 +454,18 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     // Trakt marks the episode or movie as watched when playback stops past 80%
     fun traktProgress() = if (engine.lengthMs > 0) engine.timeMs.toFloat() / engine.lengthMs else 0f
-    LaunchedEffect(playable, engine.isPlaying, engine.lengthMs > 0) {
-        if (engine.lengthMs <= 0) return@LaunchedEffect
+    // Where Trakt was last told the user is, null if it heard nothing of this episode
+    var scrobbledProgress by remember(playable) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(playable, engine.isPlaying, real) {
+        if (!real) return@LaunchedEffect
+        scrobbledProgress = traktProgress()
         Trakt.scrobble(if (engine.isPlaying) "start" else "pause", route.media, playable.season, playable.episode, traktProgress())
     }
     DisposableEffect(playable) {
-        onDispose { Trakt.scrobble("stop", route.media, playable.season, playable.episode, traktProgress()) }
+        onDispose {
+            val progress = if (isReal()) traktProgress() else scrobbledProgress
+            if (progress != null) Trakt.scrobble("stop", route.media, playable.season, playable.episode, progress)
+        }
     }
 
     if (!inPip) {
@@ -598,8 +649,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     // Subtitles in the user's language once the video plays: the video's own, else the extension's, else the subtitle sites
     var subtitlesChosen by remember(viewModel, state.selectedLink) { mutableStateOf(false) }
-    LaunchedEffect(viewModel, state.selectedLink, state.subtitles, engine.subtitleTracks, engine.lengthMs > 0, state.isLoadingLinks) {
-        if (subtitlesChosen || state.selectedLink == null || engine.lengthMs <= 0) return@LaunchedEffect
+    LaunchedEffect(viewModel, state.selectedLink, state.subtitles, engine.subtitleTracks, accepted, state.isLoadingLinks) {
+        if (subtitlesChosen || state.selectedLink == null || !accepted) return@LaunchedEffect
         if (activeSubtitle != null || subtitleJob?.isActive == true) {
             subtitlesChosen = true
             return@LaunchedEffect
@@ -850,7 +901,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
 
         val remainingMs = engine.lengthMs - engine.timeMs
-        val showNextUp = hasNext && !nextCancelled && engine.lengthMs > NEXT_UP_MS * 4 && remainingMs in 1..NEXT_UP_MS
+        val showNextUp = hasNext && !nextCancelled && real && engine.lengthMs > NEXT_UP_MS * 4 && remainingMs in 1..NEXT_UP_MS
         skipStamps.firstOrNull { engine.timeMs in it.startMs until it.endMs - 1_000 }?.let { stamp ->
             // Above the next episode card when both show
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = if (showNextUp) 300.dp else 140.dp)) {
@@ -965,7 +1016,14 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             if (state.isLoadingLinks) DropdownMenuItem(text = { Text(tr("Still loading links...")) }, onClick = {}, enabled = false)
                             state.links.forEach { link ->
                                 DropdownMenuItem(
-                                    text = { Text(link.label(), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null) },
+                                    text = {
+                                        // Dead ones can still be picked, some hosts refuse the check and play anyway
+                                        val dead = state.health[link.url]?.status == LinkStatus.Dead && link != state.selectedLink
+                                        Text(
+                                            link.label(), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null,
+                                            color = if (dead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f) else Color.Unspecified,
+                                        )
+                                    },
                                     onClick = {
                                         close()
                                         viewModel.selectLink(link)
@@ -1130,8 +1188,6 @@ fun VideoFrame(frame: ImageBitmap, aspect: Float?) {
     )
 }
 
-/** Seconds without progress before giving up on a source that never starts */
-private const val STALL_START_SECONDS = 20
 /** Seconds without progress once playing, longer since streams can briefly rebuffer */
 private const val STALL_MID_PLAYBACK_SECONDS = 30
 
@@ -1300,8 +1356,17 @@ private fun ExternalPlayerScreen(
         }
     }
 
-    LaunchedEffect(state.isLoadingLinks) {
-        if (!state.isLoadingLinks && launched == null) state.links.firstOrNull()?.let(::launch)
+    // The link remembered from last time may have expired, which another app would not tell, so only a new one is opened
+    val newLink = state.selectedLink?.takeIf { selected -> state.links.any { it.url == selected.url } }
+    var opening by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isLoadingLinks, newLink) {
+        if (launched != null || opening) return@LaunchedEffect
+        val link = newLink ?: if (state.isLoadingLinks || state.selectedLink == null) null else viewModel.bestLink()
+        if (link != null) {
+            opening = true
+            viewModel.settled()
+            launch(link)
+        }
     }
 
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

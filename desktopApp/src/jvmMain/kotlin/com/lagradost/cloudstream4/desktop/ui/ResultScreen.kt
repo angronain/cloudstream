@@ -148,9 +148,13 @@ private suspend fun load(media: MediaEntry): ResultState {
 private fun LoadResponse.playlist(episodes: List<Episode>): List<Playable> {
     val malId = if (this is AnimeLoadResponse) getMalId()?.toIntOrNull() else null
     return episodes.mapIndexed { i, episode ->
-        Playable(episode.data, "$name · ${episode.label(i)}", episode.season, episode.episode, episode.posterUrl, malId)
+        Playable(episode.data, "$name · ${episode.label(i)}", episode.season, episode.episode, episode.posterUrl, malId,
+            runtimeMs = episode.runTime?.let { it * 1000L } ?: runtimeMs())
     }
 }
+
+/** [LoadResponse.duration] is in minutes, of an episode for shows */
+private fun LoadResponse.runtimeMs(): Long? = duration?.takeIf { it > 0 }?.let { it * 60_000L }
 
 /** Episodes this far in count as watched, the next one is played instead */
 private const val WATCHED_FRACTION = 0.9f
@@ -339,7 +343,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                     if (positions[movieData]?.positionMs?.let { it > 0 } == true) tr("Resume") else tr("Play"),
                                     Res.drawable.play, false,
                                 ) {
-                                    navigator.push(Route.Player(entry, listOf(Playable(movieData, response.name, posterUrl = response.posterUrl)), 0))
+                                    navigator.push(Route.Player(entry, listOf(Playable(movieData, response.name, posterUrl = response.posterUrl, runtimeMs = response.runtimeMs())), 0))
                                 }
 
                                 response is TorrentLoadResponse -> PrimaryPill(tr("Open in torrent client"), Res.drawable.open_in_new, false) {

@@ -165,6 +165,8 @@ data class Settings(
     /** The provider shown on the home page */
     val homeProvider: String? = null,
     val seekSeconds: Int = 10,
+    /** Sources above this height are only played when nothing else works, 0 is no limit */
+    val maxQuality: Int = 0,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     val checkForUpdates: Boolean = true,

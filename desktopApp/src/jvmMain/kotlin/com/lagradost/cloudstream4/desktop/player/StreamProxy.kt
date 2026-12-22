@@ -57,6 +57,13 @@ object StreamProxy {
      * @return a localhost url that serves [url] with [headers] applied. [referer] is folded into the headers.
      */
     fun proxy(url: String, headers: Map<String, String>, referer: String?): String {
+        val session = UUID.randomUUID().toString()
+        sessions[session] = requestHeaders(headers, referer)
+        return urlFor(session, url)
+    }
+
+    /** Every header sent for a link with [headers] and [referer] */
+    fun requestHeaders(headers: Map<String, String>, referer: String?): Map<String, String> {
         val all = LinkedHashMap<String, String>()
         all["User-Agent"] = USER_AGENT
         if (!referer.isNullOrBlank()) all["Referer"] = referer
@@ -65,9 +72,7 @@ object StreamProxy {
             all.keys.firstOrNull { it.equals(key, ignoreCase = true) }?.let { all.remove(it) }
             all[key] = value
         }
-        val session = UUID.randomUUID().toString()
-        sessions[session] = all
-        return urlFor(session, url)
+        return all
     }
 
     private fun urlFor(session: String, target: String): String =

@@ -28,6 +28,8 @@ data class Playable(
     val posterUrl: String? = null,
     /** MyAnimeList id of the anime, used to find its intro and credits */
     val malId: Int? = null,
+    /** How long the extension says it is, tells the real video from a placeholder */
+    val runtimeMs: Long? = null,
 )
 
 sealed interface Route {

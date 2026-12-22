@@ -170,6 +170,17 @@ class VlcEngine(factory: MediaPlayerFactory) {
     @Volatile
     var renderFrames = true
 
+    /**
+     * Counts the videos played. What VLC still says about the previous one while it is being replaced must not
+     * reach the new one: its clock, its length, or the error that made the app move on.
+     */
+    private var requestedVideo = 0
+    @Volatile
+    private var openedVideo = 0
+
+    /** Called when the user moves to another place in the video */
+    var onSeek: ((Long) -> Unit)? = null
+
     private val player: EmbeddedMediaPlayer = factory.mediaPlayers().newEmbeddedMediaPlayer()
 
     init {
@@ -235,28 +246,28 @@ class VlcEngine(factory: MediaPlayerFactory) {
         AppLog.log("Player: video output ready")
         player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer: MediaPlayer) {
-                ui {
+                ofVideo {
                     isPlaying = true
                     isBuffering = false
                 }
                 if (!aspectFromTrack) refreshAspect()
             }
 
-            override fun paused(mediaPlayer: MediaPlayer) = ui { isPlaying = false }
-            override fun stopped(mediaPlayer: MediaPlayer) = ui { isPlaying = false }
-            override fun finished(mediaPlayer: MediaPlayer) = ui {
+            override fun paused(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
+            override fun stopped(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
+            override fun finished(mediaPlayer: MediaPlayer) = ofVideo {
                 isPlaying = false
                 hasFinished = true
             }
 
             override fun error(mediaPlayer: MediaPlayer) {
                 AppLog.log("Player: VLC could not play this link")
-                ui { hasError = true }
+                ofVideo { hasError = true }
             }
             override fun videoOutput(mediaPlayer: MediaPlayer, newCount: Int) = refreshAspect()
-            override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) = ui { isBuffering = newCache < 100f }
-            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) = ui { timeMs = newTime }
-            override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ui { lengthMs = newLength }
+            override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) = ofVideo { isBuffering = newCache < 100f }
+            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) = ofVideo { timeMs = newTime }
+            override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ofVideo { lengthMs = newLength }
             override fun elementaryStreamAdded(
                 mediaPlayer: MediaPlayer,
                 type: uk.co.caprica.vlcj.media.TrackType,
@@ -272,6 +283,12 @@ class VlcEngine(factory: MediaPlayerFactory) {
     }
 
     private fun ui(block: () -> Unit) = SwingUtilities.invokeLater(block)
+
+    /** [ui] for what VLC says about a video, dropped if another one was asked for since */
+    private fun ofVideo(block: () -> Unit) {
+        val video = openedVideo
+        ui { if (video == requestedVideo) block() }
+    }
 
     /**
      * Runs a LibVLC call on vlcj's own thread, in order. Calls like play() or setTime() can wait until a
@@ -343,8 +360,10 @@ class VlcEngine(factory: MediaPlayerFactory) {
     fun play(url: String, startMs: Long = 0) {
         // Only the kind of link and its host, links often carry personal tokens
         AppLog.log("Player: playing ${runCatching { java.net.URI(url).let { "${it.scheme}://${it.host ?: ""}" } }.getOrDefault("?")} from ${startMs / 1000}s")
+        val video = ++requestedVideo
         hasError = false
         hasFinished = false
+        isPlaying = false
         isBuffering = true
         timeMs = startMs
         lengthMs = 0
@@ -361,7 +380,10 @@ class VlcEngine(factory: MediaPlayerFactory) {
         val volume = volume
         val rate = rate
         vlc {
-            player.media().play(url, *options)
+            // Preparing closes the previous video, everything VLC says from then on is about this one
+            player.media().prepare(url, *options)
+            openedVideo = video
+            player.controls().play()
             player.audio().setVolume(volume)
             if (rate != 1f) player.controls().setRate(rate)
         }
@@ -370,6 +392,7 @@ class VlcEngine(factory: MediaPlayerFactory) {
     fun togglePause() {
         if (hasFinished) {
             hasFinished = false
+            onSeek?.invoke(0)
             vlc {
                 player.controls().setTime(0)
                 player.controls().play()
@@ -384,6 +407,7 @@ class VlcEngine(factory: MediaPlayerFactory) {
     fun seekTo(ms: Long) {
         val clamped = if (lengthMs > 0) ms.coerceIn(0, lengthMs) else ms.coerceAtLeast(0)
         timeMs = clamped
+        onSeek?.invoke(clamped)
         vlc { player.controls().setTime(clamped) }
     }
 

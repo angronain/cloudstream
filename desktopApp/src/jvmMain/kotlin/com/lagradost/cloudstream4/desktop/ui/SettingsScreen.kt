@@ -204,6 +204,18 @@ fun SettingsScreen() {
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
                 settings.autoSyncSubtitles,
             ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
+            Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 2160, 1080, 720, 480).forEach { quality ->
+                    FilterChip(settings.maxQuality == quality, { AppData.updateSettings { it.copy(maxQuality = quality) } },
+                        label = { Text(if (quality == 0) tr("No limit") else if (quality == 2160) "4K" else "${quality}p") })
+                }
+            }
+            Text(
+                tr("Sources above it are only used when nothing else works"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(tr("Seek {0} seconds with the arrow keys", settings.seekSeconds), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { seconds ->

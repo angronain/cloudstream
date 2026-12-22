@@ -19,12 +19,19 @@ import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.subtitleText
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.SavedSource
+import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.player.ExpectedLength
+import com.lagradost.cloudstream4.desktop.player.LinkChecker
+import com.lagradost.cloudstream4.desktop.player.LinkHealth
+import com.lagradost.cloudstream4.desktop.player.LinkPicker
+import com.lagradost.cloudstream4.desktop.player.LinkProbes
 import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +47,18 @@ data class PlayerState(
     val isLoadingLinks: Boolean = true,
     val selectedLink: ExtractorLink? = null,
     val error: String? = null,
+    /** What checking the links found, by url */
+    val health: Map<String, LinkHealth> = emptyMap(),
+    /** Urls played whatever their length: picked by hand, or the best there is */
+    val trusted: Set<String> = emptySet(),
+)
+
+/** How long [playable] should be, from the extension and the last time it was watched */
+fun expectedLength(media: MediaEntry, playable: Playable) = ExpectedLength(
+    type = media.type,
+    isEpisode = playable.episode != null,
+    runtimeMs = playable.runtimeMs,
+    storedMs = AppData.positions.value[playable.data]?.durationMs,
 )
 
 /** Links that a desktop player can open */
@@ -89,6 +108,7 @@ class PlayerViewModel(
     val data: String,
     /** The show or movie, its last used source is preferred for episodes without one of their own */
     private val mediaUrl: String,
+    private val expected: ExpectedLength = ExpectedLength(),
 ) {
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
@@ -133,16 +153,93 @@ class PlayerViewModel(
             val own = AppData.positions.value[data]?.source
             remembered = own ?: AppData.showSource(mediaUrl)
             waitingForRemembered = own == null && remembered != null
+            synchronized(lock) {
+                failed = emptySet()
+                placeholders = emptyMap()
+                isSettled = false
+                probes?.cancel()
+                probes = LinkProbes(scope, check = LinkChecker(app.baseClient)::check, onResult = ::checked)
+            }
             // The episode's own link starts right away, the links are still loaded in case it no longer works
-            val link = own?.let { runCatching { it.toLink() }.getOrNull() }
+            val link = own?.takeIf { withinLimit(it.quality) }?.let { runCatching { it.toLink() }.getOrNull() }
             loadOnlineLinks(PlayerState(selectedLink = link))
         }
     }
 
-    /** Same source and quality, else the same source in another quality, else the best link */
-    private fun preferredLink(links: List<ExtractorLink>): ExtractorLink? = remembered?.let { saved ->
-        links.firstOrNull(saved::matches) ?: links.firstOrNull { it.source == saved.source && it.name == saved.name }
-    } ?: links.firstOrNull()
+    // Links are checked while others are found and played, all of it on different threads
+    private val lock = Any()
+    private var failed = emptySet<String>()
+    private var placeholders = emptyMap<String, Long>()
+    private var probes: LinkProbes? = null
+
+    /** The video plays, checking more links would only use them up */
+    private var isSettled = false
+
+    /** Until then the links before one known to work get a moment to answer */
+    private var patientUntil = 0L
+
+    private fun picker(s: PlayerState = _state.value) =
+        LinkPicker(s.links, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders)
+
+    private fun withinLimit(quality: Int) = LinkPicker(emptyList(), maxQuality = AppData.settings.value.maxQuality).withinLimit(quality)
+
+    /** The link to play when only one can be tried, as in an external player */
+    fun bestLink(): ExtractorLink? = synchronized(lock) { picker().ranked.firstOrNull() ?: picker().bestPlaceholder }
+
+    private fun checked(link: ExtractorLink, health: LinkHealth) {
+        _state.update { it.copy(health = it.health + (link.url to health)) }
+        advance()
+    }
+
+    private fun bePatient() {
+        patientUntil = System.currentTimeMillis() + PATIENCE_MS
+        scope.launch {
+            delay(PATIENCE_MS + 50)
+            advance()
+        }
+    }
+
+    /** Plays a link if none does and enough is known to pick one, and goes on checking the others */
+    private fun advance() = synchronized(lock) {
+        val s = _state.value
+        if (s.selectedLink == null && s.error == null) {
+            val picker = picker(s)
+            val patient = System.currentTimeMillis() < patientUntil
+            val next = picker.choose(s.isLoadingLinks, patient)
+            if (next != null) play(next)
+            else if (!s.isLoadingLinks && picker.ranked.isEmpty()) playPlaceholder(picker)
+        }
+        if (!isSettled) probes?.start(picker().toCheck(_state.value.selectedLink?.url))
+    }
+
+    private fun play(link: ExtractorLink) {
+        probes?.playing(link.url)
+        waitingForRemembered = false
+        AppLog.log("Links: playing ${link.source} ${link.quality}p, ${_state.value.health[link.url]?.status?.name?.lowercase() ?: "not checked"}")
+        _state.update { it.copy(selectedLink = link, error = null) }
+    }
+
+    /** Nothing is left but videos that look too short, one of them plays rather than nothing */
+    private fun playPlaceholder(picker: LinkPicker) {
+        val link = picker.bestPlaceholder
+        if (link == null) {
+            _state.update { it.copy(error = tr("None of the links could be played")) }
+            return
+        }
+        AppLog.log("Links: every video is too short, playing the best one")
+        _state.update { it.copy(trusted = it.trusted + link.url) }
+        play(link)
+    }
+
+    /** If the video of [link] cannot be the movie or episode, going by its length */
+    fun isTooShort(link: ExtractorLink, lengthMs: Long): Boolean =
+        !link.url.startsWith("file:") && _state.value.health[link.url]?.live != true && expected.isTooShort(lengthMs)
+
+    /** The real video plays, the other links are left alone unless it fails */
+    fun settled() = synchronized(lock) { isSettled = true }
+
+    /** Seconds the current link may take to start before the next one is tried */
+    fun startPatienceSeconds(): Int = synchronized(lock) { picker().startPatienceSeconds(_state.value.selectedLink) }
 
     /** The extension looking for links, until it is done, gives up or the user skips the rest */
     private var loading: Job? = null
@@ -170,7 +267,8 @@ class PlayerViewModel(
                             _state.update { s ->
                                 if (s.links.any { it.url == link.url }) s
                                 else {
-                                    val found = waitingForRemembered && remembered?.matches(link) == true
+                                    val found = waitingForRemembered && remembered?.matches(link) == true && withinLimit(link.quality) &&
+                                        link.url !in failed && link.url !in placeholders
                                     if (found) waitingForRemembered = false
                                     s.copy(
                                         links = sortUrls((s.links + link).toSet()),
@@ -178,6 +276,7 @@ class PlayerViewModel(
                                     )
                                 }
                             }
+                            advance()
                         }
                     },
                 )
@@ -203,40 +302,47 @@ class PlayerViewModel(
             if (!s.isLoadingLinks) s
             else s.also { AppLog.log("Player: ${it.links.size} playable links found") }.copy(
                 isLoadingLinks = false,
-                selectedLink = s.selectedLink ?: preferredLink(s.links),
                 error = if (s.links.isEmpty()) tr("No playable links found") else null,
             )
         }
+        bePatient()
+        advance()
     }
 
     fun selectLink(link: ExtractorLink) {
         waitingForRemembered = false
-        _state.update { it.copy(selectedLink = link, error = null) }
+        synchronized(lock) {
+            isSettled = false
+            probes?.playing(link.url)
+            // Picked by hand, so it plays even if it is short
+            _state.update { it.copy(selectedLink = link, error = null, trusted = it.trusted + link.url) }
+        }
     }
 
-    /** Called when the current link fails, moves on to the next one */
-    fun nextLink(): Boolean {
-        val s = _state.value
-        if (s.selectedLink != null && s.selectedLink !in s.links) {
-            // The remembered link failed, probably expired: use the same source from the new links
-            val next = remembered?.let { saved -> s.links.firstOrNull(saved::matches) }
-                ?: if (s.isLoadingLinks) null else s.links.firstOrNull()
-            waitingForRemembered = next == null && s.isLoadingLinks
-            _state.update {
-                it.copy(
-                    selectedLink = next,
-                    error = if (next == null && !it.isLoadingLinks) tr("None of the links could be played") else null,
-                )
-            }
-            return next != null || s.isLoadingLinks
+    /**
+     * Called when the current link fails, or plays a video of [placeholderMs] that is too short to be the real one.
+     * Moves on to the next link, false if there is none. No link is selected while the next one is being checked or looked for.
+     */
+    fun nextLink(placeholderMs: Long? = null): Boolean = synchronized(lock) {
+        val current = _state.value.selectedLink ?: return false
+        isSettled = false
+        if (placeholderMs != null) placeholders = placeholders + (current.url to placeholderMs)
+        // One that played something short at first and then failed is not worth going back to either
+        else failed = failed + current.url
+        AppLog.log(
+            "Links: ${current.source} ${current.quality}p " +
+                if (placeholderMs != null) "plays a video of ${placeholderMs / 1000}s, too short to be the real one" else "failed"
+        )
+        val picker = picker()
+        if (picker.ranked.isEmpty() && !_state.value.isLoadingLinks) {
+            playPlaceholder(picker)
+            return _state.value.selectedLink !== current
         }
-        val index = s.links.indexOf(s.selectedLink)
-        val next = s.links.getOrNull(index + 1)
-        _state.update {
-            if (next != null) it.copy(selectedLink = next)
-            else it.copy(error = if (it.isLoadingLinks) null else tr("None of the links could be played"))
-        }
-        return next != null
+        waitingForRemembered = _state.value.isLoadingLinks && remembered != null
+        _state.update { it.copy(selectedLink = null, error = null) }
+        bePatient()
+        advance()
+        true
     }
 
     /** A subtitle found elsewhere (OpenSubtitles) is listed in the menu with the extension's */
@@ -286,6 +392,9 @@ class PlayerViewModel(
     }
 
     private companion object {
+        /** How long links the user would prefer may delay one that is known to work */
+        const val PATIENCE_MS = 2_500L
+
         val subtitleTimestamp = Regex("""(?m)^\s*(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}""")
     }
 }
