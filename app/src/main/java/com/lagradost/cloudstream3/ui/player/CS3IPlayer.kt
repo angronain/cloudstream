@@ -81,6 +81,7 @@ import com.lagradost.cloudstream3.AudioFile
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.CommonActivity.activity
+import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.MainActivity.Companion.deleteFileOnExit
 import com.lagradost.cloudstream3.R
@@ -111,9 +112,11 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.PLAYREADY_DRM_UUID
 import com.lagradost.cloudstream3.utils.SubtitleHelper.fromTagToLanguageName
 import com.lagradost.cloudstream3.utils.WIDEVINE_DRM_UUID
+import com.lagradost.cloudstream3.utils.txt
 import com.lagradost.cloudstream3.utils.videoskip.VideoSkipStamp
 import com.lagradost.cloudstream4.AppSettings
 import com.lagradost.cloudstream4.SoftwareDecoding
+import com.lagradost.cloudstream4.subtitles.SubtitleTiming
 import kotlinx.coroutines.delay
 import okhttp3.Interceptor
 import org.chromium.net.CronetEngine
@@ -327,6 +330,10 @@ class CS3IPlayer : IPlayer {
 
         // release the current exoplayer and cache
         releasePlayer()
+        if (!sameEpisode) {
+            hasUsedFirstRender = false
+            subtitleSync.newVideo()
+        }
 
         pendingPreview = null
         if (link != null) {
@@ -663,7 +670,43 @@ class CS3IPlayer : IPlayer {
 
     private var currentSubtitleOffset: Long = 0
 
+    /** Moves external subtitles to the speech of the video, unless the user sets the offset */
+    private val subtitleSync = AutoSubtitleSync(object : AutoSubtitleSync.Host {
+        override fun cues(): List<SubtitleCue> = currentSubtitleDecoder?.getSubtitleCues()?.toList() ?: emptyList()
+
+        override fun canSync(): Boolean = exoPlayer?.isCurrentMediaItemDynamic == false
+
+        // The offset is how much earlier subtitles are shown, the delay how much later
+        override var timing: SubtitleTiming
+            get() = SubtitleTiming(-currentSubtitleOffset, CustomDecoder.subtitleScale)
+            set(value) {
+                currentSubtitleOffset = -value.delayMs
+                CustomDecoder.subtitleScale = value.scale
+                CustomDecoder.subtitleOffset = -value.delayMs
+                val renderer = currentTextRenderer ?: return
+                val decoder = currentSubtitleDecoder ?: return
+                val looper = exoPlayer?.playbackLooper ?: return
+                Handler(looper).post {
+                    safe {
+                        if (renderer.state == STATE_ENABLED || renderer.state == STATE_STARTED) {
+                            decoder.retime(renderer)
+                        }
+                    }
+                }
+            }
+
+        override fun onSynced(timing: SubtitleTiming) {
+            showToast(
+                if (timing.scale != 1.0) txt(R.string.subtitles_synced_frame_rate)
+                else txt(R.string.subtitles_synced_format, "%+.1f".format(timing.delayMs / 1000.0))
+            )
+        }
+    })
+
     override fun setSubtitleOffset(offset: Long) {
+        // Loading another video sets it back to 0 before the first frame
+        if (hasUsedFirstRender || offset != 0L) subtitleSync.setByHand()
+        if (offset == 0L) CustomDecoder.subtitleScale = 1.0
         currentSubtitleOffset = offset
         CustomDecoder.subtitleOffset = offset
         if (currentTextRenderer?.state == STATE_ENABLED || currentTextRenderer?.state == STATE_STARTED) {
@@ -680,7 +723,10 @@ class CS3IPlayer : IPlayer {
     }
 
     override fun getSubtitleCues(): List<SubtitleCue> {
-        return currentSubtitleDecoder?.getSubtitleCues() ?: emptyList()
+        val cues = currentSubtitleDecoder?.getSubtitleCues() ?: return emptyList()
+        val scale = CustomDecoder.subtitleScale
+        if (scale == 1.0) return cues
+        return cues.map { it.copy(startTimeMs = (it.startTimeMs * scale).toLong(), durationMs = (it.durationMs * scale).toLong()) }
     }
 
     override fun getCurrentPreferredSubtitle(): SubtitleData? {
@@ -720,6 +766,7 @@ class CS3IPlayer : IPlayer {
 
         currentTextRenderer = null
         currentSubtitleDecoder = null
+        subtitleSync.releaseTap()
 
         exoPlayer?.apply {
             playWhenReady = false
@@ -1268,6 +1315,13 @@ class CS3IPlayer : IPlayer {
                         SoftwareDecoding.SoftwareThenHardware -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                     }
 
+                    // Tunneled audio goes to the hardware together with the video, and the time of several videos
+                    // in a row is not the time of the subtitle
+                    val tap = subtitleSync.newTap(
+                        context,
+                        enabled = settings.player.autoSyncSubtitles.get() && !tunnelingEnabled && mediaItemSlices.size == 1
+                    )
+
                     val factory =
                         if (videoDecoding != DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF || audioDecoding != DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF) {
                             CustomRenderersFactory(
@@ -1277,10 +1331,24 @@ class CS3IPlayer : IPlayer {
                                 videoDecoding = videoDecoding
                             ).apply {
                                 setEnableDecoderFallback(true)
+                                audioTap = tap
                             }
                         } else {
                             val activeCompressor = compressor
-                            if (activeCompressor == null) {
+                            if (activeCompressor == null && tap != null) {
+                                // The default sink, only listened to
+                                object : DefaultRenderersFactory(context) {
+                                    override fun buildAudioSink(
+                                        ctx: Context,
+                                        enableFloatOutput: Boolean,
+                                        enableAudioTrackPlaybackParams: Boolean
+                                    ) = super.buildAudioSink(
+                                        ctx,
+                                        enableFloatOutput,
+                                        enableAudioTrackPlaybackParams
+                                    )?.let { tap.wrap(it) }
+                                }
+                            } else if (activeCompressor == null) {
                                 // no nextlib = EXTENSION_RENDERER_MODE_OFF, no compressor = fully default sink
                                 DefaultRenderersFactory(context)
                             } else {
@@ -1297,6 +1365,7 @@ class CS3IPlayer : IPlayer {
                                         )
                                         .setAudioProcessors(arrayOf<AudioProcessor>(activeCompressor))
                                         .build()
+                                        .let { tap?.wrap(it) ?: it }
                                 }
                             }
                         }
@@ -1681,6 +1750,12 @@ class CS3IPlayer : IPlayer {
                         event(EmbeddedSubtitlesFetchedEvent(tracks = exoPlayerReportedTracks))
                         event(TracksChangedEvent())
                         event(SubtitlesUpdatedEvent())
+                    }
+                    safe {
+                        val id = playerSelectedSubtitleTracks.firstOrNull { it.second }?.first
+                        subtitleSync.onSubtitle(id, external = subtitleHelper.getAllSubtitles().any {
+                            it.origin != SubtitleOrigin.EMBEDDED_IN_VIDEO && it.getId() == id
+                        })
                     }
                 }
 

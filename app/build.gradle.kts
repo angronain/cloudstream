@@ -216,6 +216,8 @@ android {
             // Enables legacy JNI packaging to reduce APK size (similar to builds before minSdk 23).
             // Note: This may increase app startup time slightly.
             useLegacyPackaging = true
+            // 15 MB for emulators, which sync subtitles with the simpler speech detector instead
+            excludes += listOf("lib/x86/libonnxruntime*.so", "lib/x86_64/libonnxruntime*.so")
         }
     }
 
@@ -304,6 +306,9 @@ dependencies {
 
     // Subtitle styling
     implementation(libs.libass)
+
+    // Runs the Silero speech detector that syncs subtitles
+    implementation(libs.onnxruntime.android)
 
     implementation(project(":library"))
     implementation(project(":shared"))

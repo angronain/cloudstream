@@ -249,6 +249,10 @@
     <string name="player_subtitles_settings_des">Paramètres des sous-titres du lecteur</string>
     <string name="chromecast_subtitles_settings">Sous-titres Chromecast</string>
     <string name="chromecast_subtitles_settings_des">Paramètres des sous-titres Chromecast</string>
+    <string name="auto_sync_subtitles_settings">Synchroniser les sous-titres automatiquement</string>
+    <string name="auto_sync_subtitles_settings_des">Écoute les dialogues de la vidéo pour corriger les sous-titres en avance ou en retard. Régler le décalage vous-même désactive cette fonction pour la vidéo en cours.</string>
+    <string name="subtitles_synced_format" formatted="true">Sous-titres synchronisés (%s s)</string>
+    <string name="subtitles_synced_frame_rate">Sous-titres synchronisés, ils étaient faits pour une autre fréquence d\'images</string>
     <string name="eigengraumode_settings">Vitesse de lecture</string>
     <string name="swipe_to_seek_settings">Glisser vers le haut ou le bas depuis le côté gauche ou droit pour modifier la luminosité ou le volume</string>
     <string name="swipe_to_seek_settings_des">Balayez d\'un côté ou de l\'autre pour contrôler la position dans la vidéo</string>

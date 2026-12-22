@@ -91,6 +91,12 @@ object SettingsPlayerScreen : SearchableSettings {
                         subtitle = stringResource(R.string.libass_subtitles_settings_des),
                         icon = painterResource(R.drawable.ic_outline_subtitles_24),
                     ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = settings.player.autoSyncSubtitles,
+                        title = stringResource(R.string.auto_sync_subtitles_settings),
+                        subtitle = stringResource(R.string.auto_sync_subtitles_settings_des),
+                        icon = painterResource(R.drawable.baseline_sync_24),
+                    ),
                 ),
             ),
             Preference.PreferenceGroup(
