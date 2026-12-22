@@ -201,6 +201,19 @@ class LinkPickerTest {
     }
 
     @Test
+    fun aLongSearchDoesNotDelayALinkThatWorks() {
+        val lower = picker.copy(health = health(a to dead, b to works))
+        assertNull(lower.choose(loading = true, patient = false, waited = false))
+        assertEquals(b, lower.choose(loading = true, patient = false, waited = true))
+        // Also when the source from last time did not come
+        val other = SavedSource("Other", "Other", "", quality = 1080)
+        assertEquals(b, lower.copy(remembered = other).choose(loading = true, patient = false, waited = true))
+        // Nothing is known to work yet, or only above the quality limit
+        assertNull(picker.choose(loading = true, patient = false, waited = true))
+        assertNull(picker.copy(health = health(a to works, b to dead, c to dead), maxQuality = 1080).choose(loading = true, patient = false, waited = true))
+    }
+
+    @Test
     fun checksOnlyAsManyAsNeeded() {
         val links = (1..10).map { link("$it", 1080) }
         val many = LinkPicker(links, movie)

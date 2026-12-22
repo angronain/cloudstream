@@ -159,10 +159,11 @@ data class LinkPicker(
     /**
      * The link to play now, null to wait for more links or checks (or when [ranked] is empty).
      * While [loading], only a link that later ones cannot beat. While [patient], links that come before the one
-     * known to work are given a moment to answer.
+     * known to work are given a moment to answer. Once it [waited] long enough for better ones, any link known to work.
      */
-    fun choose(loading: Boolean, patient: Boolean): ExtractorLink? {
+    fun choose(loading: Boolean, patient: Boolean, waited: Boolean = false): ExtractorLink? {
         val best = ranked.firstOrNull() ?: return null
+        if (loading && waited && works(best) && withinLimit(best.quality)) return best
         if (loading) {
             if (remembered != null && withinLimit(remembered.quality)) {
                 return best.takeIf {

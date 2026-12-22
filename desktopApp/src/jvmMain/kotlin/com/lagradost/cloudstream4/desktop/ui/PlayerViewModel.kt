@@ -179,6 +179,9 @@ class PlayerViewModel(
     /** Until then the links before one known to work get a moment to answer */
     private var patientUntil = 0L
 
+    /** Until then a better link may still be found, some extensions go on looking for a minute */
+    private var waitForBetterUntil = 0L
+
     private fun picker(s: PlayerState = _state.value) =
         LinkPicker(s.links, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders)
 
@@ -206,7 +209,8 @@ class PlayerViewModel(
         if (s.selectedLink == null && s.error == null) {
             val picker = picker(s)
             val patient = System.currentTimeMillis() < patientUntil
-            val next = picker.choose(s.isLoadingLinks, patient)
+            val waited = System.currentTimeMillis() > waitForBetterUntil
+            val next = picker.choose(s.isLoadingLinks, patient, waited)
             if (next != null) play(next)
             else if (!s.isLoadingLinks && picker.ranked.isEmpty()) playPlaceholder(picker)
         }
@@ -253,6 +257,11 @@ class PlayerViewModel(
         }
         _state.value = initial
         loading?.cancel()
+        waitForBetterUntil = System.currentTimeMillis() + WAIT_FOR_BETTER_MS
+        scope.launch {
+            delay(WAIT_FOR_BETTER_MS + 50)
+            advance()
+        }
         val job = scope.launch(Dispatchers.IO) {
             try {
                 api.loadLinks(
@@ -396,6 +405,9 @@ class PlayerViewModel(
     private companion object {
         /** How long links the user would prefer may delay one that is known to work */
         const val PATIENCE_MS = 2_500L
+
+        /** How long the search for links may delay the best one known to work so far */
+        const val WAIT_FOR_BETTER_MS = 10_000L
 
         val subtitleTimestamp = Regex("""(?m)^\s*(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(?:\d{1,3}:)?\d{2}:\d{2}[.,]\d{3}""")
     }
