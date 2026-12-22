@@ -513,7 +513,7 @@ internal fun SeasonLine(count: Int, current: Int, fraction: Float) {
 @Composable
 internal fun PrimaryPill(text: String, icon: DrawableResource, busy: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White).clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(Color.White).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -526,7 +526,7 @@ internal fun PrimaryPill(text: String, icon: DrawableResource, busy: Boolean, on
 @Composable
 internal fun GhostPill(text: String, icon: DrawableResource, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onClick)
+        Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f)).clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

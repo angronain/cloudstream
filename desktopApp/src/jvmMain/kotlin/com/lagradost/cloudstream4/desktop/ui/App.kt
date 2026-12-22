@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream4.desktop.player.MacArch
@@ -181,14 +183,14 @@ private fun TopBar(navigator: Navigator, overHome: Boolean) {
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
             color = if (overHome) Color.White else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(end = 24.dp).clip(RoundedCornerShape(6.dp)).clickable { navigator.select(Tab.Home) },
+            modifier = Modifier.padding(end = 24.dp).clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button) { navigator.select(Tab.Home) },
         )
         Tab.entries.forEach { tab ->
             val selected = navigator.tab == tab
             Row(
                 Modifier.clip(RoundedCornerShape(50))
                     .background(if (selected) content.copy(alpha = 0.14f) else Color.Transparent)
-                    .clickable { navigator.select(tab) }
+                    .selectable(selected, role = Role.Tab) { navigator.select(tab) }
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

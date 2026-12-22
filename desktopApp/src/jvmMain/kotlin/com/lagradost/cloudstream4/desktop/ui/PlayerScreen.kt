@@ -97,6 +97,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
@@ -1078,7 +1079,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(
-                            Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Color.White).focusProperties { canFocus = false }.clickable { engine.togglePause() },
+                            Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Color.White).focusProperties { canFocus = false }.clickable(role = Role.Button) { engine.togglePause() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(painterResource(if (engine.isPlaying) Res.drawable.pause else Res.drawable.play), tr("Play/Pause"), tint = Color.Black, modifier = Modifier.size(28.dp))
@@ -1331,7 +1332,7 @@ private fun ControlButton(icon: DrawableResource, description: String, onClick: 
 @Composable
 private fun RoundControl(icon: DrawableResource, description: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f)).focusProperties { canFocus = false }.clickable(onClick = onClick),
+        Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f)).focusProperties { canFocus = false }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), description, tint = Color.White, modifier = Modifier.size(22.dp))
@@ -1422,7 +1423,7 @@ private fun MenuButton(
     Box(Modifier.padding(horizontal = 3.dp)) {
         Row(
             Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = if (expanded) 0.24f else 0.12f))
-                .focusProperties { canFocus = false }.clickable { expanded = true }.padding(horizontal = 14.dp, vertical = 9.dp),
+                .focusProperties { canFocus = false }.clickable(role = Role.Button) { expanded = true }.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
