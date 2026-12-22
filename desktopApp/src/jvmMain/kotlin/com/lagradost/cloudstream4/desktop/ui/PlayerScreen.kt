@@ -113,12 +113,14 @@ import com.lagradost.cloudstream4.desktop.data.SUBTITLES_OFF
 import com.lagradost.cloudstream4.desktop.data.DiscordPresence
 import com.lagradost.cloudstream4.desktop.data.Presence
 import com.lagradost.cloudstream4.desktop.data.Trakt
+import com.lagradost.cloudstream4.desktop.data.AniList
 import com.lagradost.cloudstream4.desktop.data.PlayerKind
 import com.lagradost.cloudstream4.desktop.data.SavedSource
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.audio
+import com.lagradost.cloudstream4.desktop.generated.resources.bedtime
 import com.lagradost.cloudstream4.desktop.generated.resources.forward
 import com.lagradost.cloudstream4.desktop.generated.resources.fullscreen
 import com.lagradost.cloudstream4.desktop.generated.resources.fullscreen_exit
@@ -138,6 +140,9 @@ import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
 import com.lagradost.cloudstream4.desktop.player.LinkStatus
 import com.lagradost.cloudstream4.desktop.player.ResumePlace
 import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
+import com.lagradost.cloudstream4.desktop.player.SleepMode
+import com.lagradost.cloudstream4.desktop.player.SleepPlayer
+import com.lagradost.cloudstream4.desktop.player.SleepTimer
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
@@ -360,12 +365,25 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
 
-    // Intro and credits of anime episodes, once the length is known since AniSkip matches times to it
+    // Intro and credits of the episode, once the length is known since the times have to fit it
     var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
     LaunchedEffect(route, real) {
-        val malId = playable.malId ?: return@LaunchedEffect
-        val episode = playable.episode ?: return@LaunchedEffect
-        if (real) skipStamps = withContext(Dispatchers.IO) { AniSkip.stamps(malId, episode, engine.lengthMs) }
+        if (real) skipStamps = withContext(Dispatchers.IO) { SkipTimes.find(route.media, playable, engine.lengthMs) }
+    }
+    val autoSkip = remember(route) { AutoSkip() }
+    var skippedNotice by remember(route) { mutableStateOf<SkipStamp?>(null) }
+    LaunchedEffect(skipStamps, settings.autoSkipIntros) {
+        if (!settings.autoSkipIntros || skipStamps.isEmpty()) return@LaunchedEffect
+        snapshotFlow { engine.timeMs }.collect { time ->
+            val stamp = autoSkip.next(skipStamps, time) ?: return@collect
+            engine.seekTo(stamp.endMs)
+            skippedNotice = stamp
+        }
+    }
+    LaunchedEffect(skippedNotice) {
+        if (skippedNotice == null) return@LaunchedEffect
+        delay(8_000)
+        skippedNotice = null
     }
 
     // Cancelling the next episode card keeps the player on this episode when it ends
@@ -374,7 +392,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         // The end of a placeholder is not the end of the episode
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
-            if (hasNext && !nextCancelled) playNext()
+            val asleep = SleepTimer.shared.episodeEnded()
+            if (hasNext && !nextCancelled && !asleep) playNext()
         }
     }
     // The effects below outlive episode changes, so they must save the episode playing now
@@ -400,6 +419,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (!engine.isPlaying) currentSaveProgress()
     }
     DisposableEffect(engine) { onDispose { SleepInhibitor.setActive(false) } }
+
+    val sleepTimer = SleepTimer.shared
+    val sleepMode by sleepTimer.mode.collectAsState()
+    val startsSoon by rememberUpdatedState(state.error == null && (engineEpisode != playable.data || engine.isBuffering))
+    LaunchedEffect(engine) {
+        sleepTimer.playerOpened()
+        sleepTimer.watch(object : SleepPlayer {
+            override val isPlaying get() = engine.isPlaying
+            override val isStarting get() = startsSoon
+            override val volume get() = engine.volume
+            override fun fadeTo(fraction: Float) = engine.fadeTo(fraction)
+            override fun pause() = engine.setPaused(true)
+            override fun saveProgress() = currentSaveProgress()
+        })
+    }
+    DisposableEffect(engine) { onDispose { sleepTimer.playerClosed() } }
 
     // What is playing on the Discord profile, checked every few seconds so seeking moves Discord's time bar too
     val currentPresence by rememberUpdatedState {
@@ -467,6 +502,17 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (progress != null) Trakt.scrobble("stop", route.media, playable.season, playable.episode, progress)
         }
     }
+    // AniList is told near the end, or when leaving there. Not right away, the user may only be looking for a scene.
+    val watched = real && traktProgress() >= AniList.WATCHED_FRACTION
+    fun tellAniList() {
+        if (isReal()) AniList.watched(route.media, playable.season, playable.episode, traktProgress())
+    }
+    LaunchedEffect(playable, watched) {
+        if (!watched) return@LaunchedEffect
+        delay(10_000)
+        tellAniList()
+    }
+    DisposableEffect(playable) { onDispose { tellAniList() } }
 
     if (!inPip) {
         val visible = windowState?.isMinimized != true && !AppVisibility.isHidden
@@ -901,13 +947,24 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
 
         val remainingMs = engine.lengthMs - engine.timeMs
-        val showNextUp = hasNext && !nextCancelled && real && engine.lengthMs > NEXT_UP_MS * 4 && remainingMs in 1..NEXT_UP_MS
-        skipStamps.firstOrNull { engine.timeMs in it.startMs until it.endMs - 1_000 }?.let { stamp ->
+        val showNextUp = hasNext && !nextCancelled && real && sleepMode != SleepMode.EndOfEpisode && engine.lengthMs > NEXT_UP_MS * 4 && remainingMs in 1..NEXT_UP_MS
+        val skipBottom = if (showNextUp) 300.dp else 140.dp
+        val skippable = skipStamps.firstOrNull { it.contains(engine.timeMs) }
+        skippedNotice?.takeIf { skippable == null }?.let { stamp ->
+            SkippedNotice(stamp, Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = skipBottom)) {
+                focus.requestFocus()
+                skippedNotice = null
+                engine.seekTo(stamp.startMs)
+            }
+        }
+        skippable?.let { stamp ->
             // Above the next episode card when both show
-            Box(Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = if (showNextUp) 300.dp else 140.dp)) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = 32.dp, bottom = skipBottom)) {
                 PrimaryPill(stamp.label, Res.drawable.skip_next, false) {
                     focus.requestFocus()
-                    engine.seekTo(stamp.endMs)
+                    autoSkip.skippedByHand(stamp)
+                    // The last second is left to play, so the episode ends the usual way and the next one can start
+                    engine.seekTo(minOf(stamp.endMs, engine.lengthMs - 1_000))
                 }
             }
         }
@@ -1166,6 +1223,16 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 })
                             }
                         }
+                        MenuButton(
+                            Res.drawable.bedtime, tr("Sleep timer"), openMenus, focus,
+                            // Only as wide as its icon while it is off, the row is long already
+                            label = when (sleepMode) {
+                                SleepMode.Off -> null
+                                SleepMode.EndOfEpisode -> tr("End of episode")
+                                // Read again every time the clock above ticks
+                                is SleepMode.At -> now.let { tr("{0} min", sleepMinutesLeft(sleepTimer.remainingMs ?: 0)) }
+                            },
+                        ) { close -> SleepTimerItems(sleepTimer, sleepMode, close) }
                         ControlButton(Res.drawable.pip, tr("Picture-in-picture (P)")) { enterPip() }
                         ControlButton(if (isFullscreen) Res.drawable.fullscreen_exit else Res.drawable.fullscreen, tr("Fullscreen")) {
                             toggleFullscreen()
@@ -1299,6 +1366,8 @@ private fun MenuButton(
     openMenus: MutableIntState,
     /** The player's, the keyboard shortcuts work again once the menu closes */
     playerFocus: FocusRequester,
+    /** The text next to the icon, null shows the icon alone */
+    label: String? = description,
     content: @Composable (close: () -> Unit) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1321,8 +1390,8 @@ private fun MenuButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(painterResource(icon), null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Text(description, color = Color.White, style = MaterialTheme.typography.labelLarge)
+            Icon(painterResource(icon), description.takeIf { it != label }, tint = Color.White, modifier = Modifier.size(18.dp))
+            label?.let { Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge) }
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             content { expanded = false }
