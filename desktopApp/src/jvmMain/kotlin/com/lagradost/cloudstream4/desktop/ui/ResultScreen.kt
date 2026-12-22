@@ -68,7 +68,9 @@ import com.lagradost.cloudstream3.Episode
 import com.lagradost.cloudstream3.EpisodeResponse
 import com.lagradost.cloudstream3.LiveStreamLoadResponse
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.LoadResponse.Companion.getImdbId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
+import com.lagradost.cloudstream3.LoadResponse.Companion.getTMDbId
 import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TorrentLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
@@ -152,6 +154,13 @@ private fun LoadResponse.playlist(episodes: List<Episode>): List<Playable> {
     }
 }
 
+/** [this] with what the page says about the title: subtitles are searched by its ids, or by name and year */
+private fun MediaEntry.withDetails(response: LoadResponse) = copy(
+    year = response.year ?: year,
+    imdbId = response.getImdbId()?.takeIf { it.startsWith("tt") } ?: imdbId,
+    tmdbId = response.getTMDbId()?.toIntOrNull() ?: tmdbId,
+)
+
 /** Episodes this far in count as watched, the next one is played instead */
 private const val WATCHED_FRACTION = 0.9f
 
@@ -178,7 +187,7 @@ suspend fun continueRoute(progress: WatchProgress): Route.Player? {
             else -> return null
         }
     }
-    return Route.Player(media, response.playlist(seasons[season]), index)
+    return Route.Player(media.withDetails(response), response.playlist(seasons[season]), index)
 }
 
 /**
@@ -242,7 +251,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
             posterUrl = response.posterUrl ?: media.posterUrl,
             type = response.type,
             posterHeaders = response.posterHeaders ?: media.posterHeaders,
-        )
+        ).withDetails(response)
     }
     val groups = remember(response) { response.episodeGroups() }
     var dub by remember(groups) {

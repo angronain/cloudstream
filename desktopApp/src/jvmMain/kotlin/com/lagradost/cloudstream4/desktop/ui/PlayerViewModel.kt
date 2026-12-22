@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDns
 import com.lagradost.cloudstream4.desktop.data.AppLog
+import com.lagradost.cloudstream4.desktop.data.HostRefusals
 import com.lagradost.cloudstream4.desktop.data.subtitleText
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.SavedSource
@@ -244,8 +245,8 @@ class PlayerViewModel(
         if (s.subtitles.any { it.url == subtitle.url }) s else s.copy(subtitles = s.subtitles + subtitle)
     }
 
-    /** VLC handles local files far better than remote ones, so subtitles are downloaded first. */
-    suspend fun downloadSubtitle(subtitle: SubtitleFile): File? = withContext(Dispatchers.IO) {
+    /** VLC handles local files far better than remote ones, so subtitles are downloaded first. [refusals] counts hosts saying no */
+    suspend fun downloadSubtitle(subtitle: SubtitleFile, refusals: HostRefusals? = null): File? = withContext(Dispatchers.IO) {
         try {
             if (subtitle.url.startsWith("file:")) {
                 return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }
@@ -259,6 +260,7 @@ class PlayerViewModel(
                 response = app.get(subtitle.url, headers = headers)
             }
             if (!response.isSuccessful) {
+                refusals?.record(subtitle.url, response.code)
                 AppLog.log("Subtitles: download failed with HTTP ${response.code}")
                 return@withContext null
             }

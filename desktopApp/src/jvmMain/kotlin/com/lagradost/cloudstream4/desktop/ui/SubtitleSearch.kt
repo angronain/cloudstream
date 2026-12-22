@@ -35,10 +35,11 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
-import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.SubtitleProviders
-import com.lagradost.cloudstream4.desktop.data.SubtitleQuery
+import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.TitleInfo
+import com.lagradost.cloudstream4.desktop.data.TitleLookup
 import com.lagradost.cloudstream4.desktop.data.OnlineSubtitle
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
@@ -52,8 +53,7 @@ import java.io.File
 /** Search and pick a subtitle on the subtitle sites, from the player's Subtitles menu */
 @Composable
 fun SubtitleSearchPanel(
-    title: String,
-    type: TvType?,
+    media: MediaEntry,
     season: Int?,
     episode: Int?,
     onPicked: (File, String, String) -> Unit,
@@ -61,24 +61,25 @@ fun SubtitleSearchPanel(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf(title) }
+    var query by remember { mutableStateOf(media.name) }
     var language by remember { mutableStateOf(AppData.settings.value.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }) }
     var results by remember { mutableStateOf<List<OnlineSubtitle>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
     // Looked up once, the sites find more by IMDb id than by name
-    var imdbId by remember { mutableStateOf<String?>(null) }
-    var imdbFor by remember { mutableStateOf<String?>(null) }
-    fun subtitleQuery() = SubtitleQuery(query, language, season, episode, imdbId = imdbId)
+    var titleInfo by remember { mutableStateOf(TitleInfo(media.name)) }
+    var infoFor by remember { mutableStateOf<String?>(null) }
+    fun subtitleQuery() = titleInfo.query(language, season, episode)
     fun search() {
         loading = true
         message = null
         scope.launch {
             results = try {
-                if (imdbFor != query) {
-                    imdbId = SubtitleProviders.imdbId(query, type)
-                    imdbFor = query
+                if (infoFor != query) {
+                    // The year and ids are those of the video, not of another title typed in
+                    titleInfo = TitleLookup.find(if (query == media.name) media else MediaEntry(query, "", "", type = media.type))
+                    infoFor = query
                 }
                 SubtitleProviders.search(subtitleQuery())
             } catch (t: Throwable) {

@@ -60,6 +60,7 @@ fun main() {
     // Covers closing the window, Cmd+Q and logging out
     Runtime.getRuntime().addShutdownHook(Thread {
         ActivePlayback.saveNow()
+        AppData.finishAccountWrites()
         JsonFileStore.flushAll()
         Updater.installOnExitIfReady()
     })

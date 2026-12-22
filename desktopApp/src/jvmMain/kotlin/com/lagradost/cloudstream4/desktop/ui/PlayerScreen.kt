@@ -100,12 +100,10 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream4.desktop.data.AppData
-import com.lagradost.cloudstream4.desktop.data.OpenSubtitles
-import com.lagradost.cloudstream4.desktop.data.Addic7ed
-import com.lagradost.cloudstream4.desktop.data.SubSource
-import com.lagradost.cloudstream4.desktop.data.SubDl
+import com.lagradost.cloudstream4.desktop.data.HostRefusals
 import com.lagradost.cloudstream4.desktop.data.SubtitleProviders
-import com.lagradost.cloudstream4.desktop.data.SubtitleQuery
+import com.lagradost.cloudstream4.desktop.data.SubtitleRanking
+import com.lagradost.cloudstream4.desktop.data.TitleLookup
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.SUBTITLES_OFF
 import com.lagradost.cloudstream4.desktop.data.DiscordPresence
@@ -550,10 +548,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         syncJob?.cancel()
         subtitleJob = scope.launch {
             if (!quiet) subtitleNotice = tr("Loading subtitle…")
+            val refusals = HostRefusals()
             // The online one is only looked for once the others failed, downloads there are limited
-            for (next in candidates + listOf(null)) {
+            for (next in refusals.worthTrying(candidates, 12) { it.url } + listOf(null)) {
                 val subtitle = next ?: fetch?.invoke() ?: break
-                val local = viewModel.downloadSubtitle(subtitle)
+                val local = viewModel.downloadSubtitle(subtitle, refusals)
                 if (local == null) {
                     AppLog.log("Subtitles: ${subtitle.lang} could not be downloaded")
                     continue
@@ -621,24 +620,20 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         subtitlesChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension")
         val local = state.selectedLink?.url?.startsWith("file:") == true
-        // Every file is tried, then the subtitle sites when none of them loads
-        showSubtitle(files.take(12), quiet = true, fetch = if (local) null else suspend {
-            val query = SubtitleQuery(
-                route.media.name, language, playable.season, playable.episode,
-                imdbId = SubtitleProviders.imdbId(route.media.name, route.media.type),
-            )
-            // Sites without a daily download limit first. Addic7ed last, it can mix up shows of the same name.
-            // Files for the hearing impaired after the others.
-            val order = listOf(SubDl.name, SubSource.name, OpenSubtitles.name, Addic7ed.name)
-            val found = SubtitleProviders.search(query).sortedWith(compareBy({ order.indexOf(it.provider) }, { it.hearingImpaired }))
+        // The files are tried, then the subtitle sites when none of them loads
+        showSubtitle(files, quiet = true, fetch = if (local) null else suspend {
+            val query = TitleLookup.find(route.media).query(language, playable.season, playable.episode)
+            val found = SubtitleRanking.sort(SubtitleProviders.search(query), state.selectedLink?.let(SubtitleRanking::release))
             AppLog.log("Subtitles: ${found.size} found on subtitle sites (${found.groupingBy { it.provider }.eachCount()})")
-            found.take(5).firstNotNullOfOrNull { subtitle ->
+            val failures = HashMap<String, Int>()
+            SubtitleRanking.worthTrying(found, 5, failures).firstNotNullOfOrNull { subtitle ->
                 try {
                     val file = SubtitleProviders.download(subtitle, query)
                     newSubtitleFile("${SubtitleLanguage.name(language)} (${subtitle.provider})", file.toURI().toString()).also(viewModel::addSubtitle)
                 } catch (t: Throwable) {
                     if (t is kotlinx.coroutines.CancellationException) throw t
                     AppLog.log("Subtitles: ${subtitle.provider} download failed, ${t.message}")
+                    failures.merge(subtitle.provider, 1, Int::plus)
                     null
                 }
             }
@@ -787,8 +782,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
         if (searchingSubtitles) {
             SubtitleSearchPanel(
-                title = route.media.name,
-                type = route.media.type,
+                media = route.media,
                 season = playable.season,
                 episode = playable.episode,
                 onPicked = { file, language, site -> applyOnlineSubtitle(file, language, site) },
