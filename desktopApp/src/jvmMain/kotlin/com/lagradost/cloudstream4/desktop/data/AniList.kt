@@ -47,8 +47,8 @@ object AniList {
     private const val MAX_TRIES = 4
     private const val PAUSE_MS = 700L
 
-    /** The app's own client on AniList, none is registered yet so the user enters one in Settings */
-    private const val DEFAULT_CLIENT_ID = ""
+    /** The app's own client on AniList, public like any client ID. One entered in Settings goes before it */
+    private const val DEFAULT_CLIENT_ID = "61154"
 
     val clientId: String get() = AppData.settings.value.aniListClientId.trim().ifEmpty { DEFAULT_CLIENT_ID }
 

@@ -65,14 +65,17 @@ fun AniListSettings() {
             TextButton(onClick = { copyText(ANILIST_REDIRECT) }) { Text(tr("Copy the redirect address")) }
         }
     }
-    OutlinedTextField(
-        value = settings.aniListClientId,
-        onValueChange = { value -> AppData.updateSettings { it.copy(aniListClientId = value.trim()) } },
-        label = { Text(tr("AniList client ID")) },
-        isError = settings.aniListClientId.isNotEmpty() && authorizeUrl == null,
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    // The app has its own client, so this only shows to those who use another one
+    if (authorizeUrl == null || settings.aniListClientId.isNotEmpty()) {
+        OutlinedTextField(
+            value = settings.aniListClientId,
+            onValueChange = { value -> AppData.updateSettings { it.copy(aniListClientId = value.trim()) } },
+            label = { Text(tr("AniList client ID")) },
+            isError = settings.aniListClientId.isNotEmpty() && authorizeUrl == null,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
     if (authorizeUrl != null) {
         var token by remember { mutableStateOf("") }
         val busy = state == AniListState.SigningIn
