@@ -201,6 +201,12 @@ data class Settings(
     val discordApplicationId: String = "",
     /** Marks what is watched in the player as watched on Trakt */
     val traktScrobble: Boolean = true,
+    /** Skips intros and recaps without asking, once each */
+    val autoSkipIntros: Boolean = false,
+    /** The user's client on AniList, from anilist.co/settings/developer, signing in needs one */
+    val aniListClientId: String = "",
+    /** Updates the progress on AniList when an episode was watched */
+    val aniListProgress: Boolean = true,
 )
 
 /** Episodes of a show at the last check, and how many appeared since the user last watched it */
@@ -501,6 +507,11 @@ object AppData {
     var traktAccount: TraktAccount?
         get() = store.get<TraktAccount>("trakt")
         set(value) = store.set("trakt", value)
+
+    /** The signed in AniList account, kept out of backups and sync */
+    var aniListAccount: AniListAccount?
+        get() = store.get<AniListAccount>("anilist")
+        set(value) = store.set("anilist", value)
 
     /** Signed in subtitle site accounts by site name, kept out of backups and sync */
     val subtitleAccounts: Map<String, SubtitleAccount>

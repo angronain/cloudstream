@@ -95,7 +95,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title)
@@ -204,6 +204,11 @@ fun SettingsScreen() {
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
                 settings.autoSyncSubtitles,
             ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
+            SwitchRow(
+                tr("Skip intros automatically"),
+                tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
+                settings.autoSkipIntros,
+            ) { on -> AppData.updateSettings { it.copy(autoSkipIntros = on) } }
             Text(tr("Seek {0} seconds with the arrow keys", settings.seekSeconds), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { seconds ->
@@ -443,6 +448,8 @@ fun SettingsScreen() {
                 }
             }
         }
+
+        Section(tr("AniList")) { AniListSettings() }
 
         Section(tr("Discord")) {
             SwitchRow(

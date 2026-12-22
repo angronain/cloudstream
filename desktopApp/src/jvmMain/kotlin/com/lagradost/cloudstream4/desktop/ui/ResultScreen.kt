@@ -74,6 +74,7 @@ import com.lagradost.cloudstream3.TorrentLoadResponse
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
+import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.WatchList
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
@@ -138,7 +139,10 @@ private suspend fun load(media: MediaEntry): ResultState {
         val response = withContext(Dispatchers.IO) {
             withTimeout(api.loadTimeoutMs ?: 60_000L) { api.load(media.url) }
         }
-        response?.let { ResultState.Loaded(it) } ?: ResultState.Error(tr("Nothing returned by {0}", api.name))
+        response?.let {
+            KnownTitles.remember(media.url, it)
+            ResultState.Loaded(it)
+        } ?: ResultState.Error(tr("Nothing returned by {0}", api.name))
     } catch (t: Throwable) {
         logError(t)
         ResultState.Error(t.message ?: t.javaClass.simpleName)

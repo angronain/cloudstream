@@ -397,6 +397,12 @@ class VlcEngine(factory: MediaPlayerFactory) {
         if (volume > 0) AppData.updateSettings { it.copy(playerVolume = volume) }
     }
 
+    /** Plays at a [fraction] of the volume for now, the volume itself and the saved one stay */
+    fun fadeTo(fraction: Float) {
+        val faded = (volume * fraction).toInt()
+        vlc { player.audio().setVolume(faded) }
+    }
+
     fun changeRate(value: Float) {
         rate = value
         vlc { player.controls().setRate(value) }

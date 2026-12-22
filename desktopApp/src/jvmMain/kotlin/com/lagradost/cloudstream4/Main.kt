@@ -32,6 +32,7 @@ import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDns
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.JsonFileStore
+import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.ui.App
@@ -57,6 +58,8 @@ fun main() {
     System.setProperty("apple.awt.application.appearance", "system")
     AppVisibility.install()
     AppDns.install()
+    // Before any extension loads
+    KnownTitles.install()
     // Covers closing the window, Cmd+Q and logging out
     Runtime.getRuntime().addShutdownHook(Thread {
         ActivePlayback.saveNow()
