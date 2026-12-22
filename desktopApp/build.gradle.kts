@@ -85,6 +85,9 @@ tasks.withType<JavaExec> {
     jvmArgs("--enable-native-access=ALL-UNNAMED", *extensionJvmArgs)
 }
 
+// Tests get a home folder of their own, they must never read or change the installed app's library and accounts
+tasks.withType<Test> { systemProperty("user.home", temporaryDir.path) }
+
 compose.resources {
     packageOfResClass = "com.lagradost.cloudstream4.desktop.generated.resources"
     generateResClass = always

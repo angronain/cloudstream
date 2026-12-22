@@ -21,7 +21,13 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /** The signed in AniList account. Tokens last a year and cannot be renewed, the user signs in again then. */
-data class AniListAccount(val accessToken: String, val expiresAt: Long, val userId: Int, val username: String)
+data class AniListAccount(
+    // Empty until it is loaded from the system's store
+    val accessToken: String = "",
+    val expiresAt: Long = 0,
+    val userId: Int = 0,
+    val username: String = "",
+)
 
 sealed interface AniListState {
     data object SignedOut : AniListState
@@ -97,8 +103,12 @@ object AniList {
     private class TokenRefused : Exception("AniList refused the token")
 
     /** The account, null if there is none or its token ran out */
-    private fun account(): AniListAccount? {
-        val account = AppData.aniListAccount ?: return null
+    private suspend fun account(): AniListAccount? {
+        AppData.accountsReady()
+        val account = AppData.aniListAccount
+        // The system's store did not give the token, Settings then offers to sign in again
+        if (account == null && _state.value is AniListState.SignedIn) _state.value = AniListState.SignedOut
+        if (account == null || account.accessToken.isEmpty()) return null
         if (account.expiresAt > System.currentTimeMillis()) return account
         dropAccount()
         return null

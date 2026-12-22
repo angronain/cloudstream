@@ -22,9 +22,10 @@ import java.util.TimeZone
 
 /** The signed in Trakt account */
 data class TraktAccount(
-    val accessToken: String,
-    val refreshToken: String,
-    val expiresAt: Long,
+    // Empty until they are loaded from the system's store
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val expiresAt: Long = 0,
     val username: String? = null,
 )
 
@@ -121,7 +122,11 @@ object Trakt {
     }
 
     private suspend fun accessToken(): String? {
-        val account = AppData.traktAccount ?: return null
+        AppData.accountsReady()
+        val account = AppData.traktAccount
+        // The system's store did not give the tokens, Settings then offers to sign in again
+        if (account == null && _state.value is TraktState.SignedIn) _state.value = TraktState.SignedOut
+        if (account == null || account.refreshToken.isEmpty()) return null
         if (System.currentTimeMillis() < account.expiresAt - 60_000) return account.accessToken
         val response = app.post(
             "$HOST/oauth/token",

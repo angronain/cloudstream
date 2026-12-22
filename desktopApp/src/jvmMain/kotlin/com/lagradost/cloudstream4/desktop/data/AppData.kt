@@ -44,6 +44,10 @@ data class MediaEntry(
     val posterUrl: String? = null,
     val type: TvType? = null,
     val posterHeaders: Map<String, String>? = null,
+    /** The year a movie came out or a show started, and its ids, as the extension gives them: subtitles are searched with them */
+    val year: Int? = null,
+    val imdbId: String? = null,
+    val tmdbId: Int? = null,
 )
 
 fun SearchResponse.toMediaEntry() = MediaEntry(name, url, apiName, posterUrl, type, posterHeaders)
@@ -505,30 +509,37 @@ object AppData {
 
     private fun changed(key: String) = _changes.persist("changes") { it + (key to System.currentTimeMillis()) }
 
-    /** The signed in Trakt account, kept out of backups and sync */
-    var traktAccount: TraktAccount?
-        get() = store.get<TraktAccount>("trakt")
-        set(value) = store.set("trakt", value)
-
-    /** The signed in AniList account, kept out of backups and sync */
-    var aniListAccount: AniListAccount?
-        get() = store.get<AniListAccount>("anilist")
-        set(value) = store.set("anilist", value)
-
-    /** Signed in subtitle site accounts by site name, kept out of backups and sync */
-    val subtitleAccounts: Map<String, SubtitleAccount>
-        get() = store.get<Map<String, SubtitleAccount>>("subtitleAccounts").orEmpty()
-
-    fun setSubtitleAccount(site: String, account: SubtitleAccount?) {
-        val next = subtitleAccounts.toMutableMap()
-        if (account == null) next.remove(site) else next[site] = account
-        store.set("subtitleAccounts", next)
-        _subtitleAccountsChanged.value++
-    }
-
     private val _subtitleAccountsChanged = MutableStateFlow(0)
     /** Changes whenever a subtitle site account is added or removed, for the settings screen */
     val subtitleAccountsChanged: StateFlow<Int> = _subtitleAccountsChanged.asStateFlow()
+
+    /** The signed in accounts, their passwords and tokens are in the system's store. Until [accountsReady] those can be missing */
+    private val accounts = AccountVault(store, SecretStores::forApp, SecretStores.isInstalledApp) { _subtitleAccountsChanged.update { it + 1 } }
+
+    /** Waits until the passwords and tokens are loaded, which starts with the app */
+    suspend fun accountsReady() = accounts.awaitLoaded()
+
+    /** Finishes saving accounts, called when the app quits, before the files are written */
+    fun finishAccountWrites() = accounts.flush()
+
+    /** The signed in Trakt account, kept out of backups and sync */
+    var traktAccount: TraktAccount?
+        get() = accounts["trakt"]?.let { mapper.convertValue(it, TraktAccount::class.java) }
+        set(value) = accounts.set("trakt", value?.let { mapper.valueToTree(it) })
+
+    /** The signed in AniList account, kept out of backups and sync */
+    var aniListAccount: AniListAccount?
+        get() = accounts["anilist"]?.let { mapper.convertValue(it, AniListAccount::class.java) }
+        set(value) = accounts.set("anilist", value?.let { mapper.valueToTree(it) })
+
+    /** Signed in subtitle site accounts by site name, kept out of backups and sync */
+    val subtitleAccounts: Map<String, SubtitleAccount>
+        get() = accounts.all("subtitleAccounts").mapValues { mapper.convertValue(it.value, SubtitleAccount::class.java) }
+
+    fun setSubtitleAccount(site: String, account: SubtitleAccount?) {
+        accounts.set("subtitleAccounts/$site", account?.let { mapper.valueToTree(it) })
+        _subtitleAccountsChanged.update { it + 1 }
+    }
 
     /** This computer, so it can tell its own sync file from the others' */
     val deviceId: String by lazy {

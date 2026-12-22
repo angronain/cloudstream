@@ -93,7 +93,7 @@ object SkipTimes {
                 media.type.isAnime() -> null
                 else -> search(media.name, ids?.year)
             }
-            val imdbId = ids?.imdb ?: title?.let { Tmdb.imdbId(it) }
+            val imdbId = ids?.imdb ?: title?.let { Tmdb.imdbId(it.id, it.movie) }
             if (title == null && imdbId == null) return emptyList()
             val usualLengthMs = title?.let { runCatching { Tmdb.details(it).runtime }.getOrNull() }?.let { it * 60_000L }
 

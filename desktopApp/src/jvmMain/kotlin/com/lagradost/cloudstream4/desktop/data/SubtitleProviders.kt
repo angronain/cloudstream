@@ -3,7 +3,6 @@ package com.lagradost.cloudstream4.desktop.data
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.module.kotlin.readValue
-import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
@@ -24,9 +23,14 @@ data class SubtitleQuery(
     val language: String,
     val season: Int? = null,
     val episode: Int? = null,
+    /** The year a movie came out or a show started, never an episode's */
     val year: Int? = null,
     val imdbId: String? = null,
-)
+    /** Where a show is from, like US, for shows of the same name */
+    val country: String? = null,
+) {
+    val isEpisode: Boolean get() = season != null || episode != null
+}
 
 /** A subtitle file found on a subtitle site */
 data class OnlineSubtitle(
@@ -70,6 +74,8 @@ object SubtitleProviders {
 
     /** Every usable site at once, the ones that fail are left out */
     suspend fun search(query: SubtitleQuery): List<OnlineSubtitle> = coroutineScope {
+        // Passwords and keys are read from the system's store in the background when the app starts
+        AppData.accountsReady()
         all.filter { it.usable }.map { provider ->
             async {
                 try {
@@ -99,40 +105,26 @@ object SubtitleProviders {
         File(dir, "${file.nameWithoutExtension}.$extension").apply { writeText(text) }
     }
 
-    /** The IMDb id of a title, which SubSource needs and the others search better with */
-    suspend fun imdbId(title: String, type: TvType?): String? = try {
-        val movie = when (type) {
-            TvType.Movie, TvType.AnimeMovie, TvType.Documentary, TvType.Torrent -> true
-            null -> null
-            else -> false
-        }
-        Tmdb.find(title, null, movie)?.let { Tmdb.imdbId(it) }
-    } catch (t: Throwable) {
-        if (t is CancellationException) throw t
-        null
-    }
+    /** Names read as Latin-1 that were UTF-8 are turned back, episodes can be numbered with accents or in Chinese */
+    private fun zipName(name: String): String =
+        if (name.all { it.code <= 0xFF }) name.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8).takeUnless { '\uFFFD' in it } ?: name
+        else name
 
     /** The subtitle files of a zip, the one for [episode] when it holds a whole season */
     fun fromZip(bytes: ByteArray, season: Int?, episode: Int?): String {
         val files = mutableListOf<Pair<String, ByteArray>>()
-        ZipInputStream(bytes.inputStream()).use { zip ->
+        // Names in another encoding than UTF-8 would stop the reading, this one takes any byte
+        ZipInputStream(bytes.inputStream(), Charsets.ISO_8859_1).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (!entry.isDirectory && entry.name.substringAfterLast('.').lowercase() in setOf("srt", "vtt", "ass", "ssa")) {
-                    files += entry.name to zip.readBytes()
+                    files += zipName(entry.name) to zip.readBytes()
                 }
             }
         }
         if (files.isEmpty()) error(tr("The download has no subtitle file"))
-        val chosen = if (episode != null) {
-            val patterns = listOfNotNull(
-                season?.let { Regex("""(?i)s0*${it}\s*e0*$episode(?!\d)""") },
-                season?.let { Regex("""(?i)(?<!\d)0*${it}x0*$episode(?!\d)""") },
-                Regex("""(?i)(?:e|ep|episode)\s*0*$episode(?!\d)"""),
-            )
-            patterns.firstNotNullOfOrNull { pattern -> files.firstOrNull { pattern.containsMatchIn(it.first.substringAfterLast('/')) } }
-                ?: files.singleOrNull() ?: error(tr("The download has no subtitle for this episode"))
-        } else files.maxBy { it.second.size }
+        val chosen = SubtitleZip.pick(files.map { it.first }, files.map { it.second.size }, season, episode)?.let(files::get)
+            ?: error(tr("The download has no subtitle for this episode"))
         return subtitleText(chosen.second)
     }
 
@@ -193,7 +185,10 @@ object OpenSubtitles : SubtitleProvider("OpenSubtitles") {
         // The api redirects unless the parameters are sorted and lowercase
         val params = sortedMapOf("languages" to query.language.lowercase())
         if (query.imdbId != null) params["imdb_id"] = query.imdbId.removePrefix("tt").trimStart('0')
-        else params["query"] = query.title.lowercase()
+        else {
+            params["query"] = query.title.lowercase()
+            if (!query.isEpisode) query.year?.let { params["year"] = "$it" }
+        }
         query.episode?.let { params["episode_number"] = "$it" }
         query.season?.let { params["season_number"] = "$it" }
         val text = app.get("$HOST/subtitles", headers = headers, params = params).text
@@ -261,10 +256,14 @@ object SubDl : SubtitleProvider("SubDL") {
     override suspend fun search(query: SubtitleQuery): List<OnlineSubtitle> {
         val key = account?.token ?: return emptyList()
         val params = mutableMapOf("api_key" to key, "languages" to code(query.language), "subs_per_page" to "30")
-        if (query.imdbId != null) params["imdb_id"] = query.imdbId else params["film_name"] = query.title
+        if (query.imdbId != null) params["imdb_id"] = query.imdbId
+        else {
+            params["film_name"] = query.title
+            // The id already says which title it is, and the year of a show could be compared with an episode's
+            if (!query.isEpisode) query.year?.let { params["year"] = "$it" }
+        }
         query.season?.let { params["season_number"] = "$it" }
         query.episode?.let { params["episode_number"] = "$it" }
-        query.year?.let { params["year"] = "$it" }
         val response = mapper.readValue<Response>(app.get("$API/api/v1/subtitles", params = params).text)
         return response.subtitles.mapNotNull { subtitle ->
             OnlineSubtitle(name, subtitle.url ?: return@mapNotNull null, subtitle.releaseName, subtitle.lang, hearingImpaired = subtitle.hearingImpaired == true)
@@ -275,12 +274,12 @@ object SubDl : SubtitleProvider("SubDL") {
         SubtitleProviders.fromZip(app.get("https://dl.subdl.com${subtitle.id}").okhttpResponse.body.bytes(), query.season, query.episode)
 }
 
-/** SubSource, found by the IMDb id */
+/** SubSource, found by the IMDb id, or by name when there is none */
 object SubSource : SubtitleProvider("SubSource") {
     private const val API = "https://api.subsource.net/v1"
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private data class Found(val link: String = "")
+    private data class Found(val link: String = "", val title: String = "", val type: String = "", val releaseYear: Int? = null)
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class Search(val results: List<Found> = emptyList())
@@ -304,11 +303,18 @@ object SubSource : SubtitleProvider("SubSource") {
     private data class Details(val subtitle: Token = Token())
 
     override suspend fun search(query: SubtitleQuery): List<OnlineSubtitle> {
-        val imdb = query.imdbId ?: return emptyList()
         val search = mapper.readValue<Search>(
-            app.post("$API/movie/search", json = mapOf("includeSeasons" to false, "limit" to 15, "query" to imdb, "signal" to "{}")).text
+            app.post("$API/movie/search", json = mapOf("includeSeasons" to false, "limit" to 15, "query" to (query.imdbId ?: query.title), "signal" to "{}")).text
         )
-        val slug = search.results.firstOrNull()?.link?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val found = if (query.imdbId != null) search.results.firstOrNull() else {
+            val results = search.results.filter { (it.type == "movie") != query.isEpisode }
+            // Names are not unique, without a year only one title can be meant
+            val candidates = results.mapIndexed { i, it -> TitleCandidate(i, it.type == "movie", listOf(it.title), it.releaseYear) }
+            TitleMatch.pick(candidates, query.title, query.year)
+                ?.takeIf { query.year != null || candidates.count { other -> TitleMatch.sameName(other.names.first(), query.title) } == 1 }
+                ?.let { results[it.id] }
+        }
+        val slug = found?.link?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: return emptyList()
         val path = if (query.season != null) "$slug/season-${query.season}" else slug
         val language = SubtitleProviders.englishName(query.language)
         val items = mapper.readValue<Listing>(app.get("$API/subtitles/$path").text).subtitles.filter {
@@ -340,6 +346,9 @@ object Addic7ed : SubtitleProvider("Addic7ed") {
         "pl" to ("21" to "Polish"), "tr" to ("16" to "Turkish"), "sv" to ("18" to "Swedish"), "hi" to ("55" to "Hindi"),
     )
 
+    /** The show or movie of "The Office (US) - 01x02 - Diversity day" */
+    private fun titleOf(text: String) = text.replace(Regex("""\s+-\s+\d+x\d+.*"""), "").trim()
+
     private fun absolute(url: String) = when {
         url.startsWith("http") -> url
         url.startsWith("/") -> HOST + url
@@ -350,27 +359,31 @@ object Addic7ed : SubtitleProvider("Addic7ed") {
         val (number, languageName) = languages[query.language.lowercase()] ?: return emptyList()
         val season = query.season ?: 0
         val episode = query.episode ?: 0
-        val words = if (season > 0) "${query.title.trim()} $season $episode" else query.title.trim()
+        val title = TitleMatch.split(query.title).name
+        val words = if (season > 0) "$title $season $episode" else title
         val response = app.get("$HOST/search.php", params = mapOf("search" to words, "Submit" to "Search"))
+        // It allows few searches in a row, that is not the same as finding nothing
+        if (!response.isSuccessful) error("HTTP ${response.code}")
         var page = response.url
         if (!page.contains("/movie/") && !page.contains("/serie/")) {
-            val selector = when {
-                season > 0 -> "a[href~=serie/.+/$season/$episode/]"
-                query.year != null -> "a[href~=movie/]:contains(${query.year})"
-                else -> "a[href~=movie/]"
-            }
-            page = response.document.select("table.tabel a").select(selector).firstOrNull()?.attr("href")?.let(::absolute) ?: return emptyList()
+            val selector = if (season > 0) "a[href~=serie/[^/]+/$season/$episode/]" else "a[href~=movie/]"
+            // "The Office (UK) - 01x02 - Work experience", or "Dune (2021)"
+            val listed = response.document.select("table.tabel a").select(selector).map { titleOf(it.text()) to it.attr("href") }
+            val chosen = TitleMatch.pickListed(listed.map { it.first }, query.title, query.year, query.country) ?: return emptyList()
+            page = absolute(listed.first { it.first == chosen }.second)
         }
         // Episode pages can be filtered by language
         if (page.contains("/serie/")) page = page.substringBeforeLast("/") + "/$number"
         val document = app.get(page).document
-        val title = document.selectFirst("span.titulo")?.text()?.substringBefore(" Subtitle").orEmpty()
+        val found = document.selectFirst("span.titulo")?.text()?.substringBefore(" Subtitle").orEmpty()
+        // A search with one result opens it right away, it can be another show too
+        if (found.isNotBlank() && TitleMatch.pickListed(listOf(titleOf(found)), query.title, query.year, query.country) == null) return emptyList()
         return document.select(".tabel95 .tabel95 tr:has(.language)").filter { it.selectFirst(".language")?.text()?.trim() == languageName }.mapNotNull { row ->
             val table = row.parent() ?: return@mapNotNull null
             val link = row.selectFirst("a[href~=updated/|original/]")?.attr("href") ?: return@mapNotNull null
             val version = table.select(".NewsTitle").text().substringAfter("Version ").substringBefore(", Duration")
             OnlineSubtitle(
-                name, absolute(link), listOf(title, version).filter { it.isNotBlank() }.joinToString(" · "), languageName,
+                name, absolute(link), listOf(found, version).filter { it.isNotBlank() }.joinToString(" · "), languageName,
                 hearingImpaired = table.select("[title=\"Hearing Impaired\"]").isNotEmpty(),
             )
         }.distinctBy { it.id }

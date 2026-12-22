@@ -82,7 +82,16 @@ object Tmdb {
         @JsonProperty("first_air_date") val firstAirDate: String? = null,
         @JsonProperty("poster_path") val posterPath: String? = null,
         @JsonProperty("backdrop_path") val backdropPath: String? = null,
+        @JsonProperty("original_title") val originalTitle: String? = null,
+        @JsonProperty("original_name") val originalName: String? = null,
+        @JsonProperty("origin_country") val countries: List<String>? = null,
+        @JsonProperty("external_ids") val externalIds: ExternalIds? = null,
     ) {
+        fun toCandidate(movie: Boolean) = TitleCandidate(
+            id, movie, listOfNotNull(title ?: name, originalTitle ?: originalName).distinct(),
+            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(),
+        )
+
         fun toTitle(movie: Boolean) = TmdbTitle(
             id, movie, title ?: name ?: "", (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), posterPath, backdropPath,
         )
@@ -99,7 +108,7 @@ object Tmdb {
         }
 
     private suspend fun page(path: String, params: Map<String, String> = emptyMap()): List<Result> {
-        val text = app.get("$HOST/$path", params = params + mapOf("api_key" to API_KEY, "language" to language)).text
+        val text = app.get("$HOST/$path", params = mapOf("api_key" to API_KEY, "language" to language) + params).text
         return mapper.readValue<Page>(text).results
     }
 
@@ -119,10 +128,61 @@ object Tmdb {
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class ExternalIds(@JsonProperty("imdb_id") val imdbId: String? = null)
 
-    /** The IMDb id of [title], like tt0386676 */
-    suspend fun imdbId(title: TmdbTitle): String? {
-        val text = app.get("$HOST/${if (title.movie) "movie" else "tv"}/${title.id}/external_ids", params = mapOf("api_key" to API_KEY)).text
+    /** The IMDb id of a title, like tt0386676 */
+    suspend fun imdbId(id: Int, movie: Boolean): String? {
+        val text = app.get("$HOST/${kind(movie)}/$id/external_ids", params = mapOf("api_key" to API_KEY)).text
         return mapper.readValue<ExternalIds>(text).imdbId?.takeIf { it.startsWith("tt") }
+    }
+
+    private fun kind(movie: Boolean) = if (movie) "movie" else "tv"
+
+    /** Titles named like [name], best known first, to choose from with [TitleMatch.pick]. [english] ignores the app language */
+    suspend fun candidates(name: String, year: Int?, movie: Boolean?, english: Boolean = false): List<TitleCandidate> {
+        val params = mapOf("query" to name) + if (english) mapOf("language" to "en-US") else emptyMap()
+        return when (movie) {
+            true -> page("search/movie", params + (year?.let { mapOf("year" to "$it") } ?: emptyMap())).map { it.toCandidate(true) }
+            false -> page("search/tv", params + (year?.let { mapOf("first_air_date_year" to "$it") } ?: emptyMap())).map { it.toCandidate(false) }
+            null -> page("search/multi", params).filter { it.mediaType == "movie" || it.mediaType == "tv" }.map { it.toCandidate(it.mediaType == "movie") }
+        }
+    }
+
+    /** Whether the names shown are in another language than English */
+    val isTranslated: Boolean get() = !language.startsWith("en")
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class AlternativeTitle(val title: String = "")
+
+    /** Movies have them in titles, shows in results */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class AlternativeTitles(val titles: List<AlternativeTitle> = emptyList(), val results: List<AlternativeTitle> = emptyList())
+
+    /** Other names of a title, like Shingeki no Kyojin for Attack on Titan */
+    suspend fun otherNames(candidate: TitleCandidate): List<String> {
+        val text = app.get("$HOST/${kind(candidate.movie)}/${candidate.id}/alternative_titles", params = mapOf("api_key" to API_KEY)).text
+        return mapper.readValue<AlternativeTitles>(text).let { it.titles + it.results }.map { it.title }.filter { it.isNotBlank() }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class Found(
+        @JsonProperty("movie_results") val movies: List<Result> = emptyList(),
+        @JsonProperty("tv_results") val shows: List<Result> = emptyList(),
+    )
+
+    /** The title with the IMDb id [imdbId] */
+    suspend fun byImdbId(imdbId: String): TitleCandidate? {
+        val text = app.get("$HOST/find/$imdbId", params = mapOf("api_key" to API_KEY, "external_source" to "imdb_id", "language" to language)).text
+        val found = mapper.readValue<Found>(text)
+        return found.movies.firstOrNull()?.toCandidate(true) ?: found.shows.firstOrNull()?.toCandidate(false)
+    }
+
+    /** The title with the TMDB id [id], and its IMDb id */
+    suspend fun byId(id: Int, movie: Boolean): Pair<TitleCandidate, String?> {
+        val text = app.get(
+            "$HOST/${kind(movie)}/$id",
+            params = mapOf("api_key" to API_KEY, "language" to language, "append_to_response" to "external_ids"),
+        ).text
+        val result = mapper.readValue<Result>(text)
+        return result.toCandidate(movie) to result.externalIds?.imdbId?.takeIf { it.startsWith("tt") }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
