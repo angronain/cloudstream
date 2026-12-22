@@ -106,7 +106,7 @@ object Vlc {
  * Wraps a LibVLC media player that renders frames into a Compose [ImageBitmap], so the video
  * can be drawn with regular Compose UI layered on top, on every desktop platform.
  */
-class VlcEngine(factory: MediaPlayerFactory) {
+class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     init {
         AppLog.log("Player: opening")
     }
@@ -145,10 +145,19 @@ class VlcEngine(factory: MediaPlayerFactory) {
     var audioDelayMs by mutableStateOf(0L)
         private set
     /** Positive shows subtitles later */
-    var subtitleDelayMs by mutableStateOf(0L)
+    override var subtitleDelayMs by mutableStateOf(0L)
         private set
     var hasFinished by mutableStateOf(false)
         private set
+    override var subtitleFile by mutableStateOf<File?>(null)
+        private set
+
+    /** The TV that plays the video in place of this computer. Controls go to it, and the state above is its state. */
+    var remote by mutableStateOf<RemotePlayer?>(null)
+        private set
+    /** VLC can go above the recorded volume, a TV has its own scale */
+    val maxVolume: Int get() = if (remote != null) 100 else 200
+    private var volumeHere = 100
 
     /** Only touched on the UI thread */
     private var bitmap = Bitmap()
@@ -250,6 +259,8 @@ class VlcEngine(factory: MediaPlayerFactory) {
                     isPlaying = true
                     isBuffering = false
                 }
+                // Opened after the TV took over, it was too early to pause it then
+                if (remote != null) vlc { player.controls().setPause(true) }
                 if (!aspectFromTrack) refreshAspect()
             }
 
@@ -284,10 +295,10 @@ class VlcEngine(factory: MediaPlayerFactory) {
 
     private fun ui(block: () -> Unit) = SwingUtilities.invokeLater(block)
 
-    /** [ui] for what VLC says about a video, dropped if another one was asked for since */
+    /** [ui] for what VLC says about a video, dropped if another one was asked for since, or while a TV plays it */
     private fun ofVideo(block: () -> Unit) {
         val video = openedVideo
-        ui { if (video == requestedVideo) block() }
+        ui { if (remote == null && video == requestedVideo) block() }
     }
 
     /**
@@ -357,10 +368,7 @@ class VlcEngine(factory: MediaPlayerFactory) {
         }
     }
 
-    fun play(url: String, startMs: Long = 0) {
-        // Only the kind of link and its host, links often carry personal tokens
-        AppLog.log("Player: playing ${runCatching { java.net.URI(url).let { "${it.scheme}://${it.host ?: ""}" } }.getOrDefault("?")} from ${startMs / 1000}s")
-        val video = ++requestedVideo
+    private fun reset(startMs: Long) {
         hasError = false
         hasFinished = false
         isPlaying = false
@@ -369,11 +377,52 @@ class VlcEngine(factory: MediaPlayerFactory) {
         lengthMs = 0
         audioDelayMs = 0
         subtitleDelayMs = 0
+        subtitleFile = null
         videoAspect = null
         aspectFromTrack = false
         audioTracks = emptyList()
         subtitleTracks = emptyList()
         subtitleTrack = -1
+    }
+
+    override fun startRemote(player: RemotePlayer) {
+        volumeHere = volume
+        remote = player
+        vlc { this.player.controls().setPause(true) }
+        isPlaying = false
+        isBuffering = true
+    }
+
+    override fun openRemote(startMs: Long) {
+        // What VLC still says about the video it had open no longer counts, also once it plays here again
+        requestedVideo++
+        vlc { player.controls().stop() }
+        reset(startMs)
+    }
+
+    override fun showRemote(state: RemoteState) {
+        if (remote == null) return
+        isPlaying = state.playing
+        isBuffering = state.buffering
+        timeMs = state.timeMs
+        if (state.lengthMs > 0) lengthMs = state.lengthMs
+        volume = state.volume
+        hasFinished = state.finished
+    }
+
+    override fun stopRemote() {
+        if (remote == null) return
+        remote = null
+        volume = volumeHere
+        isPlaying = false
+        isBuffering = false
+    }
+
+    fun play(url: String, startMs: Long = 0) {
+        // Only the kind of link and its host, links often carry personal tokens
+        AppLog.log("Player: playing ${runCatching { java.net.URI(url).let { "${it.scheme}://${it.host ?: ""}" } }.getOrDefault("?")} from ${startMs / 1000}s")
+        val video = ++requestedVideo
+        reset(startMs)
         val options = buildList {
             if (startMs > 0) add(":start-time=${startMs / 1000.0}")
         }.toTypedArray()
@@ -390,6 +439,7 @@ class VlcEngine(factory: MediaPlayerFactory) {
     }
 
     fun togglePause() {
+        remote?.let { return it.setPaused(isPlaying) }
         if (hasFinished) {
             hasFinished = false
             onSeek?.invoke(0)
@@ -402,18 +452,26 @@ class VlcEngine(factory: MediaPlayerFactory) {
         }
     }
 
-    fun setPaused(paused: Boolean) = vlc { player.controls().setPause(paused) }
+    fun setPaused(paused: Boolean) {
+        remote?.let { return it.setPaused(paused) }
+        vlc { player.controls().setPause(paused) }
+    }
 
     fun seekTo(ms: Long) {
         val clamped = if (lengthMs > 0) ms.coerceIn(0, lengthMs) else ms.coerceAtLeast(0)
         timeMs = clamped
         onSeek?.invoke(clamped)
+        remote?.let { return it.seekTo(clamped) }
         vlc { player.controls().setTime(clamped) }
     }
 
     fun skip(ms: Long) = seekTo(timeMs + ms)
 
     fun changeVolume(value: Int) {
+        remote?.let {
+            volume = value.coerceIn(0, maxVolume)
+            return it.changeVolume(volume)
+        }
         volume = value.coerceIn(0, 200)
         val volume = volume
         vlc { player.audio().setVolume(volume) }
@@ -423,8 +481,15 @@ class VlcEngine(factory: MediaPlayerFactory) {
 
     /** Plays at a [fraction] of the volume for now, the volume itself and the saved one stay */
     fun fadeTo(fraction: Float) {
+        // A TV gets no fade, its volume is its own and would stay low
+        if (remote != null) return
         val faded = (volume * fraction).toInt()
         vlc { player.audio().setVolume(faded) }
+    }
+
+    fun toggleMute() {
+        remote?.let { return it.toggleMute() }
+        changeVolume(if (volume == 0) 100 else 0)
     }
 
     fun changeRate(value: Float) {
@@ -458,11 +523,19 @@ class VlcEngine(factory: MediaPlayerFactory) {
     }
 
     fun selectSubtitle(id: Int) {
+        subtitleFile = null
         vlc { player.subpictures().setTrack(id) }
         refreshTracks()
     }
 
-    suspend fun addSubtitleFile(file: File): Boolean = suspendCancellableCoroutine { result ->
+    suspend fun addSubtitleFile(file: File): Boolean {
+        // The TV gets it from the file, VLC may have no video open to add it to
+        val added = addSubtitleHere(file) || remote != null
+        if (added) subtitleFile = file
+        return added
+    }
+
+    private suspend fun addSubtitleHere(file: File): Boolean = suspendCancellableCoroutine { result ->
         if (released) {
             result.resume(false)
             return@suspendCancellableCoroutine
@@ -476,7 +549,13 @@ class VlcEngine(factory: MediaPlayerFactory) {
         }
     }
 
-    fun stop() = vlc { player.controls().stop() }
+    fun stop() {
+        remote?.let {
+            it.stopMedia()
+            return openRemote(0)
+        }
+        vlc { player.controls().stop() }
+    }
 
     fun release() {
         if (released) return

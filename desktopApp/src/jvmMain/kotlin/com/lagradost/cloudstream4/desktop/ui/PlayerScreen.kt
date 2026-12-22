@@ -115,6 +115,8 @@ import com.lagradost.cloudstream4.desktop.data.AniList
 import com.lagradost.cloudstream4.desktop.data.PlayerKind
 import com.lagradost.cloudstream4.desktop.data.SavedSource
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
+import com.lagradost.cloudstream4.desktop.cast.CastController
+import com.lagradost.cloudstream4.desktop.cast.CastMedia
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.audio
@@ -154,6 +156,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.DrawableResource
@@ -228,6 +231,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (windowState?.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
         }
     }
+    val cast = remember(engine) { CastController(engine, scope) }
+    DisposableEffect(cast) { onDispose { cast.release() } }
 
     // The link and episode the engine's clock belongs to, it is kept between episodes and links
     var engineEpisode by remember { mutableStateOf<String?>(null) }
@@ -277,14 +282,44 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     LaunchedEffect(viewModel) {
         if (viewModel.state.value.selectedLink == null && engineEpisode != null) engine.stop()
     }
+    // What VLC has open, not always the selected link: the TV may have moved on to another one
+    var linkHere by remember { mutableStateOf<ExtractorLink?>(null) }
+    fun playHere(link: ExtractorLink, startMs: Long) {
+        linkHere = link
+        engine.play(link.playbackUrl(), startMs)
+        link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
+    }
+    fun castMedia(link: ExtractorLink) = CastMedia(
+        link, playable.title, route.media.name.takeIf { it != playable.title }, playable.posterUrl ?: route.media.posterUrl, route.media.posterHeaders.orEmpty(),
+    )
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
         val link = state.selectedLink ?: return@LaunchedEffect
         engineEpisode = playable.data
         playing = link
         startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
-        engine.play(link.playbackUrl(), startedAtMs)
-        link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
+        if (cast.open(castMedia(link), startedAtMs)) linkHere = null else playHere(link, startedAtMs)
+    }
+    // Back from the TV: the video here is still open unless the TV played another one
+    cast.onReturn = { positionMs, play ->
+        val link = viewModel.state.value.selectedLink
+        if (link != null && link === linkHere) {
+            engine.seekTo(positionMs)
+            if (play) engine.setPaused(false)
+        } else if (link != null) {
+            val subtitle = engine.subtitleFile
+            val delayMs = engine.subtitleDelayMs
+            playHere(link, positionMs)
+            // Too early to pause before it plays
+            if (!play) scope.launch {
+                snapshotFlow { engine.isPlaying }.first { it }
+                if (linkHere === link) engine.setPaused(true)
+            }
+            if (subtitle != null) scope.launch {
+                snapshotFlow { engine.lengthMs > 0 }.first { it }
+                if (linkHere === link && engine.addSubtitleFile(subtitle)) engine.changeSubtitleDelay(delayMs)
+            }
+        }
     }
 
     // Switches to the audio track the user picked before (for this show, else anywhere), once per link
@@ -334,8 +369,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         var started = false
         while (true) {
             delay(1_000)
-            // Paused by the user, not stuck
-            if (!engine.isPlaying && !engine.isBuffering) {
+            // Paused by the user, not stuck. A TV that cannot play the video says so itself.
+            if (engine.remote != null || !engine.isPlaying && !engine.isBuffering) {
                 stalledSeconds = 0
                 continue
             }
@@ -537,6 +572,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
 
     fun enterPip() {
+        // There is no picture here to show while the TV plays
+        if (engine.remote != null) return
         // A fullscreen main window would hide the floating one
         if (windowState?.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
         navigator.enterPip(route)
@@ -552,7 +589,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     // A menu is a separate popup, the mouse moving or scrolling in it does not count as interacting with the player
     val openMenus = remember { mutableIntStateOf(0) }
-    val controlsVisible = !engine.isPlaying || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
+    val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -815,7 +852,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     Key.DirectionRight, Key.L -> engine.skip(seekMs)
                     Key.DirectionUp -> engine.changeVolume(engine.volume + 5)
                     Key.DirectionDown -> engine.changeVolume(engine.volume - 5)
-                    Key.M -> engine.changeVolume(if (engine.volume == 0) 100 else 0)
+                    Key.M -> engine.toggleMute()
                     Key.F -> toggleFullscreen()
                     Key.N -> if (hasNext) playNext()
                     Key.P -> enterPip()
@@ -846,6 +883,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             ) {
                 VideoFrame(frame, engine.videoAspect)
             }
+        }
+        CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
+            engine.togglePause()
+            focus.requestFocus()
         }
 
         if (showShortcuts) {
@@ -902,7 +943,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
-        (subtitleNotice ?: sourceNotice)?.let { notice ->
+        (cast.notice ?: subtitleNotice ?: sourceNotice)?.let { notice ->
             Text(
                 notice,
                 color = Color.White,
@@ -913,7 +954,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
-        if (state.selectedLink == null || engine.isBuffering) {
+        if (state.selectedLink == null || engine.isBuffering && engine.remote == null) {
             Column(Modifier.align(Alignment.Center).widthIn(max = 520.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.error == null) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 Spacer(Modifier.height(16.dp))
@@ -1047,11 +1088,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         ControlButton(Res.drawable.forward, tr("Forward {0}s", settings.seekSeconds)) { engine.skip(seekMs) }
                         if (hasNext) ControlButton(Res.drawable.skip_next, tr("Next episode")) { playNext() }
                         ControlButton(if (engine.volume == 0) Res.drawable.volume_mute else Res.drawable.volume_up, tr("Mute")) {
-                            engine.changeVolume(if (engine.volume == 0) 100 else 0)
+                            engine.toggleMute()
                         }
                         Slider(
-                            value = engine.volume / 200f,
-                            onValueChange = { engine.changeVolume((it * 200).toInt()) },
+                            value = engine.volume / engine.maxVolume.toFloat(),
+                            onValueChange = { engine.changeVolume((it * engine.maxVolume).toInt()) },
                             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
                             modifier = Modifier.width(110.dp).focusProperties { canFocus = false },
                         )
@@ -1164,7 +1205,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             }
                         }
                         val otherSources = state.links.filter { it !== state.selectedLink && it.url != state.selectedLink?.url }
-                        if (engine.audioTracks.size > 2 || otherSources.isNotEmpty() || engine.audioDelayMs != 0L) {
+                        if (engine.remote == null && (engine.audioTracks.size > 2 || otherSources.isNotEmpty() || engine.audioDelayMs != 0L)) {
                             MenuButton(Res.drawable.audio, tr("Audio"), openMenus, focus) { close ->
                                 engine.audioTracks.filter { it.id >= 0 }.forEach { track ->
                                     DropdownMenuItem(
@@ -1209,7 +1250,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 }
                             }
                         }
-                        MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus) { close ->
+                        if (engine.remote == null) MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus) { close ->
                             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 DropdownMenuItem(text = { Text("${rate}x") }, onClick = {
                                     close()
@@ -1227,7 +1268,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 is SleepMode.At -> now.let { tr("{0} min", sleepMinutesLeft(sleepTimer.remainingMs ?: 0)) }
                             },
                         ) { close -> SleepTimerItems(sleepTimer, sleepMode, close) }
-                        ControlButton(Res.drawable.pip, tr("Picture-in-picture (P)")) { enterPip() }
+                        CastButton(cast, openMenus, focus) { device -> state.selectedLink?.let { cast.start(device, castMedia(it), engine.timeMs) } }
+                        if (engine.remote == null) ControlButton(Res.drawable.pip, tr("Picture-in-picture (P)")) { enterPip() }
                         ControlButton(if (isFullscreen) Res.drawable.fullscreen_exit else Res.drawable.fullscreen, tr("Fullscreen")) {
                             toggleFullscreen()
                         }

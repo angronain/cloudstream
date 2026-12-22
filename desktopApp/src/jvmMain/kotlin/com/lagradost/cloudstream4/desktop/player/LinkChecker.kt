@@ -52,7 +52,7 @@ class LinkChecker(client: OkHttpClient, timeoutMs: Long = 5_000) {
         .build()
 
     suspend fun check(link: ExtractorLink): LinkHealth =
-        check(link.url, StreamProxy.requestHeaders(link.headers, link.referer), link.type == ExtractorLinkType.M3U8)
+        check(link.url, HlsPlaylist.requestHeaders(link.headers, link.referer), link.type == ExtractorLinkType.M3U8)
 
     suspend fun check(url: String, headers: Map<String, String>, isPlaylist: Boolean = false): LinkHealth =
         suspendCancellableCoroutine { result ->
@@ -157,28 +157,6 @@ class LinkChecker(client: OkHttpClient, timeoutMs: Long = 5_000) {
     private companion object {
         const val FIRST_BYTES = 64 * 1024
         const val MAX_PLAYLIST_BYTES = 4 * 1024 * 1024
-    }
-}
-
-/** The few parts of an HLS playlist that tell a real video from a placeholder */
-object HlsPlaylist {
-    /** The first quality of a master playlist, null for a playlist of segments */
-    fun variant(playlist: String): String? {
-        val lines = playlist.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        val index = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF") }
-        if (index < 0) return null
-        return lines.drop(index + 1).firstOrNull { !it.startsWith("#") }
-    }
-
-    fun isLive(playlist: String): Boolean =
-        "#EXTINF" in playlist && "#EXT-X-ENDLIST" !in playlist && "#EXT-X-PLAYLIST-TYPE:VOD" !in playlist
-
-    /** Null when the playlist is not finished, as for live streams */
-    fun durationMs(playlist: String): Long? {
-        if ("#EXT-X-ENDLIST" !in playlist) return null
-        val seconds = playlist.lineSequence().filter { it.startsWith("#EXTINF:") }
-            .sumOf { it.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull() ?: 0.0 }
-        return (seconds * 1000).toLong().takeIf { it > 0 }
     }
 }
 
