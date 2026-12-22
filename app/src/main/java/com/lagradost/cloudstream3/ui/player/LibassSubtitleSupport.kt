@@ -175,7 +175,7 @@ class LibassSubtitleSupport private constructor(
 
         override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
             // Same as CustomDecoder, cues are shifted by -subtitleOffset
-            videoTimeMs = (positionUs - rendererOffsetUs) / 1000L + CustomDecoder.subtitleOffset
+            videoTimeMs = SubtitleShift.current.toFileUs(positionUs - rendererOffsetUs) / 1000L
             if (tracks.isNotEmpty()) requestRender()
         }
     }

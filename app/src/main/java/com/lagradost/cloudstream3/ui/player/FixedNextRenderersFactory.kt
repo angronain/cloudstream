@@ -26,6 +26,9 @@ open class CustomRenderersFactory(
     private val videoDecoding : @ExtensionRendererMode Int,
     private val audioDecoding : @ExtensionRendererMode Int,
 ) : DefaultRenderersFactory(context) {
+    /** Listens to the audio to sync subtitles, null to not touch the audio sink */
+    var audioTap: SubtitleAudioTap? = null
+
     override fun buildVideoRenderers(
         context: Context,
         extensionRendererMode: Int,
@@ -89,6 +92,16 @@ open class CustomRenderersFactory(
      */
     @OptIn(UnstableApi::class)
     override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean
+    ): AudioSink? {
+        val sink = buildPlainAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+        return if (sink == null) null else audioTap?.wrap(sink) ?: sink
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildPlainAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean

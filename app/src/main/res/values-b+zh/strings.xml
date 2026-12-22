@@ -121,6 +121,10 @@
     <string name="player_subtitles_settings_des">播放器字幕设置</string>
     <string name="chromecast_subtitles_settings">Chromecast 字幕</string>
     <string name="chromecast_subtitles_settings_des">Chromecast 字幕设置</string>
+    <string name="auto_sync_subtitles_settings">自动同步字幕</string>
+    <string name="auto_sync_subtitles_settings_des">根据视频中的语音校正提前或延迟的字幕。手动设置延迟后，当前视频将停止自动同步。</string>
+    <string name="subtitles_synced_format" formatted="true">字幕已同步（%s 秒）</string>
+    <string name="subtitles_synced_frame_rate">字幕已同步（原为其他帧率的视频制作）</string>
     <string name="eigengraumode_settings">播放速度</string>
     <string name="swipe_to_seek_settings">滑动控制进度</string>
     <string name="swipe_to_seek_settings_des">左右滑动以控制视频中的位置</string>

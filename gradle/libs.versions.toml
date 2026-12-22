@@ -57,6 +57,7 @@ tvprovider = "1.1.0"
 video = "1.0.0"
 vlcj = "4.11.0"
 onnxruntime = "1.32.0"
+onnxruntimeAndroid = "1.19.2" # From 1.22 on it needs minSdk 24, and it keeps growing
 workRuntimeKtx = "2.11.2"
 zipline = "1.27.0"
 composeMaterial3 = "1.12.0-alpha03"
@@ -153,6 +154,7 @@ tvprovider = { module = "androidx.tvprovider:tvprovider", version.ref = "tvprovi
 video = { module = "com.google.android.mediahome:video", version.ref = "video" }
 vlcj = { module = "uk.co.caprica:vlcj", version.ref = "vlcj" }
 onnxruntime = { module = "com.microsoft.onnxruntime:onnxruntime", version.ref = "onnxruntime" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntimeAndroid" }
 work-runtime-ktx = { module = "androidx.work:work-runtime-ktx", version.ref = "workRuntimeKtx" }
 zipline = { module = "app.cash.zipline:zipline-android", version.ref = "zipline" }
 

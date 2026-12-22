@@ -10,6 +10,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.Consumer
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.text.SubtitleDecoderFactory
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SimpleSubtitleDecoder
 import androidx.media3.extractor.text.Subtitle
@@ -40,7 +41,7 @@ class CustomDecoder(
     private val fallbackFormat: Format?,
     /** If not null ASS/SSA subtitles are rendered by libass */
     private val assSupport: LibassSubtitleSupport? = null
-) : SubtitleParser {
+) : ShiftingSubtitleParser {
     companion object {
         fun updateForcedEncoding(context: Context) {
             val settingsManager = PreferenceManager.getDefaultSharedPreferences(context)
@@ -67,7 +68,12 @@ class CustomDecoder(
         const val SSA_ALIGNMENT_TOP_RIGHT = 9
 
         /** Subtitle offset in milliseconds */
+        @Volatile
         var subtitleOffset: Long = 0
+
+        /** How much slower than its file the subtitle runs, for one made for a video at another frame rate */
+        @Volatile
+        var subtitleScale: Double = 1.0
         private const val UTF_8 = "UTF-8"
         private const val TAG = "CustomDecoder"
         private var overrideEncoding: String? = null
@@ -287,6 +293,10 @@ class CustomDecoder(
 
     val currentSubtitleCues = mutableListOf<SubtitleCue>()
 
+    @Volatile
+    override var parsedShift = SubtitleShift(0)
+        private set
+
 
     override fun parse(
         data: ByteArray,
@@ -296,6 +306,8 @@ class CustomDecoder(
         output: Consumer<CuesWithTiming>
     ) {
         val currentStyle = style
+        val shift = SubtitleShift.current
+        parsedShift = shift
         // False when libass renders this subtitle
         var forwardCues = true
         val customOutput = Consumer<CuesWithTiming> { cue ->
@@ -314,8 +326,9 @@ class CustomDecoder(
             val updatedCues =
                 CuesWithTiming(
                     newCue.cues,
-                    newCue.startTimeUs - subtitleOffset.times(1000),
-                    newCue.durationUs
+                    shift.toVideoUs(newCue.startTimeUs),
+                    if (shift.scale == 1.0 || newCue.durationUs <= 0) newCue.durationUs
+                    else (newCue.durationUs * shift.scale).toLong()
                 )
 
             if (forwardCues) {
@@ -414,6 +427,12 @@ class CustomSubtitleDecoderFactory(
     }
 
     private var latestDecoder: WeakReference<CustomDecoder>? = null
+    private var latestRetimer: WeakReference<RetimingSubtitleDecoder>? = null
+
+    /** Shows the current subtitle with the current offset, to be called on the playback thread */
+    fun retime(renderer: TextRenderer) {
+        latestRetimer?.get()?.retime(renderer)
+    }
 
     fun getSubtitleCues(): List<SubtitleCue>? {
         return latestDecoder?.get()?.currentSubtitleCues
@@ -428,9 +447,11 @@ class CustomSubtitleDecoderFactory(
         // Allow garbage collection if player releases the decoder
         latestDecoder = WeakReference(parser)
 
-        return DelegatingSubtitleDecoder(
-            parser::class.simpleName + "Decoder", parser
-        )
+        return RetimingSubtitleDecoder(
+            DelegatingSubtitleDecoder(
+                parser::class.simpleName + "Decoder", parser
+            )
+        ).also { latestRetimer = WeakReference(it) }
     }
 }
 
@@ -439,10 +460,17 @@ class CustomSubtitleDecoderFactory(
 class DelegatingSubtitleDecoder(name: String, private val parser: SubtitleParser) :
     SimpleSubtitleDecoder(name) {
 
+    /** The last subtitle and what its times were moved by, null when that is not known */
+    @Volatile
+    var lastDecoded: Pair<Subtitle, SubtitleShift>? = null
+        private set
+
     override fun decode(data: ByteArray, length: Int, reset: Boolean): Subtitle {
         if (reset) {
             parser.reset()
         }
-        return parser.parseToLegacySubtitle(data, 0, length);
+        return parser.parseToLegacySubtitle(data, 0, length).also { subtitle ->
+            lastDecoded = (parser as? ShiftingSubtitleParser)?.let { subtitle to it.parsedShift }
+        }
     }
 }
