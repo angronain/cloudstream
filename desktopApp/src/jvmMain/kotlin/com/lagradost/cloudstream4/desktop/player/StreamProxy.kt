@@ -1,11 +1,9 @@
 package com.lagradost.cloudstream4.desktop.player
 
-import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.logError
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.InetAddress
@@ -57,16 +55,8 @@ object StreamProxy {
      * @return a localhost url that serves [url] with [headers] applied. [referer] is folded into the headers.
      */
     fun proxy(url: String, headers: Map<String, String>, referer: String?): String {
-        val all = LinkedHashMap<String, String>()
-        all["User-Agent"] = USER_AGENT
-        if (!referer.isNullOrBlank()) all["Referer"] = referer
-        // Extension headers take priority, regardless of the casing they used
-        headers.forEach { (key, value) ->
-            all.keys.firstOrNull { it.equals(key, ignoreCase = true) }?.let { all.remove(it) }
-            all[key] = value
-        }
         val session = UUID.randomUUID().toString()
-        sessions[session] = all
+        sessions[session] = HlsPlaylist.requestHeaders(headers, referer)
         return urlFor(session, url)
     }
 
@@ -79,11 +69,6 @@ object StreamProxy {
             if (index == -1) null
             else part.substring(0, index) to URLDecoder.decode(part.substring(index + 1), Charsets.UTF_8)
         }.toMap()
-
-    private fun isPlaylist(url: String, contentType: String?): Boolean {
-        val type = contentType?.lowercase().orEmpty()
-        return type.contains("mpegurl") || url.substringBefore('?').lowercase().endsWith(".m3u8")
-    }
 
     private fun handle(exchange: HttpExchange) {
         val params = query(exchange)
@@ -103,8 +88,8 @@ object StreamProxy {
 
             // Some hosts serve playlists as octet-stream, so also sniff the first bytes
             val peek = runCatching { response.peekBody(7).string() }.getOrDefault("")
-            if (isPlaylist(finalUrl, contentType) || peek.startsWith("#EXTM3U")) {
-                val rewritten = rewritePlaylist(session, finalUrl, body.string()).toByteArray()
+            if (HlsPlaylist.isPlaylist(finalUrl, contentType) || peek.startsWith("#EXTM3U")) {
+                val rewritten = HlsPlaylist.rewrite(finalUrl, body.string()) { urlFor(session, it) }.toByteArray()
                 exchange.responseHeaders.add("Content-Type", "application/vnd.apple.mpegurl")
                 exchange.sendResponseHeaders(response.code, rewritten.size.toLong())
                 exchange.responseBody.use { it.write(rewritten) }
@@ -118,24 +103,6 @@ object StreamProxy {
             exchange.sendResponseHeaders(response.code, if (length > 0) length else 0)
             exchange.responseBody.use { out ->
                 body.byteStream().use { it.copyTo(out, 64 * 1024) }
-            }
-        }
-    }
-
-    private val uriAttribute = Regex("URI=\"([^\"]+)\"")
-
-    private fun rewritePlaylist(session: String, baseUrl: String, playlist: String): String {
-        val base = baseUrl.toHttpUrlOrNull() ?: return playlist
-        fun absolute(uri: String) = base.resolve(uri.trim())?.toString() ?: uri
-
-        return playlist.lineSequence().joinToString("\n") { line ->
-            when {
-                line.isBlank() -> line
-                line.startsWith("#") -> uriAttribute.replace(line) { match ->
-                    "URI=\"${urlFor(session, absolute(match.groupValues[1]))}\""
-                }
-
-                else -> urlFor(session, absolute(line))
             }
         }
     }

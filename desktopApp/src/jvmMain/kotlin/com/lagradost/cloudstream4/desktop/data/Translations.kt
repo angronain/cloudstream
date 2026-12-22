@@ -356,6 +356,21 @@ object Translations {
         "{0} ({1})" to "{0} ({1})",
         "{0} new episodes" to "{0} nouveaux épisodes",
         "← or J, → or L" to "← ou J, → ou L",
+        "Play on a TV" to "Diffuser sur une TV",
+        "Stop casting" to "Arrêter la diffusion",
+        "Searching for TVs…" to "Recherche de TV…",
+        "None answered yet. The TV must be on, have Google Cast and be on the same network as this computer." to "Aucune réponse pour l'instant. La TV doit être allumée, compatible Google Cast et sur le même réseau que cet ordinateur.",
+        "CloudStream must also be allowed in System Settings, Privacy & Security, Local Network." to "CloudStream doit aussi être autorisé dans Réglages Système, Confidentialité et sécurité, Réseau local.",
+        "Connecting to {0}…" to "Connexion à {0}…",
+        "Loading on {0}…" to "Chargement sur {0}…",
+        "Playing on {0}" to "Lecture sur {0}",
+        "Could not connect to {0}" to "Connexion à {0} impossible",
+        "Lost the connection to {0}" to "Connexion à {0} perdue",
+        "Stopped on {0}" to "Arrêté sur {0}",
+        "{0} could not go on playing this video" to "{0} n'a pas pu continuer la lecture de cette vidéo",
+        "This source cannot be sent to a TV, try another one" to "Cette source ne peut pas être envoyée à une TV, essayez-en une autre",
+        "{0} could not reach this computer. Check that a firewall does not block CloudStream." to "{0} n'a pas pu joindre cet ordinateur. Vérifiez qu'un pare-feu ne bloque pas CloudStream.",
+        "{0} cannot play this video, its picture or sound format may not be supported. It plays here instead." to "{0} ne peut pas lire cette vidéo, son format d'image ou de son n'est peut-être pas pris en charge. La lecture continue ici.",
     )
 
     private val chinese = mapOf(
@@ -709,6 +724,21 @@ object Translations {
         "{0} ({1})" to "{0}（{1}）",
         "{0} new episodes" to "{0} 集新剧集",
         "← or J, → or L" to "← 或 J，→ 或 L",
+        "Play on a TV" to "投放到电视",
+        "Stop casting" to "停止投放",
+        "Searching for TVs…" to "正在搜索电视…",
+        "None answered yet. The TV must be on, have Google Cast and be on the same network as this computer." to "尚无设备响应。电视必须已开机、支持 Google Cast，并与此电脑在同一网络中。",
+        "CloudStream must also be allowed in System Settings, Privacy & Security, Local Network." to "还需在“系统设置”的“隐私与安全性”>“本地网络”中允许 CloudStream。",
+        "Connecting to {0}…" to "正在连接 {0}…",
+        "Loading on {0}…" to "正在 {0} 上加载…",
+        "Playing on {0}" to "正在 {0} 上播放",
+        "Could not connect to {0}" to "无法连接 {0}",
+        "Lost the connection to {0}" to "与 {0} 的连接已断开",
+        "Stopped on {0}" to "已在 {0} 上停止",
+        "{0} could not go on playing this video" to "{0} 无法继续播放此视频",
+        "This source cannot be sent to a TV, try another one" to "此来源无法投放到电视，请尝试其他来源",
+        "{0} could not reach this computer. Check that a firewall does not block CloudStream." to "{0} 无法访问此电脑。请检查防火墙是否阻止了 CloudStream。",
+        "{0} cannot play this video, its picture or sound format may not be supported. It plays here instead." to "{0} 无法播放此视频，可能不支持其画面或声音格式。视频将在此处播放。",
     )
 
     val byLanguage: Map<String, Map<String, String>> = mapOf("fr" to french, "zh" to chinese)

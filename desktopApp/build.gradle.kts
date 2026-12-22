@@ -85,6 +85,13 @@ tasks.withType<JavaExec> {
     jvmArgs("--enable-native-access=ALL-UNNAMED", *extensionJvmArgs)
 }
 
+// Tests must never read or change the settings and progress of the app installed on this computer
+tasks.withType<Test> {
+    val home = layout.buildDirectory.dir("test-home").get().asFile.path
+    systemProperty("user.home", home)
+    listOf("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CACHE_HOME").forEach { environment(it, home) }
+}
+
 compose.resources {
     packageOfResClass = "com.lagradost.cloudstream4.desktop.generated.resources"
     generateResClass = always
@@ -178,6 +185,17 @@ compose.desktop {
                 bundleID = "com.lagradost.cloudstream4"
                 iconFile.set(iconsRoot.resolve("icon-mac.icns"))
                 appCategory = "public.app-category.entertainment"
+                // Said when macOS asks to allow the app on the local network, the first time the cast menu opens
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>NSLocalNetworkUsageDescription</key>
+                        <string>CloudStream looks for TVs on your network to play videos on them.</string>
+                        <key>NSBonjourServices</key>
+                        <array>
+                            <string>_googlecast._tcp</string>
+                        </array>
+                    """
+                }
             }
             windows {
                 iconFile.set(iconsRoot.resolve("icon-windows.ico"))
