@@ -67,6 +67,9 @@ kotlin {
             // Converts Android-only (.cs3 / dex) extensions to JVM bytecode
             implementation(libs.dex2jar.translator)
         }
+        jvmTest.dependencies {
+            implementation(kotlin("test-junit"))
+        }
     }
 }
 
