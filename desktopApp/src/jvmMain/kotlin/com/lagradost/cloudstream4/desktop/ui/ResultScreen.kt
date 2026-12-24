@@ -83,6 +83,7 @@ import com.lagradost.cloudstream4.desktop.data.WatchProgress
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark
@@ -199,15 +200,16 @@ suspend fun continueRoute(progress: WatchProgress): Route.Player? {
 }
 
 /**
- * How many episodes the show of [progress] has, in the dub of the last watched episode.
+ * The episodes the show of [progress] has, in the dub of the last watched episode.
  * Null if it could not be loaded or is not a show.
  */
-suspend fun episodeCount(progress: WatchProgress): Int? {
+suspend fun seenEpisodes(progress: WatchProgress): SeenEpisodes? {
     val response = (load(progress.media) as? ResultState.Loaded)?.response ?: return null
-    val groups = response.episodeGroups()?.byDub?.values ?: return null
-    val dub = groups.firstOrNull { seasons -> seasons.values.any { episodes -> episodes.any { it.data == progress.episodeData } } }
-        ?: groups.maxByOrNull { seasons -> seasons.values.sumOf { it.size } }
-    return dub?.values?.sumOf { it.size }
+    val groups = response.episodeGroups()?.byDub?.mapValues { (_, seasons) -> seasons.values.flatten() } ?: return null
+    val (dub, episodes) = groups.entries.firstOrNull { (_, episodes) -> episodes.any { it.data == progress.episodeData } }
+        ?: groups.entries.maxByOrNull { (_, episodes) -> episodes.size } ?: return null
+    val last = episodes.indexOfLast { it.data == progress.episodeData }
+    return SeenEpisodes(episodes.size, dub.name, if (last >= 0) episodes.lastIndex - last else null)
 }
 
 fun openInBrowser(url: String) {

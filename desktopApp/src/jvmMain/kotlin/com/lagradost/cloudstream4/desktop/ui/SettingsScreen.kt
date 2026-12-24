@@ -58,6 +58,8 @@ import com.lagradost.cloudstream4.desktop.BuildInfo
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.DnsProvider
 import com.lagradost.cloudstream4.desktop.data.I18n
+import com.lagradost.cloudstream4.desktop.data.Upcoming
+import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.Letterboxd
@@ -294,7 +296,27 @@ fun SettingsScreen() {
                 tr("Once a day, looks for new episodes of every show you watched at least one episode of and lists them on Home"),
                 settings.newEpisodeChecks,
             ) { value -> AppData.updateSettings { it.copy(newEpisodeChecks = value) } }
+            if (settings.newEpisodeChecks) {
+                val denied by Notifier.denied.collectAsState()
+                SwitchRow(
+                    tr("Notify me about new episodes"),
+                    if (denied && settings.episodeAlerts) tr("Notifications are turned off for CloudStream in the system's settings")
+                    else tr("A notification of the system when a check finds some, also while CloudStream is in the background"),
+                    settings.episodeAlerts,
+                ) { value ->
+                    AppData.updateSettings { it.copy(episodeAlerts = value) }
+                    if (value) Notifier.requestPermission()
+                }
+            }
             TextButton(onClick = NewEpisodes::check, enabled = !checking) { Text(if (checking) tr("Checking…") else tr("Check now")) }
+            SwitchRow(
+                tr("Upcoming episodes"),
+                tr("A row on Home of when the next episodes of your shows come out, found on TMDB"),
+                settings.upcomingEpisodes,
+            ) { value ->
+                AppData.updateSettings { it.copy(upcomingEpisodes = value) }
+                if (value) Upcoming.refreshIfDue()
+            }
         }
 
         Section(tr("Recommendations")) {

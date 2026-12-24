@@ -189,6 +189,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val recommendations by Recommendations.items.collectAsState()
     val dismissed by AppData.dismissedRecommendations.collectAsState()
 
+    val upcoming = rememberUpcoming()
+
     LaunchedEffect(providersVersion) { viewModel.ensureLoaded() }
     val providers = remember(providersVersion) { PluginManager.providers().filter { it.hasMainPage } }
 
@@ -260,6 +262,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     }
                 }
             }
+
+            if (upcoming.isNotEmpty()) item { UpcomingRow(upcoming) }
 
             if (suggested.isNotEmpty()) {
                 item {

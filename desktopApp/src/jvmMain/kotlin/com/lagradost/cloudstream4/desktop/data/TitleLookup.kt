@@ -28,7 +28,7 @@ object TitleLookup {
         val isTranslated: Boolean
     }
 
-    private object TmdbSource : Source {
+    internal object TmdbSource : Source {
         override suspend fun candidates(name: String, year: Int?, movie: Boolean?, english: Boolean) = Tmdb.candidates(name, year, movie, english)
         override suspend fun otherNames(candidate: TitleCandidate) = Tmdb.otherNames(candidate)
         override suspend fun byImdbId(imdbId: String) = Tmdb.byImdbId(imdbId)
