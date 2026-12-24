@@ -258,6 +258,7 @@ fun SettingsScreen() {
                         label = { Text("${seconds}s") })
                 }
             }
+            SeekPreviewSetting(settings.seekPreviews)
         }
 
         Section(tr("Subtitles")) {

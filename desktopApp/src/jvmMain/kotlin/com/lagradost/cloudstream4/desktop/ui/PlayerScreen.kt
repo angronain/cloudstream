@@ -155,6 +155,7 @@ import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.Toolkit
@@ -430,7 +431,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     // Cancelling the next episode card keeps the player on this episode when it ends
     var nextCancelled by remember(route) { mutableStateOf(false) }
+    // Some hosts stop sending the video when a preview picture is asked for. It is opened again as after the TV, with
+    // the subtitles it had, and goes on without pictures.
+    fun reopen() {
+        linkHere = null
+        audioAppliedFor = null
+        cast.onReturn(engine.timeMs, true)
+    }
+    val previews = rememberSeekPreviews(
+        engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
+        isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
+    )
     LaunchedEffect(engine.hasFinished) {
+        if (engine.hasFinished && previews?.cutOff(engine.timeMs, isRunning = true, hasFinished = true) == true) {
+            reopen()
+            return@LaunchedEffect
+        }
         // The end of a placeholder is not the end of the episode
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
@@ -1073,6 +1089,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
 
+        SideEffect { previews?.busy(first.syncing || second.syncing) }
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(
@@ -1108,6 +1125,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     SeekBar(
                         fraction = dragging ?: progress,
                         lengthMs = engine.lengthMs,
+                        previews = previews,
+                        aspect = engine.videoAspect,
                         onDrag = {
                             dragging = it
                             lastInteraction = System.currentTimeMillis()
@@ -1368,7 +1387,7 @@ private fun RoundControl(icon: DrawableResource, description: String, onClick: (
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SeekBar(fraction: Float, lengthMs: Long, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+private fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -1410,7 +1429,12 @@ private fun SeekBar(fraction: Float, lengthMs: Long, onDrag: (Float) -> Unit, on
             )
         }
         val x = hoverX
-        if (x != null && enabled && !pressed) {
+        val pointedMs = if (x != null && enabled) (at(x) * lengthMs).toLong() else null
+        LaunchedEffect(previews, pointedMs) { previews?.point(pointedMs) }
+        DisposableEffect(previews) { onDispose { previews?.point(null) } }
+        val preview = pointedMs?.let { previews?.pictureAt(it) }
+        if (x != null && preview != null) SeekPreviewPicture(preview, aspect, x.coerceIn(0f, widthPx.toFloat()), widthPx, Modifier.align(Alignment.TopStart))
+        if (x != null && enabled && (!pressed || preview != null)) {
             val density = LocalDensity.current
             Text(
                 formatTime((at(x) * lengthMs).toLong()),
