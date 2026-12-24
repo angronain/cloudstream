@@ -262,6 +262,23 @@ fun SettingsScreen() {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            Text(tr("Next episodes to keep downloaded"), style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 2, 3, 5).forEach { count ->
+                    FilterChip(settings.autoDownloadCount == count, { AppData.updateSettings { it.copy(autoDownloadCount = count) } },
+                        label = { Text("$count") })
+                }
+            }
+            Text(
+                tr("For the shows where this is turned on, over their episode list"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            SwitchRow(
+                tr("Delete watched downloads"),
+                tr("Deletes an episode once you watched it and left the player. Only episodes that were downloaded by themselves, never the ones you picked."),
+                settings.deleteWatchedDownloads,
+            ) { on -> AppData.updateSettings { it.copy(deleteWatchedDownloads = on) } }
         }
 
         Section(tr("Extensions")) {

@@ -53,6 +53,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.generated.resources.settings
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.Sync
+import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -93,6 +94,7 @@ fun App(navigator: Navigator) {
         if (failed > 0) notify("$failed extensions failed to load, see the Extensions tab")
         // Also with update checks off, since the Intel build on Apple Silicon only gets the right build through them
         if (AppData.settings.value.checkForUpdates || MacArch.isTranslated) Updater.check()
+        AutoDownloads.start()
         NewEpisodes.checkIfDue()
         Recommendations.refreshIfDue()
     }

@@ -12,6 +12,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import com.lagradost.cloudstream4.desktop.downloads.TrackForDownloads
 import com.lagradost.cloudstream4.desktop.generated.resources.close
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -187,6 +188,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val navigator = LocalNavigator.current
     val settings by AppData.settings.collectAsState()
     val playable = route.playlist[route.index]
+    TrackForDownloads(route.media, playable)
     val scope = rememberCoroutineScope()
     // The next episode's links, loaded before this one ends so it starts right away
     var prefetched by remember { mutableStateOf<PlayerViewModel?>(null) }

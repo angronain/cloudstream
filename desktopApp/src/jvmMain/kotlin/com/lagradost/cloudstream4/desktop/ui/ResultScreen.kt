@@ -80,6 +80,7 @@ import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.WatchList
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
+import com.lagradost.cloudstream4.desktop.downloads.ShowSeason
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -170,7 +171,7 @@ private fun MediaEntry.withDetails(response: LoadResponse) = copy(
 )
 
 /** Episodes this far in count as watched, the next one is played instead */
-private const val WATCHED_FRACTION = 0.9f
+internal const val WATCHED_FRACTION = 0.9f
 
 /**
  * The player for what [progress] was watching: the same episode where it stopped, or the next one if it was finished.
@@ -208,6 +209,24 @@ suspend fun episodeCount(progress: WatchProgress): Int? {
     val dub = groups.firstOrNull { seasons -> seasons.values.any { episodes -> episodes.any { it.data == progress.episodeData } } }
         ?: groups.maxByOrNull { seasons -> seasons.values.sumOf { it.size } }
     return dub?.values?.sumOf { it.size }
+}
+
+/** The playlist of [episodes] without the ones that are not out yet, their numbers stay the same. [keep] is never left out. */
+private fun LoadResponse.releasedPlaylist(episodes: List<Episode>, keep: String? = null): List<Playable> {
+    val now = System.currentTimeMillis()
+    return playlist(episodes).filterIndexed { i, playable -> (episodes[i].date ?: 0L) <= now || playable.data == keep }
+}
+
+/**
+ * The show at [media] with what its page says about it, and its seasons in the dub that has the episode [data], none
+ * if no dub does. Null if it could not be loaded.
+ */
+suspend fun showSeasons(media: MediaEntry, data: String): Pair<MediaEntry, List<ShowSeason>>? {
+    val response = (load(media) as? ResultState.Loaded)?.response ?: return null
+    val dub = response.episodeGroups()?.byDub?.values
+        ?.firstOrNull { seasons -> seasons.values.any { episodes -> episodes.any { it.data == data } } }.orEmpty()
+    return media.withDetails(response).copy(type = response.type) to
+        dub.map { (number, episodes) -> ShowSeason(number, response.releasedPlaylist(episodes, keep = data)) }
 }
 
 fun openInBrowser(url: String) {
@@ -376,7 +395,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             if (movieData != null && response !is LiveStreamLoadResponse) {
                                 Box(Modifier.size(40.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
                                     CompositionLocalProvider(LocalContentColor provides Color.White) {
-                                        DownloadButton(entry, Playable(movieData, response.name, posterUrl = response.posterUrl))
+                                        DownloadButton(entry, Playable(movieData, response.name, posterUrl = response.posterUrl, runtimeMs = response.runtimeMs()))
                                     }
                                 }
                             }
@@ -440,6 +459,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             }
                         }
                         if (episodes.isEmpty()) Text(tr("No episodes found"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else SeasonDownloads(entry, remember(episodes) { response.releasedPlaylist(episodes) }, wholeSeason = season != null)
                     }
                 }
                 items(episodes.size, key = { episodes[it].data + it }) { index ->
@@ -448,7 +468,8 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                         download = {
                             DownloadButton(
                                 entry,
-                                Playable(episode.data, "${response.name} · ${episode.label(index)}", episode.season, episode.episode, episode.posterUrl),
+                                Playable(episode.data, "${response.name} · ${episode.label(index)}", episode.season, episode.episode, episode.posterUrl,
+                                    runtimeMs = episode.runTime?.let { it * 1000L } ?: response.runtimeMs()),
                             )
                         },
                         number = episode.episode ?: (index + 1),
