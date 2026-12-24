@@ -71,6 +71,7 @@ import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.data.PlayerKind
 import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
+import com.lagradost.cloudstream4.desktop.player.NightMode
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
@@ -203,11 +204,36 @@ fun SettingsScreen() {
                     }
                 }
             }
+            if (settings.autoSubtitles) {
+                val first = settings.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }
+                Text(tr("Second subtitle language"), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf("" to tr("Off")) + subtitleLanguages.filter { it.first != first }).forEach { (code, name) ->
+                        FilterChip(
+                            // The language of the first one is never shown twice
+                            settings.secondSubtitleLanguage.takeIf { it != first }.orEmpty() == code,
+                            onClick = { AppData.updateSettings { it.copy(secondSubtitleLanguage = code) } },
+                            label = { Text(name) },
+                        )
+                    }
+                }
+                Text(
+                    tr("Shown at the top of the picture at the same time, to learn a language. The Subtitles menu of the player can change it for a show."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             SwitchRow(
                 tr("Sync subtitles automatically"),
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
                 settings.autoSyncSubtitles,
             ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
+            // Known once VLC runs, some builds of it lack what this needs
+            if (!Vlc.isStarted || NightMode.isSupported) SwitchRow(
+                tr("Night mode for sound"),
+                tr("Loud scenes are quieter and voices easier to hear. It can also be changed in the player's Audio menu, and does nothing while casting."),
+                settings.nightMode,
+            ) { on -> AppData.updateSettings { it.copy(nightMode = on) } }
             Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 2160, 1080, 720, 480).forEach { quality ->

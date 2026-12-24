@@ -21,6 +21,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uk.co.caprica.vlcj.player.base.MediaPlayer
@@ -56,6 +58,29 @@ object SubtitleLanguage {
         if (!settings.autoSubtitles) return null
         return settings.subtitleLanguage.ifEmpty { ofApp() }
     }
+
+    /**
+     * The language of the second subtitle to turn on for the show at [mediaUrl], null for none.
+     * [shown] is the language of the first one, null when it is not known or there is none.
+     */
+    fun wantedSecond(mediaUrl: String, shown: String?): String? = AppData.settings.value.let { settings ->
+        secondOf(
+            setting = settings.secondSubtitleLanguage.takeIf { settings.autoSubtitles },
+            ofShow = AppData.secondSubtitlePreference(mediaUrl),
+            firstOfShow = AppData.subtitlePreference(mediaUrl),
+            first = listOfNotNull(wanted(mediaUrl), shown),
+        )
+    }
+
+    /** The show's own choice, else the setting unless the user turned subtitles off there. Never one of [first]'s. */
+    fun secondOf(setting: String?, ofShow: String?, firstOfShow: String?, first: List<String>): String? {
+        if (ofShow == SUBTITLES_OFF) return null
+        val language = ofShow ?: setting.takeIf { firstOfShow != SUBTITLES_OFF }
+        return language?.takeUnless { it.isEmpty() || first.any { other -> same(it, other) } }
+    }
+
+    /** "pt" and "pt-br" are the same to someone reading both */
+    private fun same(a: String, b: String) = a.substringBefore('-').equals(b.substringBefore('-'), ignoreCase = true)
 
     fun name(code: String): String = subtitleLanguages.firstOrNull { it.first == code }?.second
         ?: Locale.forLanguageTag(code).let { it.getDisplayLanguage(it) }.ifEmpty { code }
@@ -126,6 +151,19 @@ object SubtitleSync {
         // Spread over the video, at the user's place when the length is not known
         val starts = if (lengthMs > 8 * CLIP_MS) listOf(0.15, 0.4, 0.65, 0.85).map { (lengthMs * it).toLong() - CLIP_MS / 2 }
         else listOf(0L, 300_000L, 600_000L).map { max(0, positionMs - 30_000) + it }
+        val clips = listening.withLock { heard?.takeIf { it.url == url && it.starts == starts }?.clips ?: listen(url, starts) }
+        if (clips.size < 2) return null
+        return withContext(Dispatchers.Default) { SubtitleAlignment.bestTiming(clips, cues, minConfidence) { AppLog.log("Subtitles: $it") } }
+    }
+
+    private class Heard(val url: String, val starts: List<Long>, val clips: List<SpeechClip>)
+
+    /** Two subtitles can be shown at once. They are lined up one after the other, with the same clips, downloaded once. */
+    private val listening = Mutex()
+    private var heard: Heard? = null
+    private var heardAhead: Heard? = null
+
+    private suspend fun listen(url: String, starts: List<Long>): List<SpeechClip> {
         val clips = coroutineScope {
             starts.mapIndexed { index, start ->
                 async {
@@ -139,8 +177,9 @@ object SubtitleSync {
                 }
             }.awaitAll().filterNotNull()
         }
-        if (clips.size < 2) return null
-        return withContext(Dispatchers.Default) { SubtitleAlignment.bestTiming(clips, cues, minConfidence) { AppLog.log("Subtitles: $it") } }
+        // Taken again next time if one of them failed
+        if (clips.size == starts.size) heard = Heard(url, starts, clips)
+        return clips
     }
 
     private suspend fun extractAudio(url: String, out: File, startMs: Long, endMs: Long): Boolean {
@@ -213,18 +252,28 @@ object SubtitleSync {
     /** The delay just ahead of [positionMs], for subtitles whose delay changes along the video */
     suspend fun delayAt(url: String, subtitle: File, positionMs: Long): Long? {
         val cues = cues(subtitle)
+        val clip = listening.withLock {
+            // The other subtitle may have asked a moment ago
+            heardAhead?.takeIf { it.url == url && positionMs - it.starts.first() in 0..FOLLOW_REUSE_MS }?.clips?.first() ?: listenAhead(url, positionMs)
+        } ?: return null
+        return withContext(Dispatchers.Default) {
+            SubtitleAlignment.checked(clip, cues, 1.0, minConfidence)?.first.also { AppLog.log("Subtitles: ${it ?: "no"} delay at ${clip.startMs / 1000}s") }
+        }
+    }
+
+    private suspend fun listenAhead(url: String, positionMs: Long): SpeechClip? {
         val wav = File(AppDirs.cacheDir, "subtitle-follow.wav")
         try {
             val decoded = withTimeoutOrNull(120_000) { extractAudio(url, wav, positionMs, positionMs + CLIP_MS) } ?: false
             if (!decoded) return null
-            return withContext(Dispatchers.Default) {
-                val speech = speechOf(readWav(wav)) ?: return@withContext null
-                SubtitleAlignment.checked(SpeechClip(positionMs, speech), cues, 1.0, minConfidence)?.first.also { AppLog.log("Subtitles: ${it ?: "no"} delay at ${positionMs / 1000}s") }
-            }
+            val speech = withContext(Dispatchers.Default) { speechOf(readWav(wav)) } ?: return null
+            return SpeechClip(positionMs, speech).also { heardAhead = Heard(url, listOf(positionMs), listOf(it)) }
         } finally {
             wav.delete()
         }
     }
+
+    private const val FOLLOW_REUSE_MS = 20_000L
 }
 
 /** Silero VAD, a small speech detection model run with ONNX Runtime. Not available where ONNX Runtime has no library (Intel Macs) */
