@@ -570,7 +570,7 @@ object DownloadManager {
         if (!goesOn) {
             // The first segment is asked for before the file of another link is given up
             needSpace()
-            val first = segment(data, 0)
+            val first = segment(data, 0, source)
             val init = source.initUrl?.let { app.get(it, headers = headers, verify = false).body.bytes() } ?: ByteArray(0)
             begin(id, link, target, segments = data.size)
             part.writeBytes(init + first)
@@ -584,7 +584,7 @@ object DownloadManager {
             for (index in start.coerceAtLeast(1) until data.size) {
                 coroutineContext.ensureActive()
                 if (index % 25 == 0) needSpace()
-                val bytes = segment(data, index)
+                val bytes = segment(data, index, source)
                 out.write(bytes)
                 out.flush()
                 written += bytes.size
@@ -595,12 +595,12 @@ object DownloadManager {
         return target
     }
 
-    private suspend fun segment(data: M3u8Helper2.LazyHlsDownloadData, index: Int): ByteArray {
+    private suspend fun segment(data: M3u8Helper2.LazyHlsDownloadData, index: Int, source: HlsSource): ByteArray {
         repeat(SEGMENT_TRIES) { attempt ->
             coroutineContext.ensureActive()
             val bytes = data.resolveLinkSafe(index) ?: throw IllegalStateException("Failed to download segment $index")
             // Hosts that are asked too often answer with a page, which would end up in the video
-            if (!VideoCheck.isText(bytes)) return bytes
+            if (!VideoCheck.isText(bytes)) return if (source.initUrl != null) HlsSource.withoutIndex(bytes) else bytes
             if (attempt < SEGMENT_TRIES - 1) delay(reconnectDelayMs)
         }
         throw NotTheVideoException(tr("A web page instead of a video"))

@@ -16,6 +16,7 @@ import com.lagradost.cloudstream4.desktop.player.ExpectedLength
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -247,6 +248,18 @@ class VideoCheckTest {
         // The playlist told the length
         VideoCheck.check(file(stream), episode, durationMs = 1_440_000)
         refuses(file(*Array(30_000) { stream }), durationMs = 15_000)
+    }
+
+    @Test
+    fun segmentsLoseTheirOwnIndex() {
+        fun box(type: String, size: Int) = byteArrayOf(0, 0, 0, size.toByte()) + type.toByteArray() + ByteArray(size - 8) { 5 }
+        val pictures = box("moof", 40) + box("mdat", 100)
+        assertContentEquals(pictures, HlsSource.withoutIndex(box("styp", 24) + box("sidx", 52) + box("sidx", 52) + pictures))
+        assertContentEquals(pictures, HlsSource.withoutIndex(pictures))
+        // Not made of boxes
+        val stream = ByteArray(376) { 0x47 }
+        assertContentEquals(stream, HlsSource.withoutIndex(stream))
+        assertContentEquals(ByteArray(3), HlsSource.withoutIndex(ByteArray(3)))
     }
 
     @Test

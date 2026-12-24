@@ -52,6 +52,8 @@ object AutoDownloads {
         synchronized(pending) { store.set("pending", pending.value) }
     }
 
+    internal fun isPending(url: String) = url in pending.value
+
     fun setFollowed(media: MediaEntry, on: Boolean) {
         _followed.update { if (on) it + media.url else it - media.url }
         synchronized(_followed) { store.set("followed", _followed.value) }

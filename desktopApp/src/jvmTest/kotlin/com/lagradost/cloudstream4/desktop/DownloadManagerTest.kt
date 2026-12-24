@@ -8,7 +8,6 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream4.desktop.data.AppData
-import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.downloads.DownloadItem
 import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
@@ -20,7 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.Assume.assumeTrue
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -87,8 +85,7 @@ class DownloadManagerTest {
 
     init {
         // Never the downloads of whoever runs the tests
-        System.setProperty("user.home", home.path)
-        assumeTrue("AppData was loaded from the real home folder", AppDirs.dataDir.path.let { it.startsWith(home.path) || "cloudstream-test" in it || "test-home" in it })
+        TestHome.use()
         AppData.updateSettings { it.copy(downloadDirectory = folder.path) }
         APIHolder.addPluginMapping(api)
         DownloadManager.reconnectDelayMs = 20
@@ -398,6 +395,5 @@ class DownloadManagerTest {
 
     private companion object {
         const val API = "DownloadManagerTest"
-        val home = Files.createTempDirectory("cloudstream-test").toFile().apply { deleteOnExit() }
     }
 }

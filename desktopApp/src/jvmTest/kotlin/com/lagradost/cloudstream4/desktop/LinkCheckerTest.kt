@@ -8,7 +8,6 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream4.desktop.data.AppData
-import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
 import com.lagradost.cloudstream4.desktop.player.HlsPlaylist
 import com.lagradost.cloudstream4.desktop.player.LinkChecker
@@ -29,12 +28,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
-import org.junit.Assume.assumeTrue
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -335,8 +332,7 @@ class LinkSelectionTest {
 
     init {
         // Never the library of whoever runs the tests
-        System.setProperty("user.home", home.path)
-        assumeTrue("AppData was loaded from the real home folder", AppDirs.dataDir.path.startsWith(home.path))
+        TestHome.use()
     }
 
     @AfterTest
@@ -420,9 +416,5 @@ class LinkSelectionTest {
         viewModel.selectLink(large)
         assertEquals(large, viewModel.state.value.selectedLink)
         assertTrue(large.url in viewModel.state.value.trusted)
-    }
-
-    private companion object {
-        val home = Files.createTempDirectory("cloudstream-test").toFile().apply { deleteOnExit() }
     }
 }
