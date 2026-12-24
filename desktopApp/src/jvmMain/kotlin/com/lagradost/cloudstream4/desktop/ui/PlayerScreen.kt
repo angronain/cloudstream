@@ -150,6 +150,7 @@ import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.Toolkit
@@ -1032,6 +1033,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
 
+        // Kept while the controls are hidden, with the pictures it has
+        val previews = rememberSeekPreviews(
+            engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
+            isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, isBusy = syncing,
+        )
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(
@@ -1067,6 +1073,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     SeekBar(
                         fraction = dragging ?: progress,
                         lengthMs = engine.lengthMs,
+                        previews = previews,
+                        aspect = engine.videoAspect,
                         onDrag = {
                             dragging = it
                             lastInteraction = System.currentTimeMillis()
@@ -1342,7 +1350,7 @@ private fun RoundControl(icon: DrawableResource, description: String, onClick: (
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SeekBar(fraction: Float, lengthMs: Long, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+private fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -1384,7 +1392,12 @@ private fun SeekBar(fraction: Float, lengthMs: Long, onDrag: (Float) -> Unit, on
             )
         }
         val x = hoverX
-        if (x != null && enabled && !pressed) {
+        val pointedMs = if (x != null && enabled) (at(x) * lengthMs).toLong() else null
+        LaunchedEffect(previews, pointedMs) { previews?.point(pointedMs) }
+        DisposableEffect(previews) { onDispose { previews?.point(null) } }
+        val preview = pointedMs?.let { previews?.pictureAt(it) }
+        if (x != null && preview != null) SeekPreviewPicture(preview, aspect, x.coerceIn(0f, widthPx.toFloat()), widthPx, Modifier.align(Alignment.TopStart))
+        if (x != null && enabled && (!pressed || preview != null)) {
             val density = LocalDensity.current
             Text(
                 formatTime((at(x) * lengthMs).toLong()),

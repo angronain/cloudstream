@@ -139,6 +139,9 @@ data class ImportedRating(
 
 enum class PlayerKind { Internal, External }
 
+/** Which videos show pictures over the seek bar */
+enum class SeekPreviewMode { Off, Downloads, Always }
+
 /** The lists bookmarks are sorted into, like in the Android app */
 enum class WatchList(private val english: String) {
     Watching("Watching"),
@@ -169,6 +172,8 @@ data class Settings(
     /** The provider shown on the home page */
     val homeProvider: String? = null,
     val seekSeconds: Int = 10,
+    /** Small pictures of the video over the seek bar. A stream sends its index once and then one frame per picture. */
+    val seekPreviews: SeekPreviewMode = SeekPreviewMode.Always,
     /** Sources above this height are only played when nothing else works, 0 is no limit */
     val maxQuality: Int = 0,
     /** Empty means ~/Downloads/CloudStream */
