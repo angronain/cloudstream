@@ -191,6 +191,8 @@ data class Settings(
     val autoSubtitles: Boolean = true,
     /** Language code of the subtitles picked automatically, empty follows the app language */
     val subtitleLanguage: String = "",
+    /** Language code of a second subtitle shown at the same time, for learning a language, empty is off */
+    val secondSubtitleLanguage: String = "",
     /** Lines up subtitles from another release with the video's speech */
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
@@ -356,6 +358,11 @@ object AppData {
     private val _subtitlePreferences = MutableStateFlow(store.get("subtitlePreferences", emptyMap<String, String>()))
 
     fun subtitlePreference(mediaUrl: String): String? = _subtitlePreferences.value[mediaUrl]
+
+    /** The same for the second subtitle, kept in the same map so it is backed up and limited with the others */
+    fun secondSubtitlePreference(mediaUrl: String): String? = subtitlePreference("second:$mediaUrl")
+
+    fun setSecondSubtitlePreference(mediaUrl: String, language: String) = setSubtitlePreference("second:$mediaUrl", language)
 
     fun setSubtitlePreference(mediaUrl: String, language: String) = _subtitlePreferences.persist("subtitlePreferences") { map ->
         val next = LinkedHashMap(map)

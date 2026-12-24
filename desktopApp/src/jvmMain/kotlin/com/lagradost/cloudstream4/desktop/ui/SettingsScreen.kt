@@ -202,6 +202,25 @@ fun SettingsScreen() {
                     }
                 }
             }
+            if (settings.autoSubtitles) {
+                val first = settings.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }
+                Text(tr("Second subtitle language"), style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf("" to tr("Off")) + subtitleLanguages.filter { it.first != first }).forEach { (code, name) ->
+                        FilterChip(
+                            // The language of the first one is never shown twice
+                            settings.secondSubtitleLanguage.takeIf { it != first }.orEmpty() == code,
+                            onClick = { AppData.updateSettings { it.copy(secondSubtitleLanguage = code) } },
+                            label = { Text(name) },
+                        )
+                    }
+                }
+                Text(
+                    tr("Shown at the top of the picture at the same time, to learn a language. The Subtitles menu of the player can change it for a show."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             SwitchRow(
                 tr("Sync subtitles automatically"),
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),

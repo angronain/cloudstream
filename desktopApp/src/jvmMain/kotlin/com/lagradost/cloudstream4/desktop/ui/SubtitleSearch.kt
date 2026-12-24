@@ -59,10 +59,12 @@ fun SubtitleSearchPanel(
     onPicked: (File, String, String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Empty is the one set for subtitles */
+    startLanguage: String = "",
 ) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(media.name) }
-    var language by remember { mutableStateOf(AppData.settings.value.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }) }
+    var language by remember { mutableStateOf(startLanguage.ifEmpty { AppData.settings.value.subtitleLanguage }.ifEmpty { SubtitleLanguage.ofApp() }) }
     var results by remember { mutableStateOf<List<OnlineSubtitle>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
