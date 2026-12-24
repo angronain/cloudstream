@@ -41,6 +41,20 @@ data class TmdbDetails(
 
 data class TmdbEpisode(val number: Int, val name: String)
 
+/** The next episode of a show, [airDate] is the day like 2026-12-27 where the show is made. TMDB gives no time */
+data class NextEpisode(val season: Int, val number: Int, val airDate: String)
+
+/** What TMDB says about the coming episodes of a show */
+data class ShowSchedule(
+    val id: Int,
+    val next: NextEpisode?,
+    /** Ended or canceled. The last episodes can still be ahead */
+    val ended: Boolean,
+    /** Code of the country it is from, like US */
+    val country: String?,
+    val posterPath: String?,
+)
+
 /** An actor, or someone else who worked on movies and shows */
 data class TmdbPerson(
     val id: Int,
@@ -339,5 +353,39 @@ object Tmdb {
             params = mapOf("api_key" to API_KEY, "language" to language),
         ).text
         return mapper.readValue<SeasonDetails>(text).episodes.map { TmdbEpisode(it.number, it.name) }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class ScheduledEpisode(
+        @JsonProperty("season_number") val season: Int? = null,
+        @JsonProperty("episode_number") val number: Int? = null,
+        @JsonProperty("air_date") val airDate: String? = null,
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class ScheduledShow(
+        val id: Int? = null,
+        val status: String? = null,
+        @JsonProperty("origin_country") val countries: List<String>? = null,
+        @JsonProperty("poster_path") val posterPath: String? = null,
+        @JsonProperty("next_episode_to_air") val next: ScheduledEpisode? = null,
+    )
+
+    /** When the next episode of the show [id] comes out, an exception when TMDB does not answer with that show */
+    suspend fun schedule(id: Int): ShowSchedule =
+        parseSchedule(app.get("$HOST/tv/$id", params = mapOf("api_key" to API_KEY, "language" to language)).text)
+            ?.takeIf { it.id == id } ?: error("TMDB has no show $id")
+
+    internal fun parseSchedule(text: String): ShowSchedule? {
+        val show = mapper.readValue<ScheduledShow>(text)
+        // Season 0 is specials
+        val next = show.next?.takeIf { (it.season ?: 0) > 0 && (it.number ?: 0) > 0 && !it.airDate.isNullOrBlank() }
+        return ShowSchedule(
+            show.id ?: return null,
+            next?.let { NextEpisode(it.season!!, it.number!!, it.airDate!!) },
+            show.status == "Ended" || show.status == "Canceled",
+            show.countries?.firstOrNull(),
+            show.posterPath,
+        )
     }
 }

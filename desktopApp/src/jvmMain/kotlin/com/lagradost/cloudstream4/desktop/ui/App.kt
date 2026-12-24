@@ -53,6 +53,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.generated.resources.settings
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.Sync
+import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -94,6 +95,7 @@ fun App(navigator: Navigator) {
         // Also with update checks off, since the Intel build on Apple Silicon only gets the right build through them
         if (AppData.settings.value.checkForUpdates || MacArch.isTranslated) Updater.check()
         NewEpisodes.checkIfDue()
+        NewEpisodes.keepChecking()
         Recommendations.refreshIfDue()
     }
 
@@ -113,6 +115,9 @@ fun App(navigator: Navigator) {
             }
         }
     }
+
+    val mainWindow = LocalMainWindow.current
+    LaunchedEffect(mainWindow) { Notifier.clicks.collect { openNotification(it, navigator, mainWindow) } }
 
     val stateHolder = rememberSaveableStateHolder()
     val route = navigator.current

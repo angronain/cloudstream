@@ -9,6 +9,8 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.cloudstream4.desktop.notify.EpisodeAlerts
+import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,6 +195,10 @@ data class Settings(
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
     val newEpisodeChecks: Boolean = true,
+    /** A system notification when a check finds new episodes */
+    val episodeAlerts: Boolean = true,
+    /** A home row of when the next episodes of the user's shows come out, from TMDB */
+    val upcomingEpisodes: Boolean = true,
     /** A home row of titles like the ones the user rated, liked or watched, found on TMDB */
     val recommendations: Boolean = true,
     /** The extension recommendations open on, null is the Home source */
@@ -220,6 +226,10 @@ data class EpisodeCheck(
     val count: Int,
     val newCount: Int = 0,
     val checkedAt: Long = System.currentTimeMillis(),
+    /** The highest count seen, up to which the user was notified. Null in checks from before there were notifications */
+    val alertedCount: Int? = null,
+    /** The dub the episodes were counted in */
+    val dub: String? = null,
 )
 
 /** What one computer writes to the sync folder */
@@ -389,10 +399,12 @@ object AppData {
         set(value) = store.set("episodesCheckedAt", value)
 
     /** Saves the episode count of a show, more episodes than at the last check are new */
-    fun recordEpisodeCount(url: String, count: Int) = _episodeChecks.persist("episodeChecks") { map ->
+    fun recordEpisodeCount(url: String, seen: SeenEpisodes) = _episodeChecks.persist("episodeChecks") { map ->
         val previous = map[url]
-        val added = if (previous != null && count > previous.count) count - previous.count else 0
-        map + (url to EpisodeCheck(count, (previous?.newCount ?: 0) + added))
+        val added = if (previous != null && seen.count > previous.count) seen.count - previous.count else 0
+        map + (url to EpisodeCheck(
+            seen.count, (previous?.newCount ?: 0) + added, alertedCount = EpisodeAlerts.alertedCount(previous, seen), dub = seen.dub ?: previous?.dub,
+        ))
     }
 
     fun clearNewEpisodes(url: String) {

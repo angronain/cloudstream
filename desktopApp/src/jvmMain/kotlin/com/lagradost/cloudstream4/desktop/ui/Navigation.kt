@@ -76,6 +76,13 @@ class Navigator {
         stack.add(route)
     }
 
+    /** Opens [route] from outside the app's own screens. What is playing is not interrupted, the page is there when it is left */
+    fun open(route: Route) {
+        if (current is Route.Player) {
+            if (stack.getOrNull(stack.lastIndex - 1) != route) stack.add(stack.lastIndex, route)
+        } else if (current != route) push(route)
+    }
+
     /** Moves the open player into the picture-in-picture window and goes back to the previous screen */
     fun enterPip(route: Route.Player) {
         pip = route
