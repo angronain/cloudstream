@@ -16,6 +16,8 @@ class NotTheVideoException(message: String) : Exception(message)
 object VideoCheck {
     /** No video starts like this: web pages, JSON and playlists */
     fun isText(start: ByteArray): Boolean {
+        // Encrypted segments can come out with a few wrong bytes at the start, which are any character. Text has no others
+        if (start.asSequence().take(512).any { it in 0..8 || it in 14..31 }) return false
         val text = String(start, 0, minOf(start.size, 512), Charsets.UTF_8).removePrefix("\uFEFF").trimStart()
         return text.startsWith("<") || text.startsWith("{") || text.startsWith("[") || text.startsWith("#EXTM3U")
     }

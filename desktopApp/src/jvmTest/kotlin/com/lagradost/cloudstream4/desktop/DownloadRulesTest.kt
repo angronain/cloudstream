@@ -278,4 +278,14 @@ class VideoCheckTest {
         assertEquals("https://example.com/a/480.m3u8", pick(720))
         assertEquals("https://example.com/a/480.m3u8", pick(360))
     }
+
+    @Test
+    fun aVideoIsNotTakenForAPageBecauseOfItsFirstByte() {
+        // What an encrypted segment can look like: 16 wrong bytes, then the video
+        val video = ByteArray(16) { 'x'.code.toByte() } + ByteArray(400) { (it * 7).toByte() }
+        for (start in "<{[") assertFalse(VideoCheck.isText(video.copyOf().also { it[0] = start.code.toByte() }))
+        for (page in listOf("<html><body>Gone</body></html>", "\r\n\t{\"error\": \"trop de requ\u00eates\"}", "#EXTM3U\n#EXTINF:4,")) {
+            assertTrue(VideoCheck.isText(page.toByteArray()))
+        }
+    }
 }
