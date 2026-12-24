@@ -15,24 +15,34 @@ import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.SavedSource
+import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.player.ExpectedLength
+import com.lagradost.cloudstream4.desktop.player.LinkPicker
 import com.lagradost.cloudstream4.desktop.ui.Playable
+import com.lagradost.cloudstream4.desktop.ui.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
@@ -55,6 +65,17 @@ data class DownloadItem(
     val subtitlePaths: List<String> = emptyList(),
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** Downloaded by [AutoDownloads] and not asked for by hand, only these are deleted once watched */
+    val automatic: Boolean = false,
+    /** An automatic download the app closed on, it goes on by itself while one the user paused does not */
+    val interrupted: Boolean = false,
+    /** How often it failed since the user last started it, and when that was */
+    val failures: Int = 0,
+    val failedAt: Long = 0,
+    /** How long the extension says the video is, tells it from a placeholder */
+    val runtimeMs: Long? = null,
+    /** The link the file comes from, without its url. Only that one can go on with a file that is not finished. */
+    val source: SavedSource? = null,
 ) {
     val progress: Float
         get() = when {
@@ -76,14 +97,17 @@ object DownloadManager {
     private val store = JsonFileStore(File(AppDirs.dataDir, "downloads.json"))
     private val jobs = ConcurrentHashMap<String, Job>()
     private val parallel = Semaphore(2)
+    private val videoExtensions = setOf("ts", "mp4", "mkv", "webm", "avi", "mov")
 
-    private val _downloads = MutableStateFlow(
-        store.get("items", emptyList<DownloadItem>()).map {
-            // Anything that was running when the app closed is resumable
-            if (it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued) it.copy(status = DownloadStatus.Paused) else it
-        }
-    )
+    private val _downloads = MutableStateFlow(DownloadRules.afterRestart(store.get("items", emptyList<DownloadItem>())))
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
+
+    /** Automatic downloads the user deleted, they are not downloaded again */
+    private var declined: Set<String> = store.get("declined", emptySet<String>())
+
+    private val _notice = MutableStateFlow<String?>(null)
+    /** Why downloads stopped or were not queued, until the next one starts */
+    val notice: StateFlow<String?> = _notice.asStateFlow()
 
     val defaultDirectory: File
         get() = File(System.getProperty("user.home"), "Downloads/CloudStream")
@@ -93,7 +117,13 @@ object DownloadManager {
 
     fun forEpisode(data: String): DownloadItem? = _downloads.value.firstOrNull { it.id == data }
 
-    private fun persist() = store.set("items", _downloads.value)
+    /** The disk space left for downloads, 0 when it is not known. Replaced in tests. */
+    internal var freeBytes: () -> Long = { generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L }
+
+    /** Before a dropped connection is tried again, shorter in tests */
+    internal var reconnectDelayMs = 2_000L
+
+    private fun persist() = synchronized(store) { store.set("items", _downloads.value) }
 
     private fun update(id: String, persist: Boolean = false, transform: (DownloadItem) -> DownloadItem) {
         _downloads.update { list -> list.map { if (it.id == id) transform(it) else it } }
@@ -102,116 +132,294 @@ object DownloadManager {
 
     private fun sanitize(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\n\\r\\t]"), "").trim().take(120).ifBlank { "download" }
 
-    /** Queues a download, links are loaded from the extension unless [link] is given */
-    fun enqueue(media: MediaEntry, playable: Playable, link: ExtractorLink? = null) {
-        val existing = forEpisode(playable.data)
-        if (existing != null) {
-            if (existing.status != DownloadStatus.Completed) resume(existing.id, link)
-            return
-        }
+    private fun decline(change: (Set<String>) -> Set<String>) {
+        val next = change(declined).toList().takeLast(1000).toSet()
+        if (next == declined) return
+        declined = next
+        store.set("declined", next)
+    }
+
+    private fun newItem(media: MediaEntry, playable: Playable, automatic: Boolean, createdAt: Long): DownloadItem {
         val folder = File(directory, sanitize(media.name))
-        val item = DownloadItem(
+        // The extension is picked once the link type is known
+        val path = File(folder, sanitize(playable.title.removePrefix(media.name).removePrefix(" · ").ifBlank { media.name })).path
+        // The dub and the sub of an episode have the same title
+        val taken = _downloads.value.mapTo(HashSet()) { it.basePath.lowercase() }
+        val free = generateSequence(1) { it + 1 }.map { if (it == 1) path else "$path ($it)" }.first { it.lowercase() !in taken }
+        return DownloadItem(
             id = playable.data,
             media = media,
             title = playable.title,
             season = playable.season,
             episode = playable.episode,
-            // The extension is picked once the link type is known
-            filePath = File(folder, sanitize(playable.title.removePrefix(media.name).removePrefix(" · ").ifBlank { media.name })).path,
+            filePath = free,
+            createdAt = createdAt,
+            automatic = automatic,
+            runtimeMs = playable.runtimeMs,
         )
+    }
+
+    /** [DownloadItem.filePath] without the extension of the video, which an item only gets once it started */
+    private val DownloadItem.basePath: String
+        get() = if (file.extension in videoExtensions) filePath.substringBeforeLast(".${file.extension}") else filePath
+
+    /** Queues a download, links are loaded from the extension unless [link] is given */
+    @Synchronized
+    fun enqueue(media: MediaEntry, playable: Playable, link: ExtractorLink? = null) {
+        decline { it - playable.data }
+        val existing = forEpisode(playable.data)
+        if (existing != null) {
+            update(existing.id) { it.copy(automatic = false) }
+            if (existing.status != DownloadStatus.Completed) resume(existing.id, link)
+            return
+        }
+        val item = newItem(media, playable, automatic = false, System.currentTimeMillis())
         _downloads.update { listOf(item) + it }
         persist()
         start(item.id, link)
     }
 
+    /**
+     * Queues the ones of [episodes] that are not there yet, as many as the disk has room for, and returns how many
+     * that was. Their links are loaded when it is their turn, never all at once.
+     */
+    @Synchronized
+    fun enqueueAll(media: MediaEntry, episodes: List<Playable>): Int {
+        val ids = episodes.mapTo(HashSet()) { it.data }
+        // Asked for by hand now, whatever they were downloaded for first
+        _downloads.update { list -> list.map { if (it.automatic && it.id in ids) it.copy(automatic = false) else it } }
+        decline { it - ids }
+        return queue(media, DownloadRules.missing(episodes, _downloads.value), automatic = false)
+    }
+
+    /** Queues the ones of [episodes] that should be downloaded without asking, returns how many that was */
+    @Synchronized
+    fun enqueueAutomatic(media: MediaEntry, episodes: List<Playable>): Int =
+        queue(media, DownloadRules.automatic(episodes, _downloads.value, declined, System.currentTimeMillis()), automatic = true)
+
+    private fun queue(media: MediaEntry, episodes: List<Playable>, automatic: Boolean): Int {
+        val items = _downloads.value
+        val free = freeBytes()
+        val fitting = episodes.take(DownloadRules.fitting(episodes.size, DownloadRules.expectedBytes(items, media.url), free, items))
+        val now = System.currentTimeMillis()
+        // Created one after the other, so they are resumed in the same order
+        val added = fitting.filter { forEpisode(it.data) == null }.mapIndexed { i, playable -> newItem(media, playable, automatic, now + i) }
+        _downloads.update { added.reversed() + it }
+        persist()
+        fitting.forEach { playable -> if (added.any { it.id == playable.data }) start(playable.data, null) else restart(playable.data, null) }
+        if (fitting.size < episodes.size) {
+            _notice.value = tr("Not enough disk space: {0} of {1} episodes were added, {2} are left", fitting.size, episodes.size, formatBytes(free))
+        } else if (fitting.isNotEmpty()) _notice.value = null
+        return fitting.size
+    }
+
+    @Synchronized
     fun resume(id: String, link: ExtractorLink? = null) {
         if (jobs[id]?.isActive == true) return
-        update(id, persist = true) { it.copy(status = DownloadStatus.Queued, error = null) }
+        _notice.value = null
+        update(id) { it.copy(failures = 0) }
+        restart(id, link)
+    }
+
+    private fun restart(id: String, link: ExtractorLink?) {
+        if (jobs[id]?.isActive == true) return
+        update(id, persist = true) { it.copy(status = DownloadStatus.Queued, error = null, interrupted = false) }
         start(id, link)
     }
 
+    @Synchronized
     fun pause(id: String) {
-        jobs.remove(id)?.cancel()
-        update(id, persist = true) { it.copy(status = DownloadStatus.Paused) }
+        jobs[id]?.cancel()
+        update(id, persist = true) {
+            if (it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading) it.copy(status = DownloadStatus.Paused, interrupted = false) else it
+        }
     }
 
+    @Synchronized
+    fun pauseAll() = _downloads.value.filter { it.status == DownloadStatus.Queued || it.status == DownloadStatus.Downloading }
+        // The running ones last, or the next in line would start
+        .sortedBy { it.status == DownloadStatus.Downloading }.forEach { pause(it.id) }
+
+    /** Goes on with everything that is paused or failed, in the order it was added */
+    @Synchronized
+    fun resumeAll() = _downloads.value.filter { it.status == DownloadStatus.Paused || it.status == DownloadStatus.Failed }
+        .sortedBy { it.createdAt }.forEach { resume(it.id) }
+
+    /** Takes back what has not started. What has is only paused, so nothing already downloaded is lost. */
+    @Synchronized
+    fun cancelQueued() = _downloads.value.filter { it.status == DownloadStatus.Queued }
+        .forEach { if (it.downloadedBytes > 0) pause(it.id) else delete(it.id) }
+
+    /**
+     * Goes on with the automatic downloads the app closed on, and tries the failed ones of shows that are
+     * still [followed] again when that is due. Called once extensions are loaded.
+     */
+    @Synchronized
+    fun resumeAutomatic(followed: Set<String>) {
+        val now = System.currentTimeMillis()
+        _downloads.value.filter {
+            (it.interrupted && it.status == DownloadStatus.Paused) || (it.media.url in followed && DownloadRules.retryIsDue(it, now))
+        }.sortedBy { it.createdAt }.forEach { restart(it.id, null) }
+    }
+
+    @Synchronized
     fun delete(id: String) {
-        jobs.remove(id)?.cancel()
         val item = forEpisode(id) ?: return
+        if (item.automatic) decline { it + id }
+        remove(item)
+    }
+
+    /** Deletes a watched download, false if its file is still in use */
+    @Synchronized
+    internal fun deleteWatched(id: String): Boolean {
+        val item = forEpisode(id) ?: return true
+        if (item.file.exists() && !item.file.delete()) return false
+        remove(item)
+        return true
+    }
+
+    private fun remove(item: DownloadItem) {
+        val job = jobs[item.id]
+        job?.cancel()
+        _downloads.update { list -> list.filterNot { it.id == item.id } }
+        persist()
+        deleteFiles(item)
+        // It may still have been writing
+        if (job != null) scope.launch {
+            job.join()
+            if (_downloads.value.any { it.basePath == item.basePath }) return@launch
+            deleteFiles(item)
+            videoExtensions.forEach { File("${item.basePath}.$it.part").delete() }
+        }
+    }
+
+    private fun deleteFiles(item: DownloadItem) {
         item.file.delete()
         File(item.filePath + ".part").delete()
         item.subtitlePaths.forEach { File(it).delete() }
-        item.file.parentFile?.takeIf { it.listFiles().isNullOrEmpty() }?.delete()
-        _downloads.update { list -> list.filterNot { it.id == id } }
-        persist()
+        item.file.parentFile?.takeIf { it.listFiles()?.isEmpty() == true }?.delete()
     }
 
     private fun start(id: String, link: ExtractorLink?) {
-        jobs[id] = scope.launch {
-            parallel.withPermit {
-                try {
+        val previous = jobs[id]
+        // Runs right here until it waits for its turn, so downloads get theirs in the order they were started
+        jobs[id] = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                // Paused just before, it may still be writing to the same file
+                previous?.join()
+                parallel.withPermit {
+                    // The rest runs in the background
+                    yield()
                     run(id, link)
-                } catch (t: Throwable) {
-                    if (t is CancellationException) throw t
-                    logError(t)
-                    update(id, persist = true) { it.copy(status = DownloadStatus.Failed, error = t.message ?: t.javaClass.simpleName) }
-                } finally {
-                    jobs.remove(id)
                 }
+            } catch (t: Throwable) {
+                // Being paused shows up as all kinds of errors
+                coroutineContext.ensureActive()
+                logError(t)
+                if (t is NoSpaceException) outOfSpace(id, t)
+                else update(id, persist = true) {
+                    it.copy(
+                        status = DownloadStatus.Failed, error = t.message ?: t.javaClass.simpleName,
+                        failures = it.failures + 1, failedAt = System.currentTimeMillis(),
+                    )
+                }
+            } finally {
+                jobs.remove(id, coroutineContext.job)
             }
         }
     }
 
+    private class NoSpaceException(free: Long) : Exception(tr("Not enough disk space, {0} are left", formatBytes(free)))
+
+    /** Throws when [coming] more bytes would fill the disk */
+    private fun needSpace(coming: Long = 0) {
+        val free = freeBytes()
+        if (free > 0 && free - coming < DownloadRules.KEPT_FREE_BYTES) throw NoSpaceException(free)
+    }
+
+    /** The disk is full for the ones waiting too. They are paused instead of failing one by one. */
+    @Synchronized
+    private fun outOfSpace(id: String, reason: NoSpaceException) {
+        _notice.value = reason.message
+        _downloads.value.filter { it.id == id || it.status == DownloadStatus.Queued }.forEach { item ->
+            if (item.id != id) jobs[item.id]?.cancel()
+            update(item.id) { it.copy(status = DownloadStatus.Paused, error = reason.message, interrupted = it.automatic) }
+        }
+        persist()
+    }
+
     private suspend fun loadLinks(item: DownloadItem): Pair<List<ExtractorLink>, List<SubtitleFile>> {
         val api = APIHolder.getApiFromNameNull(item.media.apiName)
-            ?: throw IllegalStateException("The extension ${item.media.apiName} is not loaded")
+            ?: throw IllegalStateException(tr("The extension {0} is not loaded", item.media.apiName))
         val links = mutableSetOf<ExtractorLink>()
         val subtitles = mutableListOf<SubtitleFile>()
-        try {
-            withTimeout(api.loadLinksTimeoutMs ?: 120_000L) {
+        val job = scope.launch {
+            try {
                 api.loadLinks(item.id, false, { synchronized(subtitles) { subtitles += it } }) { link ->
                     if (link !is DrmExtractorLink && (link.type == ExtractorLinkType.VIDEO || link.type == ExtractorLinkType.M3U8)) {
                         synchronized(links) { links += link }
                     }
                 }
+            } catch (t: Throwable) {
+                if (t !is CancellationException) logError(t)
             }
-        } catch (t: Throwable) {
-            if (t is CancellationException && t !is kotlinx.coroutines.TimeoutCancellationException) throw t
-            logError(t)
         }
-        return sortUrls(links) to subtitles
+        // An extension stuck in a blocking call never notices it was cancelled, so it is not waited for
+        try {
+            withTimeoutOrNull(api.loadLinksTimeoutMs ?: 120_000L) { job.join() }
+        } finally {
+            job.cancel()
+        }
+        return synchronized(links) { sortUrls(links.toSet()) } to synchronized(subtitles) { subtitles.toList() }
+    }
+
+    private fun expectedLength(item: DownloadItem) = ExpectedLength(
+        type = item.media.type,
+        isEpisode = item.episode != null,
+        runtimeMs = item.runtimeMs,
+        storedMs = AppData.positions.value[item.id]?.durationMs,
+    )
+
+    /**
+     * The order links are tried in, as in the player: within the quality limit first, then the source this file, the
+     * show's last download or the last episode watched came from, which is known to work.
+     */
+    private fun inOrder(item: DownloadItem, links: List<ExtractorLink>): List<ExtractorLink> {
+        val known = item.source
+            ?: _downloads.value.filter { it.status == DownloadStatus.Completed && it.media.url == item.media.url && it.source != null }
+                .maxByOrNull { it.createdAt }?.source
+            ?: AppData.showSource(item.media.url)
+        return LinkPicker(links, remembered = known, maxQuality = AppData.settings.value.maxQuality).candidates
     }
 
     private suspend fun run(id: String, preferred: ExtractorLink?) {
-        update(id) { it.copy(status = DownloadStatus.Downloading) }
+        coroutineContext.ensureActive()
+        // Before asking the extension for links nothing can be done with
+        needSpace()
+        // Not if it was paused this very moment
+        update(id) { if (it.status == DownloadStatus.Queued) it.copy(status = DownloadStatus.Downloading) else it }
         val item = forEpisode(id) ?: return
-        val (links, subtitles) = if (preferred != null) listOf(preferred) to emptyList() else loadLinks(item)
-        if (links.isEmpty()) throw IllegalStateException("No downloadable links found")
+        val (found, subtitles) = if (preferred != null) listOf(preferred) to emptyList() else loadLinks(item)
+        if (found.isEmpty()) throw IllegalStateException(tr("No downloadable links found"))
+        val expected = expectedLength(item)
 
         var lastError: Throwable? = null
-        for (link in links) {
+        for (link in inOrder(item, found)) {
             coroutineContext.ensureActive()
             try {
-                val extension = if (link.type == ExtractorLinkType.M3U8) "ts" else
-                    link.url.substringBefore('?').substringAfterLast('.', "mp4").lowercase().takeIf { it in setOf("mp4", "mkv", "webm", "avi", "mov") } ?: "mp4"
-                val base = item.filePath.substringBeforeLast(".${item.file.extension}").takeIf { item.file.extension in setOf("ts", "mp4", "mkv", "webm", "avi", "mov") }
-                    ?: item.filePath
-                val target = File("$base.$extension")
-                update(id) { it.copy(filePath = target.path) }
-                target.parentFile.mkdirs()
-
-                if (link.type == ExtractorLinkType.M3U8) downloadHls(id, link, target) else downloadFile(id, link, target)
+                val target = if (link.type == ExtractorLinkType.M3U8) downloadHls(id, link, item.basePath, expected)
+                else downloadFile(id, link, item.basePath, expected)
                 val subtitleFiles = downloadSubtitles(target, subtitles)
                 update(id, persist = true) {
-                    it.copy(status = DownloadStatus.Completed, subtitlePaths = subtitleFiles.map { f -> f.path }, error = null)
+                    it.copy(status = DownloadStatus.Completed, subtitlePaths = subtitleFiles.map { f -> f.path }, error = null, failures = 0)
                 }
                 return
             } catch (t: Throwable) {
-                if (t is CancellationException) throw t
+                coroutineContext.ensureActive()
+                if (t is NoSpaceException) throw t
                 logError(t)
-                lastError = t
-                // A different link means a different file, start over
-                update(id) { it.copy(downloadedBytes = 0, totalBytes = 0, segmentsDone = 0, segmentsTotal = 0) }
+                // Of all the reasons, that the video is gone says the most
+                if (lastError !is NotTheVideoException) lastError = t
             }
         }
         throw lastError ?: IllegalStateException("Download failed")
@@ -223,32 +431,113 @@ object DownloadManager {
         putAll(link.headers)
     }
 
-    private suspend fun downloadFile(id: String, link: ExtractorLink, target: File) {
+    /** If the unfinished file of [this] is [link]'s, one from before sources were remembered may be */
+    private fun DownloadItem.goesOnWith(link: ExtractorLink, target: File) =
+        filePath == target.path && (source == null || source.matches(link))
+
+    /**
+     * [link] answers, so its file is started. Only now is what another link left deleted: when nothing answers, as
+     * without a connection, it is still there to go on with later.
+     */
+    private suspend fun begin(id: String, link: ExtractorLink, target: File, bytes: Long = 0, segments: Int = 0) {
+        coroutineContext.ensureActive()
+        val old = forEpisode(id)?.filePath
+        if (old != null && old != target.path) File("$old.part").delete()
+        update(id, persist = true) {
+            it.copy(
+                filePath = target.path, downloadedBytes = 0, totalBytes = bytes, segmentsDone = 0, segmentsTotal = segments,
+                source = SavedSource(link.source, link.name, url = "", quality = link.quality, type = link.type),
+            )
+        }
+    }
+
+    /** [part] is complete: checks that it is the video and gives it its name */
+    private fun finish(id: String, part: File, target: File, expected: ExpectedLength, durationMs: Long? = null) {
+        try {
+            VideoCheck.check(part, expected, durationMs)
+        } catch (e: NotTheVideoException) {
+            part.delete()
+            update(id, persist = true) { it.copy(downloadedBytes = 0, totalBytes = 0, segmentsDone = 0, segmentsTotal = 0, source = null) }
+            throw e
+        }
+        if (!part.renameTo(target)) {
+            part.copyTo(target, overwrite = true)
+            part.delete()
+        }
+    }
+
+    private suspend fun downloadFile(id: String, link: ExtractorLink, base: String, expected: ExpectedLength): File {
+        val extension = link.url.substringBefore('?').substringAfterLast('.', "mp4").lowercase().takeIf { it in videoExtensions && it != "ts" } ?: "mp4"
+        val target = File("$base.$extension")
         val part = File(target.path + ".part")
-        val offset = if (part.exists()) part.length() else 0L
+        target.parentFile.mkdirs()
+        var failed = 0
+        var drops = 0
+        while (true) {
+            val before = part.length()
+            try {
+                if (fetch(id, link, target, part)) break
+            } catch (e: IOException) {
+                coroutineContext.ensureActive()
+                // A connection that drops is picked up where it was, as long as the download gets anywhere
+                failed = if (part.length() > before) 1 else failed + 1
+                val item = forEpisode(id)
+                val goesOn = item != null && item.totalBytes > 0 && part.length() > 0 && item.goesOnWith(link, target)
+                if (!goesOn || failed > RECONNECTS || ++drops > MOST_DROPS) throw e
+                delay(reconnectDelayMs * failed)
+            }
+        }
+        finish(id, part, target, expected)
+        return target
+    }
+
+    /** Downloads the rest of [part]. False when it turned out to be another file's and was deleted, to start over. */
+    private suspend fun fetch(id: String, link: ExtractorLink, target: File, part: File): Boolean {
+        val item = forEpisode(id) ?: throw CancellationException("deleted")
+        val known = item.totalBytes
+        val offset = part.length().takeIf { item.goesOnWith(link, target) && known > 0 && it in 1..known } ?: 0L
+        // The app closed right before the file got its name
+        if (offset > 0 && offset == known) return true
         val request = Request.Builder().url(link.url).apply {
             headersFor(link).forEach { (k, v) -> header(k, v) }
             if (offset > 0) header("Range", "bytes=$offset-")
         }.build()
 
         app.baseClient.newCall(request).execute().use { response ->
+            val resumed = offset > 0 && response.code == 206
+            if (offset > 0) {
+                // "bytes 100-199/200", the same size is what tells it is the same file
+                val range = response.header("Content-Range").orEmpty().substringAfter("bytes ")
+                val from = range.substringBefore('-').toLongOrNull() ?: offset
+                val size = range.substringAfter('/', "").toLongOrNull() ?: (offset + response.body.contentLength())
+                if (response.code == 416 || resumed && (from != offset || size != known)) {
+                    part.delete()
+                    return false
+                }
+            }
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
-            val resumed = response.code == 206
-            val length = response.body.contentLength()
-            val total = if (length > 0) length + (if (resumed) offset else 0) else 0
+            val length = response.body.contentLength().coerceAtLeast(0)
+            needSpace(coming = length)
+            if (!resumed) begin(id, link, target, bytes = length)
+            val total = if (resumed) known else length
             var written = if (resumed) offset else 0L
-            update(id) { it.copy(totalBytes = total, downloadedBytes = written) }
+            update(id) { it.copy(downloadedBytes = written) }
 
             FileOutputStream(part, resumed).use { out ->
                 response.body.byteStream().use { input ->
                     val buffer = ByteArray(256 * 1024)
                     var lastUpdate = 0L
+                    var spaceCheckedAt = written
                     while (true) {
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
                         if (read == -1) break
                         out.write(buffer, 0, read)
                         written += read
+                        if (written - spaceCheckedAt > SPACE_CHECK_BYTES) {
+                            spaceCheckedAt = written
+                            needSpace()
+                        }
                         val now = System.currentTimeMillis()
                         if (now - lastUpdate > 300) {
                             lastUpdate = now
@@ -257,39 +546,64 @@ object DownloadManager {
                     }
                 }
             }
-            update(id) { it.copy(downloadedBytes = written, totalBytes = maxOf(total, written)) }
+            if (written < total) throw IOException("The connection ended early")
+            update(id) { it.copy(downloadedBytes = written, totalBytes = written) }
         }
-        if (!part.renameTo(target)) {
-            part.copyTo(target, overwrite = true)
-            part.delete()
-        }
+        return true
     }
 
-    private suspend fun downloadHls(id: String, link: ExtractorLink, target: File) {
-        val data = M3u8Helper2.hslLazy(
-            M3u8Helper.M3u8Stream(link.url, link.quality, headersFor(link)),
-            selectBest = true,
-            requireAudio = true,
-        )
+    private suspend fun downloadHls(id: String, link: ExtractorLink, base: String, expected: ExpectedLength): File {
+        val headers = headersFor(link)
+        val source = HlsSource.find(link.url, headers, AppData.settings.value.maxQuality)
+        // Known before anything is downloaded
+        VideoCheck.checkLength(source.durationMs, expected)
+        val data = M3u8Helper2.hslLazy(M3u8Helper.M3u8Stream(source.url, link.quality, headers), selectBest = true, requireAudio = true)
+        val target = File(base + if (source.initUrl != null) ".mp4" else ".ts")
         val part = File(target.path + ".part")
-        val start = forEpisode(id)?.segmentsDone?.takeIf { part.exists() && it < data.size } ?: 0
-        update(id) { it.copy(segmentsTotal = data.size, segmentsDone = start) }
+        target.parentFile.mkdirs()
 
-        var written = if (start > 0) part.length() else 0L
-        FileOutputStream(part, start > 0).use { out ->
-            for (index in start until data.size) {
+        val item = forEpisode(id) ?: throw CancellationException("deleted")
+        val goesOn = item.goesOnWith(link, target) && item.segmentsTotal == data.size && item.segmentsDone in 1..data.size &&
+            item.downloadedBytes > 0 && part.length() >= item.downloadedBytes
+        val start = if (goesOn) item.segmentsDone else 0
+        var written = if (goesOn) item.downloadedBytes else 0L
+        if (!goesOn) {
+            // The first segment is asked for before the file of another link is given up
+            needSpace()
+            val first = segment(data, 0, source)
+            val init = source.initUrl?.let { app.get(it, headers = headers, verify = false).body.bytes() } ?: ByteArray(0)
+            begin(id, link, target, segments = data.size)
+            part.writeBytes(init + first)
+            written = part.length()
+            update(id, persist = true) { it.copy(segmentsDone = 1, downloadedBytes = written) }
+        } else {
+            // Segments written after the count was last saved would be there twice
+            java.io.RandomAccessFile(part, "rw").use { it.setLength(written) }
+        }
+        FileOutputStream(part, true).use { out ->
+            for (index in start.coerceAtLeast(1) until data.size) {
                 coroutineContext.ensureActive()
-                val bytes = data.resolveLinkSafe(index) ?: throw IllegalStateException("Failed to download segment $index")
+                if (index % 25 == 0) needSpace()
+                val bytes = segment(data, index, source)
                 out.write(bytes)
                 out.flush()
                 written += bytes.size
                 update(id, persist = index % 25 == 0) { it.copy(segmentsDone = index + 1, downloadedBytes = written) }
             }
         }
-        if (!part.renameTo(target)) {
-            part.copyTo(target, overwrite = true)
-            part.delete()
+        finish(id, part, target, expected, source.durationMs)
+        return target
+    }
+
+    private suspend fun segment(data: M3u8Helper2.LazyHlsDownloadData, index: Int, source: HlsSource): ByteArray {
+        repeat(SEGMENT_TRIES) { attempt ->
+            coroutineContext.ensureActive()
+            val bytes = data.resolveLinkSafe(index) ?: throw IllegalStateException("Failed to download segment $index")
+            // Hosts that are asked too often answer with a page, which would end up in the video
+            if (!VideoCheck.isText(bytes)) return if (source.initUrl != null) HlsSource.withoutIndex(bytes) else bytes
+            if (attempt < SEGMENT_TRIES - 1) delay(reconnectDelayMs)
         }
+        throw NotTheVideoException(tr("A web page instead of a video"))
     }
 
     /** Saves subtitles next to the video with the same name, so VLC and other players pick them up */
@@ -308,4 +622,9 @@ object DownloadManager {
                 null
             }
         }
+
+    private const val SEGMENT_TRIES = 2
+    private const val RECONNECTS = 3
+    private const val MOST_DROPS = 50
+    private const val SPACE_CHECK_BYTES = 64L shl 20
 }

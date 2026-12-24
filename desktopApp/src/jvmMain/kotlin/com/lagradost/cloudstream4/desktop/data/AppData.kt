@@ -175,6 +175,10 @@ data class Settings(
     val maxQuality: Int = 0,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
+    /** How many of the next episodes are kept downloaded, for the shows where that is turned on */
+    val autoDownloadCount: Int = 2,
+    /** Deletes automatic downloads once they were watched */
+    val deleteWatchedDownloads: Boolean = false,
     val checkForUpdates: Boolean = true,
     /** Download updates in the background and install them on restart or quit */
     val autoUpdate: Boolean = true,
