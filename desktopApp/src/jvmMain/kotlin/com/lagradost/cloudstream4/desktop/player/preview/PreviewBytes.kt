@@ -31,6 +31,8 @@ internal class FileBytes(file: File) : PreviewBytes {
     val size: Long = input.length()
 
     override fun read(position: Long, length: Int, ahead: Int): ByteArray {
+        // A damaged file can claim any length
+        if (length > MAX_READ) throw PreviewUnsupported("damaged index")
         val bytes = ByteArray(length.toLong().coerceAtMost(size - position).coerceAtLeast(0).toInt())
         input.seek(position)
         input.readFully(bytes)
@@ -38,6 +40,10 @@ internal class FileBytes(file: File) : PreviewBytes {
     }
 
     override fun close() = input.close()
+
+    private companion object {
+        const val MAX_READ = 64 * 1024 * 1024
+    }
 }
 
 /** Something that only comes from start to end, as a segment does. Nothing past what is read is waited for. */

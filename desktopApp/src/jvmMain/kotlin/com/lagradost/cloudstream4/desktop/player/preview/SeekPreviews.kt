@@ -23,10 +23,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A picture to show over the seek bar, [isExact] is false for one of another time while the right one loads */
@@ -42,6 +45,7 @@ class SeekPreviews internal constructor(
     private val guard: PreviewGuard,
     private val decoder: PreviewDecoder,
     private val net: PreviewFetcher?,
+    private val host: String? = null,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val open: () -> PreviewSource,
 ) {
@@ -82,6 +86,14 @@ class SeekPreviews internal constructor(
         guard.isBusy = on
     }
 
+    /** If the host cut off the video for the pictures. It can go on from [timeMs], the host gets no more requests from here. */
+    fun cutOff(timeMs: Long, isRunning: Boolean, hasFinished: Boolean): Boolean {
+        if (!guard.cutOff(timeMs, lengthMs, isRunning, hasFinished)) return false
+        if (host != null) singleConnection += host
+        AppLog.log("Previews: the host cut off the video at ${timeMs / 1000}s, none from it any more")
+        return true
+    }
+
     fun pictureAt(timeMs: Long): SeekPreview? {
         changes
         val time = previewTime(timeMs, lengthMs)
@@ -109,7 +121,11 @@ class SeekPreviews internal constructor(
                 net?.begin()
                 guard.asked()
                 source = open()
-            }.onFailure { return failed(timeMs, it) }
+            }.onFailure {
+                // Closing hangs up too, which says nothing about the host
+                if (scope.isActive) failed(timeMs, it)
+                return
+            }
             currentCoroutineContext().ensureActive()
             cancelling { find(timeMs) }
         } catch (e: CancellationException) {
@@ -173,6 +189,9 @@ class SeekPreviews internal constructor(
         /** A picture from further away says nothing about the place the mouse is at */
         private const val NEAR_MS = 60_000L
 
+        /** Hosts that cut off the video when something else is asked for, until the app is started again */
+        private val singleConnection = ConcurrentHashMap.newKeySet<String>()
+
         /** Null when there can be no pictures of [link] */
         fun of(link: ExtractorLink, lengthMs: Long): SeekPreviews? {
             if (link.type != ExtractorLinkType.VIDEO && link.type != ExtractorLinkType.M3U8) return null
@@ -188,9 +207,11 @@ class SeekPreviews internal constructor(
                     }
                 }
             }
+            val host = link.url.toHttpUrlOrNull()?.host ?: return null
+            if (host in singleConnection) return null
             // The headers and the client the player's proxy uses, so the host sees nothing new
             val net = PreviewFetcher(app.baseClient, HlsPlaylist.requestHeaders(link.headers, link.referer))
-            return SeekPreviews(false, lengthMs, PreviewGuard(isLocal = false), VlcPreviewDecoder(), net) {
+            return SeekPreviews(false, lengthMs, PreviewGuard(isLocal = false), VlcPreviewDecoder(), net, host) {
                 streamSource(net, link.url, link.type == ExtractorLinkType.M3U8, lengthMs)
             }
         }

@@ -423,7 +423,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     // Cancelling the next episode card keeps the player on this episode when it ends
     var nextCancelled by remember(route) { mutableStateOf(false) }
+    // Some hosts stop sending the video when a preview picture is asked for. It is opened again as after the TV, with
+    // the subtitles it had, and goes on without pictures.
+    fun reopen() {
+        linkHere = null
+        audioAppliedFor = null
+        cast.onReturn(engine.timeMs, true)
+    }
+    val previews = rememberSeekPreviews(
+        engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
+        isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
+    )
     LaunchedEffect(engine.hasFinished) {
+        if (engine.hasFinished && previews?.cutOff(engine.timeMs, isRunning = true, hasFinished = true) == true) {
+            reopen()
+            return@LaunchedEffect
+        }
         // The end of a placeholder is not the end of the episode
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
@@ -1033,11 +1048,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
 
-        // Kept while the controls are hidden, with the pictures it has
-        val previews = rememberSeekPreviews(
-            engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
-            isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, isBusy = syncing,
-        )
+        SideEffect { previews?.busy(syncing) }
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(

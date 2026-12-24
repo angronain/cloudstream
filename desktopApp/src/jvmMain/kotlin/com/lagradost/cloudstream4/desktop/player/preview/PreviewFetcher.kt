@@ -20,8 +20,6 @@ internal class PreviewFetcher(client: OkHttpClient, private val headers: Map<Str
         .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
         // Also ends a server that keeps sending a few bytes at a time
         .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-        // A second try would hide a host that hangs up on us
-        .retryOnConnectionFailure(false)
         .build()
 
     @Volatile

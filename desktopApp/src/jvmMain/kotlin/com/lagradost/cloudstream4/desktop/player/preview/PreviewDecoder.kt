@@ -64,8 +64,7 @@ internal class VlcPreviewDecoder : PreviewDecoder {
         val source = ClipMedia(clip.bytes)
         media = source
         try {
-            val options = listOfNotNull(clip.demux?.let { ":demux=$it" }).toTypedArray()
-            if (!player.media().play(source, *options)) return null
+            if (!player.media().play(source)) return null
             return result.get(DECODE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             return null

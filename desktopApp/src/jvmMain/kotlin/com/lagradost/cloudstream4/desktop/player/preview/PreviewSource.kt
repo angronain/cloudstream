@@ -4,8 +4,8 @@ import java.io.Closeable
 
 /** What a preview picture is made from */
 internal sealed interface PreviewClip {
-    /** A tiny video of a single key frame. [demux] is what VLC should take it for, null lets it find out. */
-    class Video(val bytes: ByteArray, val demux: String? = null) : PreviewClip
+    /** A tiny video of a single key frame */
+    class Video(val bytes: ByteArray) : PreviewClip
 
     /** An image, of which the picture is one of [columns] by [rows] tiles */
     class Tile(val bytes: ByteArray, val columns: Int, val rows: Int, val index: Int) : PreviewClip

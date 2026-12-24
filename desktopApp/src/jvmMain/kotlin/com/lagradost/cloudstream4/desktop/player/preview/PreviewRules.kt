@@ -68,13 +68,17 @@ class PreviewGuard(private val isLocal: Boolean, private val now: () -> Long = S
     private var steadySince = 0L
     private var soughtAt = NEVER
     private var askedAt = NEVER
+    private var frozenAt = -1L
+    private var frozenSince = 0L
+    private var isCut = false
 
     /** The player's clock moved */
     @Synchronized
     fun time(ms: Long) {
         if (timeMs >= 0) {
             val passed = ms - timeMs
-            if (passed in 0..JUMP_MS) playedMs += passed else sought()
+            // The clock of some streams steps back a little now and then
+            if (abs(passed) <= JUMP_MS) playedMs += passed.coerceAtLeast(0) else sought()
         }
         timeMs = ms
     }
@@ -125,6 +129,25 @@ class PreviewGuard(private val isLocal: Boolean, private val now: () -> Long = S
         if (afterMs >= SLOW_MS) failed(PreviewSlow())
     }
 
+    /**
+     * If the host probably cut off the video for a picture, which only shows once VLC has played what it had loaded ahead:
+     * the video ends too early, or its clock stands still. Called every second, [isRunning] unless the user paused.
+     */
+    @Synchronized
+    fun cutOff(timeMs: Long, lengthMs: Long, isRunning: Boolean, hasFinished: Boolean): Boolean {
+        val now = now()
+        if (timeMs != frozenAt || !isRunning) {
+            frozenAt = timeMs
+            frozenSince = now
+        }
+        if (isLocal || isCut || now - askedAt > LOADED_AHEAD_MS || lengthMs - timeMs < END_MS) return false
+        val stands = now - frozenSince >= (if (isBuffering) FROZEN_BUFFERING_MS else FROZEN_MS) && now - soughtAt >= FROZEN_BUFFERING_MS
+        if (!hasFinished && !stands) return false
+        isCut = true
+        stop("the host cut off the video for one")
+        return true
+    }
+
     private fun stop(reason: String) {
         if (stopped == null) stopped = reason
     }
@@ -139,5 +162,10 @@ class PreviewGuard(private val isLocal: Boolean, private val now: () -> Long = S
         const val JUMP_MS = 3_000L
         const val STALL_MS = 10_000L
         const val SLOW_MS = 3_000L
+        const val END_MS = 30_000L
+        const val FROZEN_MS = 5_000L
+        /** Shorter than the time after which the player gives up on a link */
+        const val FROZEN_BUFFERING_MS = 12_000L
+        const val LOADED_AHEAD_MS = 5 * 60_000L
     }
 }

@@ -169,7 +169,7 @@ internal class Mp4Track(bytes: PreviewBytes, moovStart: Long, moovEnd: Long) {
 
     private companion object {
         /** An index is read in pieces of this size, long tables in one go */
-        const val AHEAD = 128 * 1024
+        const val AHEAD = 256 * 1024
     }
 }
 

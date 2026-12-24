@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -36,11 +37,15 @@ import com.lagradost.cloudstream4.desktop.player.preview.SeekPreview
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import com.lagradost.cloudstream4.desktop.player.preview.isDownload
 import com.lagradost.cloudstream4.desktop.player.preview.previewsAllowed
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 
-/** The preview pictures of [link], which [engine] plays, null when there are none. [isBusy] while something else reads the stream too. */
+/**
+ * The preview pictures of [link], which [engine] plays, null when there are none. [onCutOff] when the host stopped sending
+ * the video because of them, it then has to be opened again.
+ */
 @Composable
-fun rememberSeekPreviews(engine: VlcEngine, link: ExtractorLink?, mode: SeekPreviewMode, isLive: Boolean, isBusy: Boolean): SeekPreviews? {
+fun rememberSeekPreviews(engine: VlcEngine, link: ExtractorLink?, mode: SeekPreviewMode, isLive: Boolean, onCutOff: () -> Unit): SeekPreviews? {
     // VLC corrects the length of some streams as it plays, by too little to start over for
     var lengthMs by remember(link) { mutableStateOf(0L) }
     LaunchedEffect(link) {
@@ -53,10 +58,18 @@ fun rememberSeekPreviews(engine: VlcEngine, link: ExtractorLink?, mode: SeekPrev
         previews ?: return@LaunchedEffect
         snapshotFlow { engine.timeMs }.collect(previews::time)
     }
-    LaunchedEffect(previews, isBusy) {
+    LaunchedEffect(previews) {
         previews ?: return@LaunchedEffect
-        previews.busy(isBusy)
         snapshotFlow { engine.isBuffering }.collect(previews::buffering)
+    }
+    val currentOnCutOff by rememberUpdatedState(onCutOff)
+    LaunchedEffect(previews) {
+        previews ?: return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            // The end is looked at by the player, which would go on to the next episode
+            if (!engine.hasFinished && previews.cutOff(engine.timeMs, engine.isPlaying || engine.isBuffering, false)) currentOnCutOff()
+        }
     }
     return previews
 }
