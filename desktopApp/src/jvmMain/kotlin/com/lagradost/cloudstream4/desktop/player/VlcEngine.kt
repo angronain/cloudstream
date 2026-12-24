@@ -487,6 +487,15 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         vlc { player.audio().setVolume(faded) }
     }
 
+    private var nightMode = false
+
+    /** Evens out loud and quiet sound, see [NightMode]. VLC does it here, a TV plays the sound as it is. */
+    fun changeNightMode(on: Boolean) {
+        if (on == nightMode) return
+        nightMode = on
+        vlc { NightMode.set(player, on) }
+    }
+
     fun toggleMute() {
         remote?.let { return it.toggleMute() }
         changeVolume(if (volume == 0) 100 else 0)

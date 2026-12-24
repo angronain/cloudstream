@@ -98,6 +98,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
@@ -138,6 +142,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
+import com.lagradost.cloudstream4.desktop.player.NightMode
 import com.lagradost.cloudstream4.desktop.player.LinkStatus
 import com.lagradost.cloudstream4.desktop.player.ResumePlace
 import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
@@ -234,6 +239,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     val cast = remember(engine) { CastController(engine, scope) }
     DisposableEffect(cast) { onDispose { cast.release() } }
+
+    LaunchedEffect(engine, settings.nightMode) { engine.changeNightMode(settings.nightMode) }
 
     // The link and episode the engine's clock belongs to, it is kept between episodes and links
     var engineEpisode by remember { mutableStateOf<String?>(null) }
@@ -1206,7 +1213,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             }
                         }
                         val otherSources = state.links.filter { it !== state.selectedLink && it.url != state.selectedLink?.url }
-                        if (engine.remote == null && (engine.audioTracks.size > 2 || otherSources.isNotEmpty() || engine.audioDelayMs != 0L)) {
+                        if (engine.remote == null && (NightMode.isSupported || engine.audioTracks.size > 2 || otherSources.isNotEmpty() || engine.audioDelayMs != 0L)) {
                             MenuButton(Res.drawable.audio, tr("Audio"), openMenus, focus) { close ->
                                 engine.audioTracks.filter { it.id >= 0 }.forEach { track ->
                                     DropdownMenuItem(
@@ -1215,6 +1222,20 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                             close()
                                             engine.selectAudio(track.id)
                                             AppData.setAudioPreference(route.media.url, track.name)
+                                        },
+                                    )
+                                }
+                                if (NightMode.isSupported) {
+                                    if (engine.audioTracks.any { it.id >= 0 }) HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(if (settings.nightMode) "✓ ${tr("Night mode")}" else tr("Night mode")) },
+                                        onClick = {
+                                            close()
+                                            AppData.updateSettings { it.copy(nightMode = !it.nightMode) }
+                                        },
+                                        modifier = Modifier.semantics {
+                                            role = Role.Switch
+                                            toggleableState = ToggleableState(settings.nightMode)
                                         },
                                     )
                                 }

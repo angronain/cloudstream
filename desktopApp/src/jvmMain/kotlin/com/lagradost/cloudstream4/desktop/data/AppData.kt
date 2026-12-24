@@ -181,6 +181,8 @@ data class Settings(
     /** Player volume and speed, kept between episodes and launches */
     val playerVolume: Int = 100,
     val playerRate: Float = 1f,
+    /** Loud scenes quieter and voices easier to hear */
+    val nightMode: Boolean = false,
     /** Subtitle text size in percent */
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
