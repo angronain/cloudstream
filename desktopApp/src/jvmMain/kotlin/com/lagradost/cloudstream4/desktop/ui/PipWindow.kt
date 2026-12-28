@@ -80,6 +80,7 @@ fun PipWindow(
     seekMs: Long,
     onExpand: () -> Unit,
     onClose: () -> Unit,
+    asksStillWatching: Boolean = false,
 ) {
     // The window is created here instead of by Compose, its type has to be set before it exists natively
     val initialAspect = remember { engine.videoAspect ?: DEFAULT_ASPECT }
@@ -179,6 +180,8 @@ fun PipWindow(
                     }
                 }
             }
+
+            if (asksStillWatching) StillWatchingLabel(Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
 
             // Undecorated windows have no resizable edges, every corner resizes and keeps the video's shape
             listOf(

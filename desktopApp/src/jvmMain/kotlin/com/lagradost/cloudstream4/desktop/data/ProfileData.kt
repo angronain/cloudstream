@@ -102,7 +102,7 @@ class ProfileData internal constructor(
     fun showSource(mediaUrl: String): SavedSource? = _history.value.firstOrNull { it.media.url == mediaUrl }?.source
 
     /** Keeps one history entry per show, the most recently watched episode, newest first */
-    fun saveProgress(progress: WatchProgress, source: SavedSource? = null) {
+    fun saveProgress(progress: WatchProgress, source: SavedSource? = null, introEndMs: Long? = null) {
         WatchHabits.add(_watchHabits.value, progress)?.let { habits -> _watchHabits.persist("watchHabits") { habits } }
         // Watching the show again means its new episodes were seen
         clearNewEpisodes(progress.media.url)
@@ -115,7 +115,7 @@ class ProfileData internal constructor(
             // LinkedHashMap keeps insertion order, so the oldest entries are dropped first
             val next = LinkedHashMap(map)
             val previous = next.remove(key)
-            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source, mediaUrl = progress.media.url).withoutStaleSource()
+            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source, progress.updatedAt, progress.media.url, introEndMs).withoutStaleSource()
             if (next.size > 5000) next.keys.take(next.size - 5000).forEach { next.remove(it) }
             next
         }

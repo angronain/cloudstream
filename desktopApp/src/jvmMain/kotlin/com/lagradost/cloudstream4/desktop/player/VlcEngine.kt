@@ -262,6 +262,9 @@ class VlcEngine(
     /** Called when the user moves to another place in the video */
     var onSeek: ((Long) -> Unit)? = null
 
+    /** Asked first when someone plays or seeks, true if that was meant for something else, like a question over the video */
+    var onControl: (() -> Boolean)? = null
+
     private val player: EmbeddedMediaPlayer = factory.mediaPlayers().newEmbeddedMediaPlayer()
 
     init {
@@ -558,6 +561,7 @@ class VlcEngine(
     }
 
     fun togglePause() {
+        if (onControl?.invoke() == true) return
         remote?.let { return it.setPaused(isPlaying) }
         if (hasFinished) {
             hasFinished = false
@@ -572,11 +576,13 @@ class VlcEngine(
     }
 
     fun setPaused(paused: Boolean) {
+        if (!paused && onControl?.invoke() == true) return
         remote?.let { return it.setPaused(paused) }
         vlc { player.controls().setPause(paused) }
     }
 
     fun seekTo(ms: Long) {
+        if (onControl?.invoke() == true) return
         val clamped = if (lengthMs > 0) ms.coerceIn(0, lengthMs) else ms.coerceAtLeast(0)
         timeMs = clamped
         onSeek?.invoke(clamped)

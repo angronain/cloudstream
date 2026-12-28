@@ -151,6 +151,7 @@ import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
 import com.lagradost.cloudstream4.desktop.player.SleepMode
 import com.lagradost.cloudstream4.desktop.player.SleepPlayer
 import com.lagradost.cloudstream4.desktop.player.SleepTimer
+import com.lagradost.cloudstream4.desktop.player.StillWatching
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
@@ -262,11 +263,12 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     fun isReal(): Boolean = engine.lengthMs > 0 && engineEpisode == playable.data &&
         playing?.let { !viewModel.isTooShort(it, engine.lengthMs) } == true
 
-    // Where the user is, whatever the links tried on the way do
-    val place = remember(playable.data) {
+    // Where the user is, whatever the links tried on the way do. After a break it goes on a little earlier.
+    val breaks = remember(playable.data) {
         val stored = library.positions.value[playable.data]?.takeIf { it.fraction < 0.95f && !expected.isTooShort(it.durationMs) }
-        ResumePlace(stored?.positionMs ?: 0L)
+        breaksOf(stored, settings.rewindAfterBreak, route.media.type)
     }
+    val place = remember(breaks) { ResumePlace(breaks.startMs) }
 
     /** Streams that never say their length count once they played for longer than a placeholder lasts */
     fun followsVideo(): Boolean = isReal() ||
@@ -274,7 +276,12 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     LaunchedEffect(place) {
         snapshotFlow { engine.timeMs }.collect { if (followsVideo()) place.watched(it) }
     }
-    val currentOnSeek by rememberUpdatedState { ms: Long -> if (followsVideo()) place.sought(ms) }
+    val currentOnSeek by rememberUpdatedState { ms: Long ->
+        if (followsVideo()) {
+            place.sought(ms)
+            breaks.sought(ms, System.currentTimeMillis())
+        }
+    }
     DisposableEffect(engine) {
         engine.onSeek = { currentOnSeek(it) }
         onDispose { engine.onSeek = null }
@@ -282,8 +289,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     CountWatching(library, route, playable, engine, ::followsVideo)
 
+    // Intro and credits of the episode, once the length is known since the times have to fit it
+    var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
+
     fun saveProgress() {
-        if (!isReal()) return
+        if (!isReal() || breaks.isSeenAlready(place.positionMs)) return
         library.saveProgress(
             WatchProgress(
                 media = route.media,
@@ -293,10 +303,26 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 episode = playable.episode,
                 positionMs = place.positionMs.coerceAtMost(engine.lengthMs),
                 durationMs = engine.lengthMs,
+                updatedAt = breaks.lastWatchedAt ?: System.currentTimeMillis(),
             ),
             // Downloads are found again without a source
             source = playing?.takeUnless { it.url.startsWith("file:") }?.let { SavedSource.from(it).copy(extension = playingFrom) },
+            introEndMs = introEndBefore(skipStamps, place.positionMs),
         )
+    }
+
+    // Several episodes started by themselves and nobody seems to be there: the next one waits for an answer
+    var asksStillWatching by remember(route) { mutableStateOf(false) }
+    fun goOn() {
+        asksStillWatching = false
+        StillWatching.shared.sign()
+        playNext()
+    }
+    NoticePerson(engine, StillWatching.shared)
+    val currentOnControl by rememberUpdatedState { asksStillWatching.also { if (it) goOn() } }
+    DisposableEffect(engine) {
+        engine.onControl = { currentOnControl() }
+        onDispose { engine.onControl = null }
     }
 
     // The previous episode stops while the next one's links load, instead of playing on under them
@@ -324,7 +350,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     // Back from the TV: the video here is still open unless the TV played another one
     cast.onReturn = { positionMs, play ->
-        val link = viewModel.state.value.selectedLink
+        // A TV turned off during the question leaves the episode finished
+        val link = viewModel.state.value.selectedLink.takeUnless { asksStillWatching }
         if (link != null && link === linkHere) {
             engine.seekTo(positionMs)
             if (play) engine.setPaused(false)
@@ -439,10 +466,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
 
-    // Intro and credits of the episode, once the length is known since the times have to fit it
-    var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
     LaunchedEffect(route, real) {
         if (real) skipStamps = withContext(Dispatchers.IO) { SkipTimes.find(route.media, playable, engine.lengthMs) }
+    }
+    RewindAfterPause(
+        engine, breaks, state.selectedLink, introEnd = { introEndBefore(skipStamps, it) },
+        goesBack = { settings.rewindAfterBreak && isReal() && route.media.type != TvType.Live && viewModel.state.value.health[playing?.url]?.live != true },
+    )
+    LaunchedEffect(breaks, accepted) {
+        if (!accepted || sourceNotice != null) return@LaunchedEffect
+        val notice = rewindNotice(breaks) ?: return@LaunchedEffect
+        sourceNotice = notice
+        try {
+            delay(4_000)
+        } finally {
+            if (sourceNotice == notice) sourceNotice = null
+        }
     }
     val autoSkip = remember(route) { AutoSkip() }
     var skippedNotice by remember(route) { mutableStateOf<SkipStamp?>(null) }
@@ -493,7 +532,18 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
             val asleep = SleepTimer.shared.episodeEnded()
-            if (hasNext && !nextCancelled && !asleep) playNext()
+            if (hasNext && !nextCancelled && !asleep) {
+                asksStillWatching = settings.askStillWatching && StillWatching.shared.asks(onTv = engine.remote != null)
+                if (asksStillWatching) {
+                    AppLog.log("Player: nobody was there for a while, the next episode waits")
+                    // By the time someone answers its links may no longer work
+                    prefetched?.close()
+                    prefetched = null
+                } else {
+                    StillWatching.shared.nextStartedByItself()
+                    playNext()
+                }
+            }
         }
     }
     // The effects below outlive episode changes, so they must save the episode playing now
@@ -639,6 +689,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 }
             },
             onClose = navigator::closePip,
+            asksStillWatching = asksStillWatching,
         )
         return
     }
@@ -947,6 +998,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     return@onKeyEvent true
                 }
                 lastInteraction = System.currentTimeMillis()
+                if (asksStillWatching && isAnswer(event.key)) {
+                    goOn()
+                    return@onKeyEvent true
+                }
                 when (event.key) {
                     Key.Spacebar, Key.K -> engine.togglePause()
                     Key.DirectionLeft, Key.J -> engine.skip(-seekMs)
@@ -1423,6 +1478,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     }
                 }
             }
+        }
+
+        if (asksStillWatching && hasNext) {
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
     }
 }

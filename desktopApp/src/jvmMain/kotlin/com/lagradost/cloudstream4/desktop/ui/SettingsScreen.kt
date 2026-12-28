@@ -251,6 +251,16 @@ fun SettingsScreen() {
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
                 settings.autoSkipIntros,
             ) { on -> AppData.updateSettings { it.copy(autoSkipIntros = on) } }
+            SwitchRow(
+                tr("Go back a little after a break"),
+                tr("Resumes a few seconds earlier when you were away for a while, up to 30 seconds after several days."),
+                settings.rewindAfterBreak,
+            ) { on -> AppData.updateSettings { it.copy(rewindAfterBreak = on) } }
+            SwitchRow(
+                tr("Ask if you are still watching"),
+                tr("When several episodes started by themselves and nobody touched anything for two hours, or four on a TV, the next one waits."),
+                settings.askStillWatching,
+            ) { on -> AppData.updateSettings { it.copy(askStillWatching = on) } }
             Text(tr("Seek {0} seconds with the arrow keys", settings.seekSeconds), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { seconds ->
