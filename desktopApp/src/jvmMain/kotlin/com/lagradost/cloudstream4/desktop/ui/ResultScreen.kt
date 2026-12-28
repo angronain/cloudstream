@@ -89,8 +89,6 @@ import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark_border
-import com.lagradost.cloudstream4.desktop.generated.resources.favorite
-import com.lagradost.cloudstream4.desktop.generated.resources.favorite_border
 import com.lagradost.cloudstream4.desktop.generated.resources.open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.star
@@ -434,10 +432,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             } else {
                                 GhostPill(rating?.stars?.let { formatStars(it) } ?: tr("Rate"), Res.drawable.star_border) { rate = true }
                             }
-                            GhostPill(
-                                if (rating?.liked == true) tr("Unlike") else tr("Like"),
-                                if (rating?.liked == true) Res.drawable.favorite else Res.drawable.favorite_border,
-                            ) { AppData.toggleLike(entry, response.year) }
+                            Thumbs(rating?.opinion) { AppData.setThumb(entry, it, response.year) }
                             GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
                         }
                     }

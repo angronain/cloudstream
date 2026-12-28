@@ -114,6 +114,9 @@ data class Position(
     }
 }
 
+/** A quick opinion of a title: not for me, liked or loved */
+enum class Thumb { Down, Up, Love }
+
 /** The user's opinion of a title, on Letterboxd's scale so ratings carry over both ways */
 data class Rating(
     val media: MediaEntry,
@@ -122,7 +125,15 @@ data class Rating(
     val liked: Boolean = false,
     val year: Int? = null,
     val updatedAt: Long = System.currentTimeMillis(),
-)
+    val thumb: Thumb? = null,
+) {
+    /** The thumb, titles liked before there were thumbs have only [liked] */
+    @get:JsonIgnore
+    val opinion: Thumb? get() = thumb ?: if (liked) Thumb.Up else null
+
+    /** [liked] is kept up to date for older versions of the app that sync with this one */
+    fun with(thumb: Thumb?) = copy(thumb = thumb, liked = thumb == Thumb.Up || thumb == Thumb.Love)
+}
 
 /** A rating from another service, only used to find recommendations */
 data class ImportedRating(
@@ -440,12 +451,13 @@ object AppData {
 
     private fun updateRating(entry: MediaEntry, year: Int?, change: (Rating) -> Rating) = _ratings.persist("ratings") { map ->
         val next = change(map[entry.url] ?: Rating(entry, year = year)).copy(media = entry, year = year ?: map[entry.url]?.year, updatedAt = System.currentTimeMillis())
-        if (next.stars == null && !next.liked) map.also { changed("rating:" + entry.url) } - entry.url else map + (entry.url to next)
+        if (next.stars == null && next.opinion == null) map.also { changed("rating:" + entry.url) } - entry.url else map + (entry.url to next)
     }
 
     fun rate(entry: MediaEntry, stars: Float?, year: Int? = null) = updateRating(entry, year) { it.copy(stars = stars) }
 
-    fun toggleLike(entry: MediaEntry, year: Int? = null) = updateRating(entry, year) { it.copy(liked = !it.liked) }
+    /** Null takes the opinion back, stars stay */
+    fun setThumb(entry: MediaEntry, thumb: Thumb?, year: Int? = null) = updateRating(entry, year) { it.with(thumb) }
 
     /** Ratings imported from Letterboxd or Trakt, by [ImportedRating.key] */
     private val _importedRatings = MutableStateFlow(store.get("importedRatings", emptyMap<String, ImportedRating>()))
