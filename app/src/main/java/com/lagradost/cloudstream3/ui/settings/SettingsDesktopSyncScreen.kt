@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.PairedDesktop
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.compose.ActionDialog
+import com.lagradost.cloudstream4.sync.StorageFailure
 import com.lagradost.cloudstream4.sync.SyncFailure
 import com.mihon.presentation.settings.Preference
 import com.mihon.presentation.settings.SearchableSettings
@@ -39,11 +40,23 @@ object SettingsDesktopSyncScreen : SearchableSettings {
             SyncFailure.Broken -> R.string.desktop_sync_broken
         }
 
+    @get:StringRes
+    private val StorageFailure.message: Int
+        get() = when (this) {
+            StorageFailure.Password -> R.string.desktop_sync_away_password
+            StorageFailure.Full -> R.string.desktop_sync_away_full
+            StorageFailure.Clock -> R.string.desktop_sync_away_clock
+            StorageFailure.OldApp -> R.string.desktop_sync_old_phone
+            else -> R.string.desktop_sync_away_failed
+        }
+
     @Composable
-    private fun status(computer: PairedDesktop, failure: SyncFailure?, syncing: Boolean): String {
+    private fun status(computer: PairedDesktop, failure: SyncFailure?, storageFailure: StorageFailure?, syncing: Boolean): String {
         val state = when {
             syncing -> stringResource(R.string.desktop_sync_syncing)
             failure != null -> stringResource(failure.message)
+            storageFailure != null -> stringResource(storageFailure.message)
+            computer.storage.isNotEmpty() -> stringResource(R.string.desktop_sync_away)
             else -> null
         }
         val last = if (computer.lastSync == 0L) null else stringResource(
@@ -56,6 +69,7 @@ object SettingsDesktopSyncScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val computers by DesktopSync.computers.collectAsState()
         val failures by DesktopSync.failures.collectAsState()
+        val storageFailures by DesktopSync.storageFailures.collectAsState()
         val syncing by DesktopSync.syncing.collectAsState()
         val context = LocalContext.current
         val accounts = remember(computers) { DataStoreHelper.getAccounts(context) }
@@ -87,7 +101,7 @@ object SettingsDesktopSyncScreen : SearchableSettings {
                 val names = listOf(computer.name, computer.profile).filter { it.isNotBlank() }.joinToString(", ")
                 Preference.PreferenceItem.TextPreference(
                     title = "$account ↔ $names",
-                    subtitle = status(computer, failures[computer.id], syncing),
+                    subtitle = status(computer, failures[computer.id], storageFailures[computer.id], syncing),
                     icon = painterResource(R.drawable.baseline_sync_24),
                     onClick = { removing = computer }
                 )

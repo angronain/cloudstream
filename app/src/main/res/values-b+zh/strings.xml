@@ -793,7 +793,7 @@
     <string name="tunneled_playback">隧道式播放</string>
     <string name="tunneled_playback_desc">隧道式播放可改善 4k 视频播放卡顿问题，但可能在不支持设备上导致播放问题</string>
     <string name="desktop_sync">与电脑同步</string>
-    <string name="desktop_sync_info">通过家庭网络与电脑上的 CloudStream 应用保持相同的书签、历史记录和观看进度，无需账号。两边的应用都需要打开。</string>
+    <string name="desktop_sync_info">通过家庭网络与电脑上的 CloudStream 应用保持相同的书签、历史记录和观看进度，无需账号。两边的应用都需要打开。离家时通过您在电脑上设置的存储进行同步，其中的所有内容都已加密。</string>
     <string name="desktop_sync_computers">电脑</string>
     <string name="desktop_sync_add">添加电脑</string>
     <string name="desktop_sync_add_des">在电脑上打开“设置”，开启“与手机和电视同步”，然后选择“添加手机或电视”</string>
@@ -818,6 +818,11 @@
     <string name="desktop_sync_wrong_code">代码错误，请重试</string>
     <string name="desktop_sync_unreachable">未找到电脑。两台设备必须在同一网络，并且电脑上的应用已打开。</string>
     <string name="desktop_sync_broken">连接中断，请重试</string>
+    <string name="desktop_sync_away">离家时也会同步</string>
+    <string name="desktop_sync_away_password">用于离家同步的存储不再接受密码。请在电脑上设置新密码，此设备会在家中获得。</string>
+    <string name="desktop_sync_away_full">用于离家同步的存储已满，因此这里的更改无法送达</string>
+    <string name="desktop_sync_away_clock">此设备的时钟相差数天，请先校正时间</string>
+    <string name="desktop_sync_away_failed">用于离家同步的存储已有一段时间无法使用</string>
     <string name="thumb_down">不适合我</string>
     <string name="thumb_up">喜欢</string>
     <string name="thumb_love">超爱</string>
