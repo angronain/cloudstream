@@ -56,6 +56,7 @@ object PhoneSync {
             { Profiles.list.value },
             { profileId -> if (Profiles.list.value.any { it.id == profileId }) AppData.syncSnapshot(deviceName, profileId) else null },
             { remote, profileId -> AppData.mergeSync(remote, profileId) },
+            Away.phones,
         )
     }
 

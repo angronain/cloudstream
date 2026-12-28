@@ -838,7 +838,7 @@
     <string name="tunneled_playback">Tunneled playback</string>
     <string name="tunneled_playback_desc">Tunneled playback may improve stuttering on 4k videos, but may also cause playback issues on unsupported devices</string>
     <string name="desktop_sync">Sync with a computer</string>
-    <string name="desktop_sync_info">Keeps bookmarks, history and watched progress the same in the CloudStream app on your computer, over your home network and without an account. Both apps have to be open.</string>
+    <string name="desktop_sync_info">Keeps bookmarks, history and watched progress the same in the CloudStream app on your computer, over your home network and without an account. Both apps have to be open. Away from home it works through a storage that you set up on the computer, everything there is encrypted.</string>
     <string name="desktop_sync_computers">Computers</string>
     <string name="desktop_sync_add">Add a computer</string>
     <string name="desktop_sync_add_des">On the computer, open Settings, turn on Sync with phones and TVs, and choose Add a phone or TV</string>
@@ -863,6 +863,11 @@
     <string name="desktop_sync_wrong_code">Wrong code, try again</string>
     <string name="desktop_sync_unreachable">The computer was not found. Both devices have to be on the same network, with the app open on the computer.</string>
     <string name="desktop_sync_broken">The connection was cut off, try again</string>
+    <string name="desktop_sync_away">Also syncs away from home</string>
+    <string name="desktop_sync_away_password">The storage for syncing away from home no longer accepts the password. Set a new one on the computer, this device gets it at home.</string>
+    <string name="desktop_sync_away_full">The storage for syncing away from home is full, so changes from here do not arrive</string>
+    <string name="desktop_sync_away_clock">The clock of this device is wrong by days, set it right first</string>
+    <string name="desktop_sync_away_failed">The storage for syncing away from home has not worked for a while</string>
     <string name="thumb_down">Not for me</string>
     <string name="thumb_up">Like</string>
     <string name="thumb_love">Love it</string>

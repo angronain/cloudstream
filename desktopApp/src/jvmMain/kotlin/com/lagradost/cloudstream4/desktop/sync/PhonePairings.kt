@@ -9,6 +9,7 @@ import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.sync.DesktopPairings
 import com.lagradost.cloudstream4.sync.PairingCode
 import com.lagradost.cloudstream4.sync.PairingKey
+import com.lagradost.cloudstream4.sync.StorageGrant
 import com.lagradost.cloudstream4.sync.SyncException
 import com.lagradost.cloudstream4.sync.SyncFailure
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,17 @@ class PhonePairings(
     /** Null for a profile that was deleted */
     private val snapshot: (String) -> SyncSnapshot?,
     private val merge: (SyncSnapshot, String) -> Unit,
+    /** The sync away from home, null without it */
+    private val away: PhonesAway? = null,
 ) : DesktopPairings {
+    /** Told about the phones, so that they also sync away from home and stop when they are removed */
+    interface PhonesAway {
+        fun grant(phone: PairedPhone): StorageGrant?
+
+        /** [storageKey] is null if it could not be read. Called while [phone] is being removed, so nothing slow. */
+        fun removed(phone: PairedPhone, storageKey: ByteArray?)
+    }
+
     private val secrets by lazy(secretStore)
     private val keys = HashMap<String, ByteArray>()
 
@@ -79,13 +90,21 @@ class PhonePairings(
     override fun secret(id: String): ByteArray? {
         val phone = _phones.value.firstOrNull { it.id == id } ?: return null
         if (profileOf(phone) == null) return null
-        return keys[id] ?: try {
-            secrets.get(name(id))?.let(::unhex)?.takeIf { it.size == 64 }?.copyOf(32)?.also { keys[id] = it }
-        } catch (t: Throwable) {
-            AppLog.log("Phone sync: could not read a key, ${t.javaClass.simpleName}")
-            null
-        }
+        return keys[id] ?: both(id)?.copyOf(32)?.also { keys[id] = it }
     }
+
+    private fun both(id: String): ByteArray? = try {
+        secrets.get(name(id))?.let(::unhex)?.takeIf { it.size == 64 }
+    } catch (t: Throwable) {
+        AppLog.log("Phone sync: could not read a key, ${t.javaClass.simpleName}")
+        null
+    }
+
+    /** For what is left for the phone in a storage, see [com.lagradost.cloudstream4.sync.StorageBox] */
+    @Synchronized
+    fun storageKey(id: String): ByteArray? = both(id)?.copyOfRange(32, 64)
+
+    override fun storage(id: String): StorageGrant? = _phones.value.firstOrNull { it.id == id }?.takeIf { profileOf(it) != null }?.let { away?.grant(it) }
 
     @Synchronized
     override fun paired(key: PairingKey, name: String, account: String) {
@@ -123,6 +142,8 @@ class PhonePairings(
 
     @Synchronized
     override fun forget(id: String) {
+        val phone = _phones.value.firstOrNull { it.id == id }
+        if (phone != null) runCatching { away?.removed(phone, storageKey(id)) }.onFailure { AppLog.log("Phone sync: could not lock out a device, ${it.javaClass.simpleName}") }
         keys.remove(id)
         change { phones -> phones.filterNot { it.id == id } }
         runCatching { secrets.remove(name(id)) }.onFailure { AppLog.log("Phone sync: could not remove a key, ${it.javaClass.simpleName}") }

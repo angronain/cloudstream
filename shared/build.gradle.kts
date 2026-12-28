@@ -115,6 +115,7 @@ kotlin {
             dependencies {
                 implementation(libs.kotlinx.serialization.json)
                 implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.nicehttp) // For OkHttp, the storage of the sync away from home
                 implementation(files(relocateJpake.flatMap { it.output }))
             }
         }
