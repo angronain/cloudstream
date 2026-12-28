@@ -1,0 +1,20 @@
+# See README.md for how to deploy this from a free Cloudflare account
+name = "together"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+# Only the address of this version works, not one more for every upload
+preview_urls = false
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# The kind of Durable Object that the free plan has
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+# Nothing about who uses it is kept
+[observability]
+enabled = false
