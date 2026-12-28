@@ -34,6 +34,8 @@ import com.lagradost.cloudstream4.desktop.player.LinkHealth
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
 import com.lagradost.cloudstream4.desktop.player.LinkProbes
 import com.lagradost.cloudstream4.desktop.player.LinkStatus
+import com.lagradost.cloudstream4.desktop.net.StreamClients
+import com.lagradost.cloudstream4.desktop.net.Use
 import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
@@ -102,15 +104,15 @@ fun ExtractorLink.label(): String {
 
 /**
  * The url the player should open, going through the header proxy when the extension needs headers, or when
- * names are looked up through DNS over HTTPS, which VLC cannot do
+ * names are looked up through DNS over HTTPS, which VLC cannot do. With [ahead] it is loaded ahead there too.
  */
-fun ExtractorLink.playbackUrl(): String =
-    if (headers.isEmpty() && referer.isBlank() && !AppDns.isOn) url else StreamProxy.proxy(url, headers, referer)
+fun ExtractorLink.playbackUrl(ahead: Boolean = false): String =
+    StreamProxy.urlFor(url, headers, referer, canProxy = type != ExtractorLinkType.DASH, ahead = ahead, isNeeded = AppDns.isOn)
 
 /** Separate audio files some extensions provide next to the video */
 fun ExtractorLink.audioUrls(): List<String> = audioTracks.map { audio ->
     val headers = audio.headers.orEmpty()
-    if (headers.isEmpty() && !AppDns.isOn) audio.url else StreamProxy.proxy(audio.url, headers, "")
+    StreamProxy.urlFor(audio.url, headers, "", canProxy = true, ahead = true, isNeeded = AppDns.isOn)
 }
 
 /** The language part of a VLC audio track description, like "eng" in "English 5.1 - [eng]" */
@@ -204,7 +206,7 @@ class PlayerViewModel(
                 placeholders = emptyMap()
                 isSettled = false
                 probes?.cancel()
-                probes = LinkProbes(scope, check = LinkChecker(app.baseClient)::check, onResult = ::checked)
+                probes = LinkProbes(scope, check = LinkChecker(StreamClients.usual(Use.Playback))::check, onResult = ::checked)
                 forgetElsewhere()
             }
             // The episode's own link starts right away, the links are still loaded in case it no longer works

@@ -66,6 +66,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.replay
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_mute
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
+import com.lagradost.cloudstream4.desktop.net.Use
+import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
 import com.lagradost.cloudstream4.desktop.player.TrailerStreams
@@ -151,6 +153,7 @@ fun TrailerPlayer(request: TrailerRequest, onClose: () -> Unit) {
 
     val engine = remember(request, vlcAvailable) { if (vlcAvailable == true) Vlc.factory?.let { VlcEngine(it, keepsSettings = false) } else null }
     DisposableEffect(engine) { onDispose { engine?.release() } }
+    val waitsForVpn = if (engine != null) rememberVpnHold(engine, isLocal = false) else false
     LaunchedEffect(engine?.isPlaying) { SleepInhibitor.setActive(engine?.isPlaying == true) }
     DisposableEffect(Unit) { onDispose { SleepInhibitor.setActive(false) } }
 
@@ -160,6 +163,8 @@ fun TrailerPlayer(request: TrailerRequest, onClose: () -> Unit) {
         if (vlcAvailable == false) state = TrailerState.NoVlc
         val player = engine ?: return@LaunchedEffect
         for (trailer in request.trailers) {
+            // Not even looked up without the VPN the user wants for videos
+            VpnGuard.awaitAllowed(Use.Playback)
             if (!player.start(trailer)) continue
             shown = trailer
             state = TrailerState.Playing
@@ -194,6 +199,7 @@ fun TrailerPlayer(request: TrailerRequest, onClose: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) { VideoFrame(frame, engine.videoAspect) }
         when {
+            waitsForVpn -> VpnHoldCard()
             state == TrailerState.Failed -> TrailerProblem(tr("The trailer could not be played"))
             state == TrailerState.NoVlc -> TrailerProblem(tr("Trailers play with VLC, which is not installed"))
             state == TrailerState.Loading || engine?.isBuffering == true && !engine.hasFinished -> CircularProgressIndicator(color = Color.White)
@@ -227,7 +233,7 @@ private suspend fun VlcEngine.untilStalled() {
     var stalled = 0
     while (stalled < STALL_SECONDS && !hasError) {
         delay(1000)
-        val waits = (isPlaying || isBuffering) && !hasFinished && timeMs == last
+        val waits = (isPlaying || isBuffering) && !hasFinished && timeMs == last && !VpnGuard.blocks(Use.Playback)
         stalled = if (waits) stalled + 1 else 0
         last = timeMs
     }

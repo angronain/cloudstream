@@ -41,8 +41,18 @@ internal object SiteChecks {
     @Synchronized
     fun openMs(): Long = windowMs + if (windowSince > 0) System.currentTimeMillis() - windowSince else 0
 
-    /** If [host] let the app through a moment ago, so asking again will not help */
-    fun justPassed(host: String): Boolean = passedAt[host]?.let { System.currentTimeMillis() - it < FAILED_MS } == true
+    /** Extensions do not share cookies, so each passes the check of [host] for itself */
+    private fun key(host: String, extension: ClassLoader?) = "${UserActions.ownerOf(extension)} $host"
+
+    /** Every site is asked again */
+    fun forgetAll() {
+        passedWith.clear()
+        passedAt.clear()
+        failedAt.clear()
+    }
+
+    /** If [host] let [extension] through a moment ago, so asking again will not help */
+    fun justPassed(host: String, extension: ClassLoader?): Boolean = passedAt[key(host, extension)]?.let { System.currentTimeMillis() - it < FAILED_MS } == true
 
     /** The site said yes to the page and still no to the app, so its check is not shown again for a while */
     fun didNotHelp(host: String) {
@@ -51,9 +61,10 @@ internal object SiteChecks {
     }
 
     /** Forgets cookies that no longer work */
-    suspend fun forget(url: String) {
-        val old = WebRules.cookiesFor(url, WebPages.engine()?.cookies().orEmpty()).filter { it.name == COOKIE }
-        if (old.isNotEmpty()) WebPages.engine()?.removeCookies { it in old }
+    suspend fun forget(url: String, extension: ClassLoader?) {
+        val owner = UserActions.ownerOf(extension)
+        val old = WebRules.cookiesFor(url, WebPages.engine()?.cookies(owner).orEmpty()).filter { it.name == COOKIE }
+        if (old.isNotEmpty()) WebPages.engine()?.removeCookies(owner) { it in old }
     }
 
     /**
@@ -63,17 +74,19 @@ internal object SiteChecks {
     suspend fun pass(url: String, extension: ClassLoader?, isCheck: Boolean): PassedCheck? {
         val engine = WebPages.engine() ?: return null
         val host = WebRules.host(url) ?: return null
+        val key = key(host, extension)
+        val owner = UserActions.ownerOf(extension)
         // Others that need the same site wait here and then find its cookie
         return locks.getOrPut(host) { Mutex() }.withLock {
-            result(url, engine.cookies(), passedWith[host])?.let { return@withLock it }
+            result(url, engine.cookies(owner), passedWith[key])?.let { return@withLock it }
             val failed = failedAt[host]?.let { System.currentTimeMillis() - it < FAILED_MS } == true
-            val passed = (if (failed) null else open(engine, url, null, if (mayAsk(extension, isCheck)) HIDDEN_BEFORE_ASKING_MS else HIDDEN_MS))
-                ?: if (mayAsk(extension, isCheck)) ask(engine, url, host) else null
+            val passed = (if (failed) null else open(engine, url, owner, null, if (mayAsk(extension, isCheck)) HIDDEN_BEFORE_ASKING_MS else HIDDEN_MS))
+                ?: if (mayAsk(extension, isCheck)) ask(engine, url, host, owner) else null
             if (passed == null) failedAt[host] = System.currentTimeMillis()
             else {
                 failedAt -= host
-                passedAt[host] = System.currentTimeMillis()
-                passedWith[host] = passed.userAgent
+                passedAt[key] = System.currentTimeMillis()
+                passedWith[key] = passed.userAgent
             }
             AppLog.log("Web page: $host ${if (passed != null) "passed its check" else "did not pass its check"}")
             passed
@@ -84,7 +97,7 @@ internal object SiteChecks {
 
     private fun mayAsk(extension: ClassLoader?, isCheck: Boolean) = isCheck && UserActions.isWaitingFor(extension)
 
-    private suspend fun ask(engine: WebEngine, url: String, host: String): PassedCheck? {
+    private suspend fun ask(engine: WebEngine, url: String, host: String, owner: String): PassedCheck? {
         if (!rules.ask(host, byPerson = true, ageLimited = Profiles.active.value.maxAge != null, now = System.currentTimeMillis())) return null
         var passed: PassedCheck? = null
         synchronized(this) { windowSince = System.currentTimeMillis() }
@@ -94,7 +107,7 @@ internal object SiteChecks {
                 tr("{0} wants to check that you are a person. Do what the page asks, CloudStream then goes on by itself. Close this window if you do not want to.", host),
                 tr("Cancel"),
             )
-            passed = open(engine, url, texts, WINDOW_MS)
+            passed = open(engine, url, owner, texts, WINDOW_MS)
             return passed
         } finally {
             synchronized(this) {
@@ -105,7 +118,7 @@ internal object SiteChecks {
         }
     }
 
-    private suspend fun open(engine: WebEngine, url: String, window: WindowTexts?, timeoutMs: Long): PassedCheck? {
+    private suspend fun open(engine: WebEngine, url: String, owner: String, window: WindowTexts?, timeoutMs: Long): PassedCheck? {
         val gone = CompletableDeferred<Unit>()
         val events = object : PageEvents {
             override fun onGone() {
@@ -122,10 +135,10 @@ internal object SiteChecks {
             return null
         }
         return withTimeoutOrNull(timeoutMs) {
-            if (window == null) WebPages.withPage(engine, PageOptions(), events, ::wait)
+            if (window == null) WebPages.withPage(engine, PageOptions(owner = owner), events, ::wait)
             else {
                 // Not one of the hidden pages, the person does not wait for those
-                val page = engine.open(PageOptions(window = window), events)
+                val page = engine.open(PageOptions(window = window, owner = owner), events)
                 try {
                     wait(page)
                 } finally {

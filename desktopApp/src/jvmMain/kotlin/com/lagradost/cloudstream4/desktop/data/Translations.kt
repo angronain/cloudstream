@@ -862,6 +862,19 @@ object Translations {
         "Have a look" to "Voir",
         "Yearly recap" to "Récap de l'année",
         "Your year in numbers, once on Home in December or January. The statistics are always in the profile menu" to "Votre année en chiffres, une fois sur l'accueil en décembre ou janvier. Les statistiques sont toujours dans le menu du profil",
+        "Load faster with several connections" to "Charger plus vite avec plusieurs connexions",
+        "Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help." to "Certains sites limitent la vitesse de chaque connexion. Les vidéos et les téléchargements en utilisent alors jusqu'à six à la fois, et seulement autant que cela aide vraiment.",
+        "Privacy" to "Confidentialité",
+        "Only stream with a VPN on" to "Lire seulement avec un VPN actif",
+        "Videos and downloads wait while the internet is not reached through a VPN, and go on once it is. Searching and extensions still work without one." to "Les vidéos et les téléchargements attendent tant qu'Internet ne passe pas par un VPN, et reprennent ensuite. La recherche et les extensions fonctionnent toujours sans VPN.",
+        "No VPN is on" to "Aucun VPN n'est actif",
+        "The video waits and goes on by itself once a VPN is on, as set in Settings." to "La vidéo attend et reprend d'elle-même dès qu'un VPN est actif, comme choisi dans les réglages.",
+        "Play without a VPN" to "Lire sans VPN",
+        "Downloads wait until a VPN is on, as set in Settings." to "Les téléchargements attendent qu'un VPN soit actif, comme choisi dans les réglages.",
+        "Download without a VPN" to "Télécharger sans VPN",
+        "Clear cookies" to "Effacer les cookies",
+        "Cookies cleared" to "Cookies effacés",
+        "Each extension only sees the cookies of its own web pages, and they are gone when CloudStream closes. This clears all of them now. Accounts that extensions keep in their own settings stay." to "Chaque extension ne voit que les cookies de ses propres pages web, et ils disparaissent à la fermeture de CloudStream. Ceci les efface tous maintenant. Les comptes que les extensions gardent dans leurs propres réglages restent.",
     )
 
     private val chinese = mapOf(
@@ -1721,6 +1734,19 @@ object Translations {
         "Have a look" to "查看",
         "Yearly recap" to "年度回顾",
         "Your year in numbers, once on Home in December or January. The statistics are always in the profile menu" to "每年十二月或一月在主页显示一次您的年度数据。统计始终可在个人资料菜单中查看",
+        "Load faster with several connections" to "使用多个连接加快加载",
+        "Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help." to "有些网站会限制每个连接的速度。视频和下载这时最多同时使用六个连接，并且只使用真正有帮助的数量。",
+        "Privacy" to "隐私",
+        "Only stream with a VPN on" to "仅在 VPN 开启时播放",
+        "Videos and downloads wait while the internet is not reached through a VPN, and go on once it is. Searching and extensions still work without one." to "当网络未经过 VPN 时，视频和下载会等待，VPN 开启后继续。搜索和扩展在没有 VPN 时仍可使用。",
+        "No VPN is on" to "没有开启 VPN",
+        "The video waits and goes on by itself once a VPN is on, as set in Settings." to "按照设置，视频会等待，VPN 开启后自动继续。",
+        "Play without a VPN" to "不使用 VPN 播放",
+        "Downloads wait until a VPN is on, as set in Settings." to "按照设置，下载会等到 VPN 开启。",
+        "Download without a VPN" to "不使用 VPN 下载",
+        "Clear cookies" to "清除 Cookie",
+        "Cookies cleared" to "Cookie 已清除",
+        "Each extension only sees the cookies of its own web pages, and they are gone when CloudStream closes. This clears all of them now. Accounts that extensions keep in their own settings stay." to "每个扩展只能看到自己网页的 Cookie，并且 CloudStream 关闭后它们就会消失。此操作会立即清除全部 Cookie。扩展保存在自己设置中的账号会保留。",
     )
 
     val byLanguage: Map<String, Map<String, String>> = mapOf("fr" to french, "zh" to chinese)
