@@ -45,6 +45,7 @@ import com.lagradost.cloudstream4.desktop.data.PinHash
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.ProfileRules
 import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.languageName
 import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.desktop.data.tr
 import kotlinx.coroutines.NonCancellable

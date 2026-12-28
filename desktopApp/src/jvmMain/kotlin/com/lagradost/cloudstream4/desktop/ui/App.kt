@@ -160,6 +160,8 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
     // Screen state that should survive switching tabs
     val home = remember { HomeViewModel(scope) }
     val search = remember { SearchViewModel(scope) }
+    // What it found is not for a profile that hides other genres now
+    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { WishViewModel(scope) }
     val stateHolder = rememberSaveableStateHolder()
     val route = navigator.current
 
@@ -170,6 +172,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             when (route) {
                 is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
+                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
                         Tab.Home -> HomeScreen(home)

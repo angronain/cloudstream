@@ -15,6 +15,10 @@ internal class FakeCatalog(
     override val isTranslated: Boolean = false,
     private val english: Map<String, String> = emptyMap(),
     private val others: Map<String, List<String>> = emptyMap(),
+    /** Ids of keywords by title */
+    private val keywords: Map<String, Set<Int>> = emptyMap(),
+    private val minutes: Map<String, Int> = emptyMap(),
+    private val keywordNames: Map<String, Int> = emptyMap(),
 ) : Catalog {
     val requests = ConcurrentLinkedQueue<String>()
     var isOffline = false
@@ -54,7 +58,16 @@ internal class FakeCatalog(
     }
 
     private fun Discovery.fits(title: CatalogTitle) = title.title.movie == movie && title.genres.containsAll(genres) && title.genres.none(withoutGenres::contains) &&
-        (language == null || title.language == language) && title.votes >= leastVotes
+        (language == null || title.language in language.split("|")) && title.votes >= leastVotes &&
+        (this.keywords.isEmpty() || if (together) tags(title).containsAll(this.keywords) else tags(title).any(this.keywords::contains)) && tags(title).none(withoutKeywords::contains) &&
+        (years == null || title.title.year in years) && (minMinutes ?: 0) <= length(title) && length(title) <= (maxMinutes ?: 9999)
+
+    private fun tags(title: CatalogTitle) = keywords[title.key].orEmpty()
+    private fun length(title: CatalogTitle) = minutes[title.key] ?: 110
+
+    override suspend fun minutes(title: TmdbTitle) = answer("length of ${title.key}") { minutes[title.key] }
+
+    override suspend fun keyword(name: String) = answer("keyword $name") { keywordNames[name.lowercase()] }
 
     override suspend fun otherNames(title: CatalogTitle) = answer("names of ${title.key}") { others[title.key].orEmpty() }
 

@@ -65,6 +65,9 @@ class CatalogSession(
 
     private class Lookup(val title: CatalogTitle?)
 
+    /** The answer, null when it failed */
+    suspend fun <T> request(request: suspend () -> T): T? = ask(request)?.getOrNull()
+
     /** Null when the request failed, which is not the same as an empty answer. Gives up when nothing gets through, as without internet */
     private suspend fun <T> ask(request: suspend () -> T): Result<T>? = limit.withPermit {
         if (failures.get() >= PARALLEL && answered.get() == 0) throw IOException("TMDB does not answer")
@@ -121,7 +124,7 @@ class CatalogSession(
     suspend fun discover(discovery: Discovery, enough: Int = 0, pages: Int = 1, accept: (CatalogTitle) -> Boolean = { true }): List<CatalogTitle> {
         val all = ArrayList<CatalogTitle>()
         for (page in discovery.page until discovery.page + pages) {
-            val wanted = discovery.copy(withoutGenres = RecommendationRules.related(profile.hiddenGenres), maxAge = profile.maxAge, page = page)
+            val wanted = discovery.copy(withoutGenres = discovery.withoutGenres + RecommendationRules.related(profile.hiddenGenres), maxAge = profile.maxAge, page = page)
             list(wanted.key) { catalog.discover(wanted) }
             val more = titlesOf(wanted.key)
             all += more

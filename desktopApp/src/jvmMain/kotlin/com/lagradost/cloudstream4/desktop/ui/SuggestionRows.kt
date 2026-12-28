@@ -33,12 +33,12 @@ import com.lagradost.cloudstream4.desktop.data.Recommendation
 import com.lagradost.cloudstream4.desktop.data.RecommendationFeed
 import com.lagradost.cloudstream4.desktop.data.RecommendationRow
 import com.lagradost.cloudstream4.desktop.data.RowKind
+import com.lagradost.cloudstream4.desktop.data.languageName
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.refresh
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
-import java.util.Locale
 
 /** What Home shows of the recommendations, and whether the user is waiting for others */
 class Suggestions(val feed: RecommendationFeed, val isRefreshing: Boolean, val refresh: () -> Unit, /** Another one for each new list */ val list: Any = feed)
@@ -85,6 +85,7 @@ fun LazyListScope.suggestionRows(suggestions: Suggestions) {
                 Modifier.size(32.dp).clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = suggestions.refresh).padding(7.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            WishLink()
         }
         SuggestionRow(feed.items, suggestions.list, showReason = true)
     }
@@ -125,10 +126,6 @@ internal fun genreTitle(id: Int): String = when (id) {
     37 -> tr("Westerns")
     else -> tr("Recommended")
 }
-
-/** Chinese, chinois or 中文 for zh. TMDB has a code of its own for Cantonese */
-internal fun languageName(code: String): String =
-    Locale.of(if (code == "cn") "yue" else code).getDisplayLanguage(Locale.of(I18n.current)).ifEmpty { code }
 
 internal fun RecommendationRow.title(): String = when (kind) {
     RowKind.Watched -> tr("Because you watched {0}", name)
