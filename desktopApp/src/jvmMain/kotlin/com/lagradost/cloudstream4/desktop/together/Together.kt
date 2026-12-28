@@ -242,9 +242,9 @@ internal object Together {
 
     internal fun newsText(news: News): String = when (news.kind) {
         NewsKind.Joined -> tr("{0} is here", news.name)
-        NewsKind.Left -> tr("{0} left", news.name)
+        NewsKind.Left -> tr("{0} left the room", news.name)
         NewsKind.Removed -> tr("{0} was removed", news.name)
-        NewsKind.Paused -> tr("{0} paused", news.name)
+        NewsKind.Paused -> tr("{0} paused the video", news.name)
         NewsKind.Played -> tr("{0} pressed play", news.name)
         NewsKind.Sought -> tr("{0} went to {1}", news.name, formatTime(news.positionMs))
         NewsKind.Opened -> tr("{0} chose what to watch", news.name)
