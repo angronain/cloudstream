@@ -35,6 +35,7 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.translate.SharedEngine
 import com.lagradost.cloudstream4.desktop.sync.Away
 import com.lagradost.cloudstream4.desktop.ui.App
@@ -61,6 +62,7 @@ fun main() {
     System.setProperty("apple.awt.application.name", "CloudStream")
     System.setProperty("apple.awt.application.appearance", "system")
     AppVisibility.install()
+    Thread(StreamProxy::deleteLeftovers).apply { isDaemon = true }.start()
     AppDns.install()
     // Before any extension loads
     KnownTitles.install()

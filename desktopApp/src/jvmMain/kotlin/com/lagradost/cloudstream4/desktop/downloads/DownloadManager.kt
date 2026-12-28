@@ -27,6 +27,7 @@ import com.lagradost.cloudstream4.desktop.net.connections
 import com.lagradost.cloudstream4.desktop.net.finish
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import com.lagradost.cloudstream4.desktop.ui.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -133,7 +134,10 @@ object DownloadManager {
     fun forEpisode(data: String): DownloadItem? = _downloads.value.firstOrNull { it.id == data }
 
     /** The disk space left for downloads, 0 when it is not known. Replaced in tests. */
-    internal var freeBytes: () -> Long = { generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L }
+    internal var freeBytes: () -> Long = {
+        // What the player loaded ahead is deleted as soon as the disk is needed
+        generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.let { it.usableSpace + StreamProxy.temporaryBytes(it) } ?: 0L
+    }
 
     /** Before a dropped connection is tried again, shorter in tests */
     internal var reconnectDelayMs = 2_000L

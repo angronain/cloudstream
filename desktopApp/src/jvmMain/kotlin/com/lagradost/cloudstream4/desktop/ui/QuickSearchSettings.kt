@@ -83,6 +83,8 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Seek {0} seconds with the arrow keys", "Player", "skip jump forward back rewind keyboard avancer reculer clavier sauter 快进 快退 键盘", argument = { it.seekSeconds }),
     QuickSetting("Preview pictures on the seek bar", "Player", "thumbnails timeline scrub miniatures aperçu barre 缩略图 进度条 预览"),
     QuickSetting("Load faster with several connections", "Player", "speed slow buffering parallel vitesse lent chargement 速度 缓冲 加载"),
+    QuickSetting("Keep loading while paused", "Player", "buffer pause cache slow preload tampon précharger lent 暂停 缓存 缓冲 预加载"),
+    QuickSetting("Disk space for paused videos", "Player", "buffer cache memory storage gigabytes tampon mémoire stockage 缓存 磁盘 内存 空间", under = "Keep loading while paused"),
     QuickSetting("Go back a little after a break", "Player", "resume rewind reprendre revenir 继续 倒回"),
     QuickSetting("Ask if you are still watching", "Player", "sleep asleep autoplay dormir endormi 睡着 自动播放"),
     QuickSetting("Translate subtitles automatically", "Player", "translation traduction sous-titres 翻译 字幕", exists = { TranslatorSetup.pack != null }),

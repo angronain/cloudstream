@@ -2,6 +2,7 @@ package com.lagradost.cloudstream4.desktop.player
 
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
+import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.net.ConnectionBudget
 import com.lagradost.cloudstream4.desktop.net.ContentRange
 import com.lagradost.cloudstream4.desktop.net.StreamClients
@@ -13,11 +14,15 @@ import com.sun.net.httpserver.HttpServer
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.lang.management.ManagementFactory
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -27,7 +32,8 @@ import java.util.concurrent.Executors
  * to every request of a stream. VLC and external players cannot send arbitrary headers, so streams are
  * played through this instead. HLS playlists are rewritten so segments and keys also go through the proxy.
  *
- * What is watched is also loaded ahead over several connections here, see [FileAhead] and [HlsAhead].
+ * What is watched is also loaded ahead over several connections here, see [FileAhead] and [HlsAhead]. What that brought is
+ * kept in the [LoadedParts] until the player closes, seeks to it are answered from there.
  */
 object StreamProxy {
     private class Session(
@@ -39,6 +45,9 @@ object StreamProxy {
     ) {
         val calls: MutableSet<Call> = ConcurrentHashMap.newKeySet()
         val files: MutableSet<Pair<String, FileAhead>> = ConcurrentHashMap.newKeySet()
+
+        /** The files the player read something of, by their link */
+        val loaded = ConcurrentHashMap<String, LoadedFile>()
         private var hls: HlsAhead? = null
 
         /** Counts how often the player moved on, what was started before that ends */
@@ -47,7 +56,7 @@ object StreamProxy {
 
         @Synchronized
         fun hls(target: String): HlsAhead = hls ?: HlsAhead(
-            headers, connections.transfer(target, Use.Playback), StreamClients.separate(Use.Playback), connections,
+            headers, connections.transfer(target, Use.Playback), StreamClients.separate(Use.Playback), connections, playback.parts, playback.pace,
         ).also { hls = it }
 
         @Synchronized
@@ -58,9 +67,32 @@ object StreamProxy {
             synchronized(this) { hls.also { hls = null } }?.close()
             files.forEach { it.second.close() }
             files.clear()
+            loaded.clear()
             calls.forEach { it.cancel() }
         }
+
+        fun look() {
+            files.forEach { it.second.look() }
+            hlsOrNull()?.look()
+        }
     }
+
+    /** What is open in the player: a video, and maybe sound from other links */
+    private class Playback {
+        private val settings = AppData.settings.value
+        private val isOn = settings.loadWhilePaused
+        val pace = PlayerPace(isOn)
+        val parts = (runCatching { (ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean).totalMemorySize }.getOrNull() ?: 0L).let { physical ->
+            val heap = Runtime.getRuntime().maxMemory()
+            fun memory(isAlone: Boolean) = if (isOn) AheadRules.memory(physical, heap, isAlone) else 0L
+            LoadedParts(temporaryFolder.takeIf { isOn }, settings.loadedDiskGb.toLong() shl 30, memory(isAlone = false), memory(isAlone = true))
+        }.also { it.onRoom = { sessions.values.forEach(Session::look) } }
+    }
+
+    private val temporaryFolder: File get() = File(AppDirs.cacheDir, "playing")
+    private val playbackLock = Any()
+    private var openPlayback: Playback? = null
+    private val playback: Playback get() = synchronized(playbackLock) { openPlayback ?: Playback().also { openPlayback = it } }
 
     private val sessions = ConcurrentHashMap<String, Session>()
 
@@ -103,7 +135,7 @@ object StreamProxy {
     fun urlFor(url: String, headers: Map<String, String>, referer: String, canProxy: Boolean, ahead: Boolean, isNeeded: Boolean): String {
         val settings = AppData.settings.value
         val mustProxy = headers.isNotEmpty() || referer.isNotBlank() || isNeeded
-        val loadsAhead = canProxy && ahead && settings.severalConnections && url.startsWith("http", ignoreCase = true)
+        val loadsAhead = canProxy && ahead && (settings.severalConnections || settings.loadWhilePaused) && url.startsWith("http", ignoreCase = true)
         // The player itself would not look if a VPN is on
         val isGuarded = canProxy && settings.vpnOnly && url.startsWith("http", ignoreCase = true)
         if (!mustProxy && !loadsAhead && !isGuarded) return url
@@ -111,10 +143,51 @@ object StreamProxy {
     }
 
     /**
-     * The player closed or opens something else: hangs up on everything that was loaded for it. The urls it was given go
-     * on working, coming back from a TV it may read on.
+     * The player closed or opens something else: hangs up on everything that was loaded for it and deletes it. The urls it
+     * was given go on working, coming back from a TV it may read on.
      */
-    fun endPlayback() = sessions.values.filter { it.loadsAhead }.forEach { it.end() }
+    fun endPlayback() {
+        sessions.values.filter { it.loadsAhead }.forEach { it.end() }
+        synchronized(playbackLock) { openPlayback.also { openPlayback = null } }?.parts?.close()
+    }
+
+    /** What the user sees of the player: in a pause more is loaded. [lengthMs] is 0 while it is not known */
+    fun playerIs(paused: Boolean, lengthMs: Long) {
+        val pace = synchronized(playbackLock) { openPlayback }?.pace ?: return
+        pace.lengthMs = lengthMs
+        if (pace.isPaused == paused) return
+        pace.isPaused = paused
+        sessions.values.forEach(Session::look)
+    }
+
+    /** The parts of the video that are loaded, between 0 and 1 of its length, while the player is at [played] */
+    fun loaded(played: Float): List<ClosedFloatingPointRange<Float>> {
+        val playback = synchronized(playbackLock) { openPlayback }?.takeIf { it.pace.isOn } ?: return emptyList()
+        val open = sessions.values.filter { it.loadsAhead }
+        // The largest is the video, others only have sound
+        open.flatMap { it.loaded.values }.maxByOrNull { it.size }?.let { file ->
+            val block = FileAhead.BLOCK.toLong()
+            val ranges = file.parts.ranges().map { it.first * block until minOf((it.last + 1) * block, file.size) }
+            return AheadRules.onBar(ranges, file.size, file.readAt, played)
+        }
+        val (times, seconds) = open.mapNotNull { it.hlsOrNull()?.loadedTimes() }.maxByOrNull { it.second } ?: return emptyList()
+        if (seconds <= 0 || playback.pace.lengthMs <= 0) return emptyList()
+        return times.map { (it.start / seconds).toFloat().coerceIn(0f, 1f)..(it.endInclusive / seconds).toFloat().coerceIn(0f, 1f) }
+    }
+
+    /** What loading ahead has on the disk that [folder] is on. It is given up when the disk gets full */
+    fun temporaryBytes(folder: File): Long {
+        val bytes = onDiskBytes
+        if (bytes == 0L) return 0
+        return if (runCatching { Files.getFileStore(folder.toPath()) == Files.getFileStore(temporaryFolder.toPath()) }.getOrDefault(false)) bytes else 0
+    }
+
+    private val openParts: LoadedParts? get() = synchronized(playbackLock) { openPlayback }?.parts
+    internal val onDiskBytes: Long get() = openParts?.onDiskBytes ?: 0
+    internal val inMemoryBytes: Long get() = openParts?.inMemoryBytes ?: 0
+
+    /** At the start of the app, for what a crash may have left */
+    fun deleteLeftovers() = LoadedParts.deleteLeftovers(temporaryFolder)
 
     private fun urlFor(session: String, target: String): String =
         "http://127.0.0.1:$port/stream?s=$session&u=${URLEncoder.encode(target, Charsets.UTF_8)}"
@@ -136,6 +209,9 @@ object StreamProxy {
         // The player waits meanwhile instead of giving up on the link
         if (!VpnGuard.waitUntilAllowed(Use.Playback) { asked.round != round }) return exchange.sendResponseHeaders(503, -1)
 
+        val from = openRange(range)
+        val file = if (from != null) asked.loaded[target]?.takeIf { it.has(from) } else null
+        if (file != null) return answer(exchange, asked, target, file, from!!, isPart = range != null)
         val ahead = if (asked.loadsAhead) asked.hlsOrNull() else null
         // The rest of a segment is only asked for after a connection broke
         val isWhole = range == null || range.trim() == "bytes=0-"
@@ -146,6 +222,12 @@ object StreamProxy {
             exchange.responseBody.use { ahead.copyTo(piece, it) }
             return
         }
+        val extra = if (isWhole) ahead?.extra(target) else null
+        if (extra != null) {
+            extra.contentType?.let { exchange.responseHeaders.add("Content-Type", it) }
+            exchange.sendResponseHeaders(200, extra.bytes!!.size.toLong())
+            return exchange.responseBody.use { it.write(extra.bytes) }
+        }
         // A playlist lists it, so it is a segment and no video of its own
         if (ahead != null && ahead.lists(target)) {
             val call = StreamClients.usual(Use.Playback).newCall(request(asked, target, range))
@@ -153,6 +235,31 @@ object StreamProxy {
         }
         val call = StreamClients.usual(Use.Playback).newCall(request(asked, target, range))
         connections.brief(target) { answer(exchange, session, asked, target, call, null) }
+    }
+
+    /** Where the player wants to read from up to the end, null if it is only a part */
+    private fun openRange(range: String?): Long? = if (range == null) 0L else openRange.matchEntire(range.trim())?.groupValues?.get(1)?.toLongOrNull()
+    private val openRange = Regex("bytes=(\\d+)-")
+
+    /** From what is loaded of [file] already, without asking the host before something is missing */
+    private fun answer(exchange: HttpExchange, session: Session, target: String, file: LoadedFile, from: Long, isPart: Boolean) {
+        val ahead = follow(session, target, file, null, null, from, file.request.url.toString())
+        file.contentType?.let { exchange.responseHeaders.add("Content-Type", it) }
+        file.disposition?.let { exchange.responseHeaders.add("Content-Disposition", it) }
+        exchange.responseHeaders.add("Accept-Ranges", "bytes")
+        if (isPart) exchange.responseHeaders.add("Content-Range", "bytes $from-${file.size - 1}/${file.size}")
+        give(exchange, session, target, ahead) { exchange.sendResponseHeaders(if (isPart) 206 else 200, file.size - from) }
+    }
+
+    private fun give(exchange: HttpExchange, session: Session, target: String, file: FileAhead, begin: () -> Unit) {
+        val entry = target to file
+        try {
+            begin()
+            exchange.responseBody.use(file::copyTo)
+        } finally {
+            session.files -= entry
+            file.close()
+        }
     }
 
     private fun request(session: Session, target: String, range: String?) = Request.Builder().url(target).apply {
@@ -217,15 +324,16 @@ object StreamProxy {
                 }
                 val length = body.contentLength()
                 val file = if (session.loadsAhead && came == null) fileAhead(session, target, call, response, length) else null
-                exchange.sendResponseHeaders(response.code, if (length > 0) length else 0)
-                if (file == null) return exchange.responseBody.use { copy(session, response, it, came) }
-                val entry = target to file
-                try {
-                    exchange.responseBody.use(file::copyTo)
-                } finally {
-                    session.files -= entry
-                    file.close()
-                }
+                val begin = { exchange.sendResponseHeaders(response.code, if (length > 0) length else 0) }
+                if (file != null) return give(exchange, session, target, file, begin)
+                begin()
+                val hls = if (session.loadsAhead && response.code == 200) session.hlsOrNull() else null
+                val most = hls?.keeps(target)?.takeIf { length <= it } ?: 0
+                val kept = if (most > 0) ByteArrayOutputStream(maxOf(length.toInt(), 1024)) else null
+                exchange.responseBody.use { copy(session, response, it, came, kept, most) }
+                // Without a size or an end mark it may have broken off
+                val isWhole = kept != null && if (length >= 0) kept.size().toLong() == length else response.header("Transfer-Encoding").equals("chunked", ignoreCase = true)
+                if (isWhole && kept.size() <= most) hls?.keep(target, kept.toByteArray(), contentType)
             }
         } finally {
             session.calls -= call
@@ -237,7 +345,8 @@ object StreamProxy {
         val segments = HlsPlaylist.segments(finalUrl, playlist)
         if (variants.isEmpty() && segments == null && session.hlsOrNull() == null) return
         val hls = session.hls(segments?.firstOrNull() ?: target)
-        if (variants.isNotEmpty()) hls.offers(variants) else hls.lists(target, segments)
+        if (variants.isNotEmpty()) hls.offers(variants, HlsPlaylist.speeds(finalUrl, playlist))
+        else hls.lists(target, segments, HlsPlaylist.seconds(playlist), HlsPlaylist.isLive(playlist), HlsPlaylist.extras(finalUrl, playlist))
     }
 
     /** What loads the rest of a video file, null if it is short or the host does not say its size */
@@ -246,18 +355,24 @@ object StreamProxy {
         val from = if (response.code == 206) range?.from ?: return null else 0L
         val size = if (response.code == 206) range?.size ?: return null else length
         if (response.code != 206 && response.code != 200 || length < FileAhead.LEAST_BYTES || size - from != length) return null
-        val round = session.round
-        val earlier = session.files.filter { it.first == target }
-        earlier.forEach { it.second.demote() }
-        val file = FileAhead(
-            call, response, from, size, connections.transfer(response.request.url.toString(), Use.Playback),
-            StreamClients.usual(Use.Playback), StreamClients.separate(Use.Playback), connections,
-        ) { session.round != round }
-        session.files += target to file
-        return file
+        val known = session.loaded[target]?.takeIf { it.isSame(response, size) }?.also { it.found(response) }
+        val file = known ?: LoadedFile(request(session, target, null), response, size, playback.parts.reel(((size + FileAhead.BLOCK - 1) / FileAhead.BLOCK).toInt(), FileAhead.WINDOW), playback.pace).also {
+            session.loaded.put(target, it)?.parts?.close()
+        }
+        return follow(session, target, file, call, response, from, response.request.url.toString())
     }
 
-    private fun copy(session: Session, response: Response, out: java.io.OutputStream, came: ((Int) -> Unit)?) {
+    /** Loads [file] ahead of the player, which reads it from the byte [from] on and no longer anywhere else */
+    private fun follow(session: Session, target: String, file: LoadedFile, call: Call?, response: Response?, from: Long, url: String): FileAhead {
+        val round = session.round
+        session.files.filter { it.first == target }.forEach { it.second.demote() }
+        return FileAhead(
+            file, call, response, from, connections.transfer(url, Use.Playback),
+            StreamClients.usual(Use.Playback), StreamClients.separate(Use.Playback), connections,
+        ) { session.round != round }.also { session.files += target to it }
+    }
+
+    private fun copy(session: Session, response: Response, out: java.io.OutputStream, came: ((Int) -> Unit)?, kept: ByteArrayOutputStream?, most: Int) {
         val buffer = ByteArray(64 * 1024)
         response.body.byteStream().use { input ->
             while (true) {
@@ -270,6 +385,7 @@ object StreamProxy {
                     if (System.nanoTime() - before > 150_000_000) connections.starving()
                 }
                 came?.invoke(count)
+                if (kept != null && kept.size() <= most) kept.write(buffer, 0, count)
                 out.write(buffer, 0, count)
             }
         }

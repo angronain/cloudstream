@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -257,6 +258,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
     val waitsForVpn = rememberVpnHold(engine, isLocal = state.selectedLink?.url?.startsWith("file:") != false)
+    LoadWhilePaused(engine)
     val cast = remember(engine) { CastController(engine, scope) }
     DisposableEffect(cast) { onDispose { cast.release() } }
 
@@ -1323,6 +1325,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         lengthMs = engine.lengthMs,
                         previews = previews,
                         aspect = engine.videoAspect,
+                        loaded = rememberLoadedRanges(engine),
                         onDrag = {
                             dragging = it
                             lastInteraction = System.currentTimeMillis()
@@ -1617,7 +1620,11 @@ internal fun RoundControl(icon: DrawableResource, description: String, onClick: 
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+internal fun SeekBar(
+    fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit,
+    /** What is loaded already, drawn a little lighter */
+    loaded: List<ClosedFloatingPointRange<Float>> = emptyList(),
+) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -1647,7 +1654,9 @@ internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, a
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f))) {
+        Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f)).drawBehind {
+            loaded.forEach { drawRect(Color.White.copy(alpha = 0.3f), Offset(it.start * size.width, 0f), Size((it.endInclusive - it.start) * size.width, size.height)) }
+        }) {
             hoverX?.let { x -> Box(Modifier.fillMaxHeight().fillMaxWidth(at(x)).background(Color.White.copy(alpha = 0.2f))) }
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(MaterialTheme.colorScheme.primary))
         }
