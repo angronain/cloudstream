@@ -482,6 +482,8 @@ fun SettingsScreen() {
             }
         }
 
+        Section(tr("Sync away from home")) { AwaySyncSettings() }
+
         Section(tr("Phones and TVs")) { PhoneSyncSettings() }
 
         Section(tr("Subtitle sites")) {
