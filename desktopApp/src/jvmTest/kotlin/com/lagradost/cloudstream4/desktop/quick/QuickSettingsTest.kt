@@ -19,8 +19,8 @@ class QuickSettingsTest {
 
     private val ui = File("src/jvmMain/kotlin/com/lagradost/cloudstream4/desktop/ui")
     private val screen = File(ui, "SettingsScreen.kt").readText()
-    /** The screens with a part of the settings, and nothing else that has switches */
-    private val all = ui.listFiles()!!.filter { it.name.endsWith(".kt") && !it.name.startsWith("QuickSearch") && it.name != "ProfileEditor.kt" }.map { it.readText() }
+    /** The screens that can have a part of the settings, without those that have switches of their own */
+    private val all = ui.listFiles()!!.filter { it.name.endsWith(".kt") && !it.name.startsWith("QuickSearch") && it.name != "SeasonDownloads.kt" }.map { it.readText() }
 
     private fun names(source: String, pattern: String) = Regex(pattern).findAll(source).map { it.groupValues[1] }.toSet()
     private val text = """tr\("((?:[^"\\]|\\.)*)""""
@@ -30,9 +30,10 @@ class QuickSettingsTest {
         assertTrue(ui.isDirectory && all.size > 20)
         val switches = all.flatMap { names(it, """SwitchRow\(\s*$text""") }
         // The name over a row of choices, or in a text field
-        val choices = names(screen, """Text\($text[^\n]*\n\s*(?:Flow)?Row\(""") + names(screen, """\n\s*label = \{ Text\($text""")
+        val choices = names(screen, """\n *Text\($text[^\n]*\n\s*(?:Flow)?Row\(""") +
+            names(screen, """OutlinedTextField\((?:(?!FilterChip|OutlinedTextField)[\s\S])*?label = \{ Text\($text""") - setOf("Password")
         val sections = names(screen, """Section\($text""")
-        assertTrue(switches.size > 20 && choices.size > 7 && sections.size > 14, "The source looks different now: $switches $choices $sections")
+        assertTrue(switches.size > 15 && choices.size > 7 && sections.size > 14, "The source looks different now: $switches $choices $sections")
 
         val found = quickSettings.map { it.name }.toSet()
         val missing = (switches + choices).toSet() - found

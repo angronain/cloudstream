@@ -136,7 +136,7 @@ class QuickSearchTest {
         assertEquals(null, uses.all()["page:20"])
     }
 
-    /** Typing must not wait for it. It took 1 to 6 ms per letter on an M-series Mac, the limit is only there to notice when that changes a lot */
+    /** Typing must not wait for it. It took 0.4 to 2.4 ms per letter on a Mac, the limit is only there to notice when that changes a lot */
     @Test
     fun thousandsOfTitlesAreSearchedWhileTyping() {
         val random = Random(1)

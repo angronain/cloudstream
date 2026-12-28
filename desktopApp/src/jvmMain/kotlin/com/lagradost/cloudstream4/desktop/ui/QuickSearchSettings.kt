@@ -174,8 +174,11 @@ private fun Modifier.found(target: SettingTarget, place: Int): Modifier {
         // Until all of the screen is there and has a size
         repeat(2) { withFrameNanos { } }
         if (!target.take(place)) return@LaunchedEffect
-        with(density) { requester.bringIntoView(Rect(0f, -120.dp.toPx(), size.width.toFloat(), size.height + 200.dp.toPx())) }
+        suspend fun show() = with(density) { requester.bringIntoView(Rect(0f, -120.dp.toPx(), size.width.toFloat(), size.height + 200.dp.toPx())) }
+        show()
         mark.animateTo(1f, tween(200))
+        // Text fields above it get their size a little later. Does nothing if it did not move
+        show()
         delay(1600)
         mark.animateTo(0f, tween(700))
         if (navigator.settingTarget === target) navigator.settingTarget = null

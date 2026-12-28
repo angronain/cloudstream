@@ -261,7 +261,6 @@ internal fun QuickSearchPanel(
     var browsing by remember(text) { mutableStateOf(false) }
     var openWhenRead by remember(text) { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(entries != null) { if (entries != null && openWhenRead) all.firstOrNull()?.let { onOpen(it, false) } }
 
     fun onKey(event: KeyEvent): Boolean {
@@ -286,6 +285,8 @@ internal fun QuickSearchPanel(
                 .pointerInput(Unit) { detectTapGestures { } }
                 .onPreviewKeyEvent(::onKey),
         ) {
+            // Here, the field is only there once the size of the window is known
+            LaunchedEffect(Unit) { focus.requestFocus() }
             TextField(
                 value = field,
                 onValueChange = { field = it },
@@ -336,12 +337,13 @@ private fun QuickRow(entry: QuickEntry, selected: Boolean, spoken: Boolean, prep
             .onPointerEvent(PointerEventType.Move) { if (!selected) onSelect() }
             // The focus stays in the field
             .focusProperties { canFocus = false }
-            .clickable(role = Role.Button) { onOpen(false) }
+            // Before the click, which says itself that the row has no focus
             .semantics(mergeDescendants = true) {
                 contentDescription = listOfNotNull(entry.title, entry.detail, tr("Play").takeIf { entry.plays }).joinToString(", ")
                 this.selected = selected
                 if (spoken) focused = true
             }
+            .clickable(role = Role.Button) { onOpen(false) }
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -354,7 +356,7 @@ private fun QuickRow(entry: QuickEntry, selected: Boolean, spoken: Boolean, prep
             }
         }
         if (selected && entry.plays && !preparing) Text(
-            tr("Open page") + if (isMac) "  ⇧↩" else "  Shift+Enter",
+            tr("Open page") + if (isMac) "  ⇧↵" else "  Shift+Enter",
             Modifier.clip(RoundedCornerShape(8.dp)).focusProperties { canFocus = false }.clickable(role = Role.Button) { onOpen(true) }.padding(horizontal = 8.dp, vertical = 6.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1,
         )

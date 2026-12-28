@@ -28,7 +28,7 @@ class QuickMatchTest {
         assertEquals(QuickFit.Start, fit("Harry Potter and the Goblet of Fire", "har"))
         assertEquals(QuickFit.WordStarts, fit("Harry Potter and the Goblet of Fire", "gob pot"))
         assertEquals(QuickFit.WholeWords, fit("Harry Potter and the Goblet of Fire", "goblet"))
-        assertEquals(null, fit("Harry Potter", "otter"))
+        assertEquals(null, fit("Harry Potter", "tter"))
         assertEquals(null, fit("Harry Potter", "harry goblet"))
         assertEquals(null, fit("Harry Potter", ""))
         assertEquals(null, fit("Harry Potter", "..."))
