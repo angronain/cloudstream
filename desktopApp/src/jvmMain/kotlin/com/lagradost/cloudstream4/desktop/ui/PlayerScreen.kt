@@ -178,7 +178,7 @@ private val hiddenCursor by lazy {
     )
 }
 
-private fun formatTime(ms: Long): String {
+internal fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val hours = total / 3600
     val minutes = (total % 3600) / 60
@@ -272,6 +272,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engine.onSeek = { currentOnSeek(it) }
         onDispose { engine.onSeek = null }
     }
+
+    CountWatching(library, route, playable, engine, ::followsVideo)
 
     fun saveProgress() {
         if (!isReal()) return
@@ -1377,7 +1379,7 @@ private fun ControlButton(icon: DrawableResource, description: String, onClick: 
 
 /** A round see-through button, like the back button over the video */
 @Composable
-private fun RoundControl(icon: DrawableResource, description: String, onClick: () -> Unit) {
+internal fun RoundControl(icon: DrawableResource, description: String, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f)).focusProperties { canFocus = false }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1389,7 +1391,7 @@ private fun RoundControl(icon: DrawableResource, description: String, onClick: (
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }

@@ -66,6 +66,8 @@ kotlin {
             implementation(files(onnxruntimeJar))
             // Converts Android-only (.cs3 / dex) extensions to JVM bytecode
             implementation(libs.dex2jar.translator)
+            // Finds the streams of trailers on YouTube, the library already brings it along
+            implementation(libs.newpipeextractor)
         }
         jvmTest.dependencies {
             implementation(kotlin("test-junit"))

@@ -176,6 +176,8 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             when (route) {
                 is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
+                is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
+                is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
                 Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
@@ -195,6 +197,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
         if (loadingPlugins) {
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
+        navigator.trailer?.let { TrailerPlayer(it) { navigator.trailer = null } }
     }
     // The player takes over the whole window, or plays in its own window in picture-in-picture.
     // It stays at this one call site so moving between the two keeps the same playback going.

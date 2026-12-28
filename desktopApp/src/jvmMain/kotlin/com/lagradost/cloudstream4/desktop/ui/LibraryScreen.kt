@@ -48,6 +48,7 @@ private enum class BookmarkSort(private val english: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen() {
+    val navigator = LocalNavigator.current
     val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value, all = true) { RatedTitle.of(it) }.items
     val history = rememberAllowed(AppData.history.collectAsState().value, all = true) { RatedTitle.of(it.media) }.items
     val positions by AppData.positions.collectAsState()
@@ -69,6 +70,10 @@ fun LibraryScreen() {
             }
             if (tab == LibraryTab.History && history.isNotEmpty()) {
                 TextButton(onClick = AppData::clearHistory) { Text(tr("Clear history")) }
+            }
+            if (tab == LibraryTab.History) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { navigator.push(Route.Statistics) }) { Text(tr("Statistics")) }
             }
             if (tab == LibraryTab.Bookmarks) {
                 Spacer(Modifier.weight(1f))

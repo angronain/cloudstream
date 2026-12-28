@@ -224,6 +224,8 @@ data class Settings(
     val recommendations: Boolean = true,
     /** The extension recommendations open on, null is the Home source */
     val recommendationProvider: String? = null,
+    /** Shows the year in numbers on Home, once, in December and January */
+    val yearlyRecap: Boolean = true,
     /** The extension actor pages open titles on, null is the same as recommendations, [ALL_SOURCES] searches them all */
     val personProvider: String? = null,
     /** A folder shared between computers (iCloud Drive, Dropbox...) to sync the library through, empty is off */
@@ -258,6 +260,7 @@ data class ProfileSettings(
     val episodeAlerts: Boolean = true,
     val upcomingEpisodes: Boolean = true,
     val recommendations: Boolean = true,
+    val yearlyRecap: Boolean = true,
     val discordPresence: Boolean = false,
     val traktScrobble: Boolean = true,
     val aniListProgress: Boolean = true,
@@ -265,7 +268,7 @@ data class ProfileSettings(
 
 fun Settings.ofProfile() = ProfileSettings(
     homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, autoSkipIntros,
-    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, discordPresence, traktScrobble, aniListProgress,
+    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress,
 )
 
 /** The shared settings of [this] with those of a profile */
@@ -273,7 +276,7 @@ fun Settings.with(own: ProfileSettings) = copy(
     homeProvider = own.homeProvider, recommendationProvider = own.recommendationProvider, personProvider = own.personProvider,
     nightMode = own.nightMode, autoSubtitles = own.autoSubtitles, subtitleLanguage = own.subtitleLanguage,
     secondSubtitleLanguage = own.secondSubtitleLanguage, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
-    episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations,
+    episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations, yearlyRecap = own.yearlyRecap,
     discordPresence = own.discordPresence, traktScrobble = own.traktScrobble, aniListProgress = own.aniListProgress,
 )
 
@@ -301,6 +304,7 @@ data class SyncSnapshot(
     val importedRatings: Map<String, ImportedRating> = emptyMap(),
     val dismissedRecommendations: Set<String> = emptySet(),
     val changes: Map<String, Long> = emptyMap(),
+    val watchLog: WatchLog = WatchLog(),
 )
 
 /**
@@ -338,6 +342,8 @@ object AppData {
     val importedRatings: StateFlow<Map<String, ImportedRating>> = ofActive { it.importedRatings }
     /** TMDB ids of recommendations the user is not interested in, "movie:1" or "tv:1" */
     val dismissedRecommendations: StateFlow<Set<String>> = ofActive { it.dismissedRecommendations }
+    /** What was watched when, for the statistics */
+    val watchLog: StateFlow<WatchLog> = ofActive { it.watchLog }
 
     fun updateSettings(transform: (Settings) -> Settings) = library.updateSettings(transform)
 

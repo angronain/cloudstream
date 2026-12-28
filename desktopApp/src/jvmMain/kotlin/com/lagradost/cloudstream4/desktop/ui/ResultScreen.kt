@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.style.TextAlign
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.Tmdb
 import com.lagradost.cloudstream4.desktop.data.TmdbTitle
 import com.lagradost.cloudstream4.desktop.generated.resources.add
@@ -355,7 +356,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             response.contentRating,
                             response.score?.let { "★ $it" },
                         )
-                        Text(meta.joinToString("  ·  "), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+                        TitleMeta(meta, response.name, rememberTrailers(remember(entry) { RatedTitle.of(entry) }, response.trailers))
                         response.tags?.takeIf { it.isNotEmpty() }?.let { tags ->
                             Text(tags.take(5).joinToString(" · "), color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
                         }

@@ -219,6 +219,16 @@ class ProfileData internal constructor(
 
     fun dismissRecommendation(id: String) = _dismissedRecommendations.persist("dismissedRecommendations") { it + id }
 
+    /** What was watched when, for the statistics. Clearing the history, as to tidy up Home, leaves it as it is */
+    private val _watchLog = MutableStateFlow(store.get("watchLog", WatchLog()))
+    val watchLog: StateFlow<WatchLog> = _watchLog.asStateFlow()
+
+    internal fun updateWatchLog(change: (WatchLog) -> WatchLog) = _watchLog.persist("watchLog") { log ->
+        // From here on it counts, of everything before only the number is known
+        val known = if (log == WatchLog()) log.copy(before = _positions.value.values.count { it.isFinished }) else log
+        change(known)
+    }
+
     fun removeHistory(url: String) {
         changed("history:$url")
         _history.persist("history") { list -> list.filterNot { it.media.url == url } }
@@ -261,7 +271,7 @@ class ProfileData internal constructor(
     /** The library, to send to another device */
     internal fun syncSnapshot(deviceId: String, deviceName: String) = SyncSnapshot(
         deviceId, deviceName, System.currentTimeMillis(), _bookmarks.value, _watchLists.value, _ratings.value, _history.value,
-        _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value,
+        _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value, _watchLog.value,
     )
 
     /** Takes what changed on another computer: for each title, whichever side changed it last wins */
@@ -331,6 +341,7 @@ class ProfileData internal constructor(
 
         val imported = remote.importedRatings + _importedRatings.value
         val dismissed = _dismissedRecommendations.value + remote.dismissedRecommendations
+        val watchLog = _watchLog.value.merge(remote.watchLog)
 
         if (ordered != _bookmarks.value) _bookmarks.persist("bookmarks") { ordered }
         if (keptLists != _watchLists.value) _watchLists.persist("watchLists") { keptLists }
@@ -339,6 +350,7 @@ class ProfileData internal constructor(
         if (positions != _positions.value) _positions.persist("positions") { positions }
         if (imported != _importedRatings.value) _importedRatings.persist("importedRatings") { imported }
         if (dismissed != _dismissedRecommendations.value) _dismissedRecommendations.persist("dismissedRecommendations") { dismissed }
+        if (watchLog != _watchLog.value) _watchLog.persist("watchLog") { watchLog }
         remoteChanges.forEach { (key, at) -> if (at > time(key)) changes[key] = at }
         if (changes != _changes.value) _changes.persist("changes") { changes }
     }
@@ -356,6 +368,7 @@ class ProfileData internal constructor(
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
+            "watchLog" to _watchLog,
             "watchHabits" to _watchHabits,
         )
     }
@@ -389,6 +402,7 @@ class ProfileData internal constructor(
             "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
             "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
             "dismissedRecommendations" to object : TypeReference<Set<String>>() {},
+            "watchLog" to object : TypeReference<WatchLog>() {},
             "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
         )
     }
