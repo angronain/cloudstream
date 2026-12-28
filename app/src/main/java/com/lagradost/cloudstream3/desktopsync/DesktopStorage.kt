@@ -9,6 +9,8 @@ import com.lagradost.cloudstream4.sync.StorageFailure
 import com.lagradost.cloudstream4.sync.StorageGrant
 import com.lagradost.cloudstream4.sync.StorageMemory
 import com.lagradost.cloudstream4.sync.StorageSchedule
+import com.lagradost.cloudstream4.sync.SuggestedRows
+import com.lagradost.cloudstream4.sync.SyncProfile
 import java.io.File
 
 /**
@@ -29,6 +31,8 @@ internal class DesktopStorage(
         val failure: StorageFailure?,
         /** Only what the user can do something about, or what has not worked for a day */
         val isWorthSaying: Boolean,
+        /** How the profile is now, null if there is no news of it */
+        val person: SyncProfile? = null,
     )
 
     private val schedules = HashMap<String, StorageSchedule>()
@@ -63,7 +67,7 @@ internal class DesktopStorage(
     }
 
     /** Waits for the network. [finished] has to apply and save [library], which happens even if only a part of it worked. */
-    fun sync(key: PairingKey, name: String, grant: StorageGrant, since: Long, library: PhoneLibrary, finished: () -> Unit): Result {
+    fun sync(key: PairingKey, name: String, grant: StorageGrant, since: Long, library: PhoneLibrary, suggested: (SuggestedRows) -> Unit = {}, finished: () -> Unit): Result {
         val schedule = schedule(key.id)
         val before = read(key.id)
         val storage = PhoneStorage(key, name, grant, before, since, library, now, allowHttp)
@@ -83,11 +87,13 @@ internal class DesktopStorage(
         }
         // The other way around a phone that turns off in between would never take in what it only remembers to have read
         finished()
+        storage.rows?.let(suggested)
         if (storage.memory != before) write(key.id, storage.memory)
         val failing = schedule.failingSince?.let { now() - it } ?: 0
         return Result(
             storage.grant.takeIf { failure != StorageFailure.Removed }, failure,
             failure != null && failure != StorageFailure.Removed && StorageSchedule.isWorthSaying(failure, failing),
+            storage.person,
         )
     }
 }

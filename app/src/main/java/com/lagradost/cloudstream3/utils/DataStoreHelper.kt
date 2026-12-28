@@ -22,6 +22,7 @@ import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchQuality
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.LibraryTimes
 import com.lagradost.cloudstream3.syncproviders.AccountManager
@@ -207,6 +208,7 @@ object DataStoreHelper {
 
     fun setAccount(account: Account, showToast : Boolean = true) {
         val homepage = currentHomePage
+        val limit = AgeLimit.maxAge
         selectedKeyIndex = account.keyIndex
         AccountManager.updateAccountIds()
         if(showToast) {
@@ -215,7 +217,7 @@ object DataStoreHelper {
         MainActivity.bookmarksUpdatedEvent(true)
         MainActivity.reloadLibraryEvent(true)
         val oldAccount = accounts.find { it.keyIndex == account.keyIndex }
-        if (oldAccount != null && currentHomePage != homepage) {
+        if (oldAccount != null && (currentHomePage != homepage || AgeLimit.maxAge != limit)) {
             // This is not a new account, and the homepage has changed, reload it
             MainActivity.reloadHomeEvent(true)
         }

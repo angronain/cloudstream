@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKeys
 import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.state.ActionHandler
@@ -100,7 +101,11 @@ class AccountViewModel2(
                 /** If we remove the logged in account,
                  * then we switch to the default account */
                 if (action.accountKeyIndex == DataStoreHelper.selectedKeyIndex) {
-                    val nextAccount = state.value.accounts.data[defaultAccount.keyIndex]
+                    val others = state.value.accounts.data - action.accountKeyIndex
+                    val nextAccount = others[defaultAccount.keyIndex]?.takeUnless(AccountProfiles::hasLock)
+                        /** Nobody gets into a locked account by deleting another one */
+                        ?: others.values.firstOrNull { !AccountProfiles.hasLock(it) }
+                        ?: others[defaultAccount.keyIndex]
                     /** This should never be non-null, but just in case! */
                         ?: defaultAccount
                     DataStoreHelper.setAccount(nextAccount)
@@ -120,6 +125,10 @@ class AccountViewModel2(
             }
 
             is AccountAction.SaveAccount -> {
+                val before = state.value.accounts.data[action.account.keyIndex]
+                if (before != null && before.copy(lockPin = action.account.lockPin) != action.account) {
+                    DesktopSync.accountEdited(action.account.keyIndex)
+                }
                 updateAccount { accounts ->
                     /** `adding` has will "Replace" on same key, and "Add" on a new key */
                     accounts.adding(action.account.keyIndex, action.account)

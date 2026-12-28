@@ -1,6 +1,5 @@
 package com.lagradost.cloudstream4.desktop.data
 
-import kotlin.math.abs
 
 /**
  * Finds which show on TMDB a title is, or none when that is not sure. Stricter than [TitleLookup], which takes the best
@@ -45,9 +44,9 @@ object ShowLookup {
             .distinctBy { it.id }
         val only = exact.singleOrNull()
         // The extension's year can be the one of the latest season, but not from before the show
-        if (only != null) return only.id.takeIf { wantedYear == null || only.year == null || only.year <= wantedYear + 1 }
+        if (only != null) return only.id.takeIf { wantedYear == null || (only.year ?: 0) <= wantedYear + 1 }
         if (wantedYear == null) return null
-        return (exact.singleOrNull { it.year == wantedYear } ?: exact.singleOrNull { it.year != null && abs(it.year - wantedYear) <= 1 }
+        return (exact.singleOrNull { it.year == wantedYear } ?: exact.singleOrNull { it.year != null && TitleMatch.yearFits(wantedYear, it.year) }
             .takeIf { exact.none { other -> other.year == wantedYear } })?.id
     }
 }

@@ -52,6 +52,7 @@ class AccountViewModel : ViewModel() {
         val overrideIndex = currentAccounts.indexOfFirst { it.keyIndex == account.keyIndex }
 
         if (overrideIndex != -1) {
+            if (currentAccounts[overrideIndex].copy(lockPin = account.lockPin) != account) DesktopSync.accountEdited(account.keyIndex)
             currentAccounts[overrideIndex] = account
         } else currentAccounts.add(account)
 

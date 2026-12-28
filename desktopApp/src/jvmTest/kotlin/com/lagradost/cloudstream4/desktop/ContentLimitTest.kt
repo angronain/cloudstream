@@ -8,7 +8,9 @@ import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.TitleAges
 import com.lagradost.cloudstream4.desktop.data.TitleCandidate
+import com.lagradost.cloudstream4.desktop.data.TitleToRate
 import com.lagradost.cloudstream4.desktop.data.Tmdb
+import com.lagradost.cloudstream4.desktop.data.TmdbRatings
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -89,6 +91,37 @@ class ContentLimitTest {
         assertFails { Tmdb.parseAgeRatings("""{"success":false,"status_code":34}""", 9) }
     }
 
+    /** The Android app reads the same answers with a client of its own */
+    @Test
+    fun `phones and TVs understand TMDB the same way`() = runBlocking {
+        val asked = ArrayList<String>()
+        val source = TmdbRatings({ "fr" }, { name -> "de".takeIf { name == "Site" } }) { path, params ->
+            asked += "$path ${params["query"] ?: ""}${params["year"] ?: ""}".trim()
+            when (path) {
+                "search/movie" -> """{"page":1,"results":[{"id":5,"title":"Dune","original_title":"Dune","release_date":"2021-09-15","vote_count":900,"adult":false,"genre_ids":[1]}]}"""
+                "search/multi" -> """{"results":[{"id":1,"media_type":"person","name":"Dune"},{"id":9,"media_type":"tv","name":"Dune","first_air_date":"","origin_country":["US"]}]}"""
+                "movie/5" -> """{"id":5,"title":"Dune","release_date":"2021-09-15","runtime":155,"production_countries":[]}"""
+                "find/tt1160419" -> """{"movie_results":[{"id":5,"title":"Dune","release_date":"2021-09-15"}],"tv_results":[]}"""
+                "movie/5/release_dates" -> """{"id":5,"results":[{"iso_3166_1":"US","release_dates":[{"certification":"","type":1},{"certification":"PG-13","type":3}]}]}"""
+                "movie/5/alternative_titles" -> """{"id":5,"titles":[{"iso_3166_1":"US","title":"Dune: Part One","type":""}]}"""
+                else -> """{"success":false,"status_code":34}"""
+            }
+        }
+        val dune = TitleCandidate(5, true, listOf("Dune"), 2021, votes = 900)
+        assertEquals(listOf(dune), source.candidates("Dune", 2021, true, null))
+        assertEquals(listOf(TitleCandidate(9, false, listOf("Dune"), null, listOf("US"))), source.candidates("Dune", null, null, "en"))
+        assertEquals(dune.copy(votes = 0), source.byId(5, true))
+        assertEquals(dune.copy(votes = 0), source.byImdbId("tt1160419"))
+        assertEquals(mapOf("US" to listOf("PG-13")), source.ratings(5, true))
+        assertEquals(listOf("Dune: Part One"), source.otherNames(dune))
+        assertFails { source.ratings(6, true) }
+        assertFails { source.byId(6, true) }
+        assertEquals(listOf("en", "de"), source.otherLanguages(card("Dune")))
+        assertEquals("search/movie Dune2021", asked.first())
+        val ages = TitleAges(JsonFileStore(File(dir, "phone.json")), source, { "US" })
+        assertEquals(listOf<Int?>(13), ages.find(card("Dune", 2021)))
+    }
+
     private class Fake(val titles: List<TitleCandidate> = emptyList(), val ratings: Map<Int, String> = emptyMap()) : TitleAges.Source {
         val calls = AtomicInteger()
         var fails = false
@@ -111,7 +144,7 @@ class ContentLimitTest {
         override suspend fun byImdbId(imdbId: String) = answer { titles.firstOrNull { "tt0000${it.id}" == imdbId } }
         override suspend fun byId(id: Int, movie: Boolean) = answer { titles.first { it.id == id && it.movie == movie } }
         override suspend fun ratings(id: Int, movie: Boolean) = answer { ratings[id]?.let { mapOf("US" to listOf(it)) }.orEmpty() }
-        override fun otherLanguages(title: RatedTitle) = listOf("en")
+        override fun otherLanguages(title: TitleToRate) = listOf("en")
     }
 
     private var now = 1_000_000_000_000L

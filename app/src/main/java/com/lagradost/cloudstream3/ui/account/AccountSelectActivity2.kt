@@ -12,6 +12,8 @@ import com.lagradost.cloudstream3.CommonActivity
 import com.lagradost.cloudstream3.CommonActivity.loadThemes
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.AccountLock
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.BiometricAuthenticator
@@ -105,7 +107,7 @@ class AccountSelectActivity2 : FragmentActivity(), BiometricCallback {
             val currentAccount = initialState.accounts.data[initialState.lastLoginKeyIndex]
             if (
                 currentAccount != null &&
-                currentAccount.lockPin == null
+                AccountProfiles.lockOf(currentAccount) == AccountLock.None
             ) {
                 /**
                  * Show toast if we have many accounts,

@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream4.sync
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -22,7 +23,10 @@ import javax.crypto.spec.SecretKeySpec
  *    with and nothing that leads to another. It has a number, and removing a device goes on with the next one: under new
  *    names, encrypted with a key that the removed device does not have and cannot work out.
  *  - Each phone has a [box][StorageBox] that only it and the computer it is paired with can open, where it finds new
- *    keys and passwords while it is away.
+ *    keys and passwords while it is away, and the name, picture and age limit of its profile.
+ *  - A device with several profiles is paired once for each, with keys, a box and files of their own, and each only
+ *    after the user allowed it on the computer, see [PairingKey.further]. One that is only paired with a profile with an
+ *    age limit has nothing that leads to another. PINs are in none of the files that phones can read, see [SyncProfile].
  *
  * Each device only writes files of its own and reads those of the others, so nothing is ever written by two.
  *
@@ -216,27 +220,32 @@ data class StorageGrant(
     }
 }
 
-/** What a phone finds in its box. No [grant] means it was removed. */
+/** What a phone finds in its box. No [grant] means it was removed. [person] is how its profile is now, so that a changed limit arrives here too. */
 @Serializable
-internal data class StoredBox(val grant: StorageGrant? = null)
+internal data class StoredBox(val grant: StorageGrant? = null, val person: SyncProfile? = null)
 
 /** The place where a phone looks for a new [StorageGrant], made from the key that pairing left for this */
 class StorageBox(storageKey: ByteArray) {
     val key = StorageKey(SyncCrypto.expand(storageKey, "storage box"))
     val name = key.name("box")
 
-    fun body(grant: StorageGrant?): ByteArray = encode(StoredBox(grant))
+    fun body(grant: StorageGrant?, person: SyncProfile? = null): ByteArray = encode(StoredBox(grant, person?.checked()))
 }
 
 /** What phones and computers tell each other about one profile */
 @Serializable
-private data class StoredRecords(val records: List<SyncRecord>)
+private data class StoredRecords(
+    val records: List<SyncRecord>,
+    /** From computers, what they suggest to the profile. [SuggestedRows], read apart so that the library never depends on them. */
+    val rows: JsonElement? = null,
+)
 
 object StorageRecords {
     /** Changes in the storage's time, what was removed before [since] is not the others' business. */
-    fun write(records: Collection<SyncRecord>, ahead: Long, since: Long = 0): ByteArray = encode(
+    fun write(records: Collection<SyncRecord>, ahead: Long, since: Long = 0, rows: SuggestedRows? = null): ByteArray = encode(
         StoredRecords(
-            records.filter { !it.removed || it.time > since }.sortedBy { it.key }.map { it.copy(time = StorageClock.toStorage(it.time, ahead)) }
+            records.filter { !it.removed || it.time > since }.sortedBy { it.key }.map { it.copy(time = StorageClock.toStorage(it.time, ahead)) },
+            rows?.let { it.copy(time = StorageClock.toStorage(it.time, ahead)).element() },
         )
     )
 
@@ -246,6 +255,13 @@ object StorageRecords {
             .map { it.copy(time = StorageClock.fromStorage(it.time, ahead, now)) }.filter { !it.removed || it.time > since }
     } catch (_: SyncException) {
         emptyList()
+    }
+
+    /** What a computer suggests, null from a phone or an older app */
+    fun readRows(body: ByteArray, ahead: Long, now: Long): SuggestedRows? = try {
+        decode<StoredRecords>(body).rows?.let(SuggestedRows::read)?.let { it.copy(time = StorageClock.fromStorage(it.time, ahead, now)) }
+    } catch (_: SyncException) {
+        null
     }
 
     /** What of [theirs] is newer than [mine], which is by the hash of its key as everywhere else */
