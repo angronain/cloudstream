@@ -113,7 +113,7 @@ data class LinkPicker(
 
     /** The links not tried yet, in the order the user would want them, whether they work or not */
     val candidates: List<ExtractorLink> by lazy {
-        links.filter { it.url !in failed && it.url !in placeholders }.sortedWith(
+        ChipFormats.first(links).filter { it.url !in failed && it.url !in placeholders }.sortedWith(
             compareBy({ !withinLimit(it.quality) }, {
                 when {
                     remembered == null -> 0

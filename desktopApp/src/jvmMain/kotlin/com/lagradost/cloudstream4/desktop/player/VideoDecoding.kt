@@ -1,8 +1,11 @@
 package com.lagradost.cloudstream4.desktop.player
 
+import androidx.compose.ui.awt.ComposeWindow
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.OperatingSystem
+import java.awt.Window
+import org.jetbrains.skiko.GraphicsApi
 
 /**
  * Decoding on the video chip of a Mac. 4K HEVC in 10 bit takes three processor cores without it and still drops frames,
@@ -21,13 +24,20 @@ internal object VideoDecoding {
     val wantsChip: Boolean get() = canUseChip && AppData.settings.value.hardwareDecoding
 
     /**
+     * If the graphics chip can turn the pictures into red, green and blue. Not when the app is drawn by the processor,
+     * as in some virtual machines: VLC is faster at it then. The same setting turns it off, for a chip that draws errors.
+     */
+    val canShade: Boolean
+        get() = AppData.settings.value.hardwareDecoding && Window.getWindows().none { it is ComposeWindow && it.renderApi in setOf(GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT) }
+
+    /**
      * For everything VLC opens. On a Mac without the chip, videos that may use it get [chipOptions] on top.
      * dav1d comes first since FFmpeg takes AV1 but only shows it with a chip that can do it.
      */
     val factoryOptions: List<String> get() = if (canUseChip) listOf("--codec=dav1d,avcodec,any", "--avcodec-hw=none") else emptyList()
 
-    /** For one video. In 8 bit, the picture ends up in that anyway and VLC is slow to turn 10 bit into pixels. */
-    val chipOptions = listOf(":codec=videotoolbox,dav1d,avcodec,any", ":videotoolbox-cvpx-chroma=420v")
+    /** For one video. VLC is slow to turn [tenBit] into pixels, without the graphics chip for that it has to be 8. */
+    fun chipOptions(tenBit: Boolean) = listOfNotNull(":codec=videotoolbox,dav1d,avcodec,any", ":videotoolbox-cvpx-chroma=420v".takeUnless { tenBit })
 
     /** Codecs VLC 3 has no way to give to the chip, these videos keep the size they always had. */
     fun neverOnChip(codec: String?): Boolean = codec?.trim()?.lowercase() in setOf("vp80", "vp90", "av01")

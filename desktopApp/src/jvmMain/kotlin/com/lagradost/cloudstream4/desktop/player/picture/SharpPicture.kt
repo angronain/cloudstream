@@ -5,26 +5,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asSkiaBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.SharpMode
+import com.lagradost.cloudstream4.desktop.player.VideoPicture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import org.jetbrains.skia.FilterMipmap
-import org.jetbrains.skia.FilterMode
-import org.jetbrains.skia.FilterTileMode
-import org.jetbrains.skia.Image
-import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skiko.GraphicsApi
@@ -61,43 +51,26 @@ internal class SharpPicture(private val mode: SharpMode) {
         return sharpens
     }
 
-    /** False if [frame] is to be drawn as usual */
-    fun draw(scope: DrawScope, frame: ImageBitmap): Boolean {
-        val (width, height) = scope.size
-        if (!wants(frame, frame.width, frame.height, width, height)) return false
+    /** Over [video], which is drawn at this size already. Nothing if that is as good as it gets. */
+    fun draw(canvas: Canvas, video: VideoPicture, width: Float, height: Float) {
+        if (!wants(video, video.format.width, video.format.height, width, height)) return
         try {
-            Image.makeFromBitmap(frame.asSkiaBitmap()).use { image ->
-                image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, NEAREST).use { pixels ->
-                    val shader = SharpShader.of(pixels, image.width / width, image.height / height)
-                    if (shader == null) {
-                        failed = true
-                        return false
-                    }
-                    shader.use {
-                        val area = Rect.makeWH(width, height)
-                        scope.drawIntoCanvas { canvas ->
-                            // Stays visible if the driver refuses the shader, Skia then leaves out what is drawn with it
-                            canvas.nativeCanvas.drawImageRect(image, Rect.makeWH(image.width.toFloat(), image.height.toFloat()), area, LINEAR, null, true)
-                            Paint().use { paint ->
-                                paint.shader = shader
-                                canvas.nativeCanvas.drawRect(area, paint)
-                            }
-                        }
-                    }
-                }
+            video.shader()?.use { pixels ->
+                val shader = SharpShader.of(pixels, video.format.width / width, video.format.height / height)
+                if (shader == null) failed = true
+                else shader.use { Paint().use { paint ->
+                    paint.shader = shader
+                    canvas.drawRect(Rect.makeWH(width, height), paint)
+                } }
             }
-            return true
         } catch (t: Throwable) {
             logError(t)
             failed = true
-            return false
         }
     }
 
     private companion object {
         val tooMuch = TooMuch()
-        val NEAREST = FilterMipmap(FilterMode.NEAREST, MipmapMode.NONE)
-        val LINEAR = FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE)
     }
 }
 
@@ -111,7 +84,3 @@ internal fun rememberSharpPicture(): SharpPicture? {
     LaunchedEffect(sharp) { sharp.followComputer() }
     return sharp
 }
-
-/** Draws [frame] sharper in place of the content, which shows the same picture and fills the same area */
-internal fun Modifier.sharpened(sharp: SharpPicture?, frame: ImageBitmap): Modifier =
-    if (sharp == null) this else drawWithContent { if (!sharp.draw(this, frame)) drawContent() }

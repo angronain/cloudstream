@@ -142,7 +142,7 @@ fun PipWindow(
                 // Also ends a resize whose release landed outside the grip
                 .onPointerEvent(PointerEventType.Release) { resize.stop() }
         ) {
-            engine.frame?.let { frame ->
+            if (engine.hasPicture) {
                 Box(
                     Modifier.fillMaxSize().clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -151,7 +151,7 @@ fun PipWindow(
                     ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    VideoFrame(frame, engine.videoAspect)
+                    VideoFrame(engine)
                     SecondSubtitleLayer(engine, second, first = first)
                 }
             }

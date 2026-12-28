@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -17,7 +18,6 @@ import com.lagradost.cloudstream4.desktop.generated.resources.close
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import kotlin.math.abs
@@ -28,7 +28,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,7 +94,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.awt.ComposeWindow
@@ -144,7 +143,6 @@ import com.lagradost.cloudstream4.desktop.failover.OtherMatch
 import com.lagradost.cloudstream4.desktop.failover.WantedTitle
 import com.lagradost.cloudstream4.desktop.failover.endedEarly
 import com.lagradost.cloudstream4.desktop.player.picture.rememberSharpPicture
-import com.lagradost.cloudstream4.desktop.player.picture.sharpened
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
@@ -1075,7 +1073,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 true
             }
     ) {
-        engine.frame?.let { frame ->
+        if (engine.hasPicture) {
             Box(
                 Modifier.fillMaxSize().combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1090,7 +1088,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                VideoFrame(frame, engine.videoAspect)
+                VideoFrame(engine)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
                 SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, first, words.takeIf { controlsVisible })
@@ -1554,19 +1552,19 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
         // Over the controls, which come up right where VLC draws the subtitles
-        if (engine.frame != null) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
+        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }
 
-/** Draws [frame] at the video's display shape, as large as fits, which fixes non-square pixels and padded streams */
+/** Draws the video at its display shape, as large as fits, which fixes non-square pixels and padded streams */
 @Composable
-fun VideoFrame(frame: ImageBitmap, aspect: Float?) {
-    Image(
-        frame,
-        contentDescription = null,
-        contentScale = if (aspect != null) ContentScale.FillBounds else ContentScale.Fit,
-        modifier = if (aspect != null) Modifier.aspectRatio(aspect).sharpened(rememberSharpPicture(), frame) else Modifier.fillMaxSize(),
-    )
+fun VideoFrame(engine: VlcEngine) {
+    val aspect = engine.videoAspect
+    val sharp = rememberSharpPicture()
+    // A layer of its own, so a new picture does not draw the controls over it again
+    Spacer((if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize()).graphicsLayer().drawBehind {
+        engine.picture?.draw(this, keepShape = aspect == null, sharp)
+    })
 }
 
 /** Seconds without progress once playing, longer since streams can briefly rebuffer */

@@ -193,11 +193,10 @@ fun TrailerPlayer(request: TrailerRequest, onClose: () -> Unit) {
         val page = shown.pageUrl.takeIf { ContentLimit.maxAge == null }
         TrailerControls(engine.takeIf { state == TrailerState.Playing }, page?.let { { openInBrowser(it); onClose() } })
     }) {
-        val frame = engine?.frame
-        if (state == TrailerState.Playing && frame != null) Box(
+        if (state == TrailerState.Playing && engine?.hasPicture == true) Box(
             Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null, onClickLabel = tr("Pause"), role = Role.Button) { engine.togglePause() },
             contentAlignment = Alignment.Center,
-        ) { VideoFrame(frame, engine.videoAspect) }
+        ) { VideoFrame(engine) }
         when {
             waitsForVpn -> VpnHoldCard()
             state == TrailerState.Failed -> TrailerProblem(tr("The trailer could not be played"))
@@ -221,7 +220,7 @@ private suspend fun VlcEngine.start(trailer: Trailer): Boolean {
         play(stream.url)
         stream.audioUrl?.let { addAudioSource(it, select = true) }
         fadeTo(0f)
-        val started = withTimeoutOrNull(START_SECONDS * 1000L) { snapshotFlow { hasError || hasFinished || (isPlaying && timeMs > 0 && frame != null) }.first { it } }
+        val started = withTimeoutOrNull(START_SECONDS * 1000L) { snapshotFlow { hasError || hasFinished || (isPlaying && timeMs > 0 && hasPicture) }.first { it } }
         if (started != null && !hasError && !hasFinished) return true
     }
     return false
