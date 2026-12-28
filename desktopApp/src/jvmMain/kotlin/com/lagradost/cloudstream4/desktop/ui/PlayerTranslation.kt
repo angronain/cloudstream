@@ -64,12 +64,12 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
         if (TranslatorSetup.state.value !is TranslatorState.Working) waiting = null
     }
 
-    /** The translator is here now */
-    fun goOn(player: Player) {
+    /** The translator is here now. The video may have moved to another source meanwhile, which has slots of its own. */
+    fun goOn(first: FirstSubtitle, second: SecondSubtitle, player: Player) {
         asks = false
         val (slot, language) = waiting ?: return
         waiting = null
-        start(slot, language, player, quiet = false)
+        start(if (slot is SecondSubtitle) second else first, language, player, quiet = false)
     }
 
     /** When there is no real subtitle in [language], if the user wants that */
@@ -169,7 +169,7 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
 @Composable
 internal fun PlayerTranslationEffects(translation: PlayerTranslation, engine: VlcEngine, first: FirstSubtitle, second: SecondSubtitle, player: PlayerTranslation.Player) {
     val setup by TranslatorSetup.state.collectAsState()
-    LaunchedEffect(setup, translation.waiting) { if (setup == TranslatorState.Ready && translation.waiting != null) translation.goOn(player) }
+    LaunchedEffect(setup, translation.waiting) { if (setup == TranslatorState.Ready && translation.waiting != null) translation.goOn(first, second, player) }
     if (translation.asks) TranslatorDialog(onClose = translation::closeDialog)
 
     // The same words are not shown twice while they wait to be translated
