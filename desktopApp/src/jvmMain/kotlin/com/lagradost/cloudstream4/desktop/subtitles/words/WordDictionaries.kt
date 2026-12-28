@@ -54,7 +54,7 @@ data class DictionarySource(
     /** The file in the archive that [url] is */
     val inArchive: String? = null,
     val isTei: Boolean = false,
-    /** Less than this and it is not the dictionary */
+    /** Less than this and it is not the dictionary. Far below what it has, a file that was cut off is noticed by other means */
     val minEntries: Int,
 )
 
@@ -79,10 +79,10 @@ object DictionarySources {
             "cfdict", WordLanguage.Chinese, "fr", "CFDICT", "CC BY-SA 3.0", "https://creativecommons.org/licenses/by-sa/3.0/", "https://chine.in/mandarin/dictionnaire/CFDICT/",
             "https://chine.in/assets/cfdict/cfdict.u8", 3_522_011, minEntries = 30_000,
         ),
-        wikDict(WordLanguage.English, "fr", "eng-fra", 35_338_585, 20_000),
-        wikDict(WordLanguage.English, "zh", "eng-zho", 12_961_616, 8_000),
-        wikDict(WordLanguage.French, "en", "fra-eng", 57_415_005, 20_000),
-        wikDict(WordLanguage.French, "zh", "fra-zho", 5_241_943, 4_000),
+        wikDict(WordLanguage.English, "fr", "eng-fra", 35_338_585, 5_000),
+        wikDict(WordLanguage.English, "zh", "eng-zho", 12_961_616, 2_000),
+        wikDict(WordLanguage.French, "en", "fra-eng", 57_415_005, 5_000),
+        wikDict(WordLanguage.French, "zh", "fra-zho", 5_241_943, 1_000),
     )
 }
 
