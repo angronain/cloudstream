@@ -88,6 +88,8 @@ data class PairedDesktop(
     @SerialName("follows") val follows: Boolean? = null,
     /** The computer said it does not know this device anymore */
     @SerialName("forgotten") val forgotten: Boolean = false,
+    /** It can be steered from here, see [ComputerRemote]. False from an older app, or when it is turned off there. */
+    @SerialName("remote") val remote: Boolean = false,
 ) {
     val address get() = SyncAddress(host, port)
 }
@@ -111,6 +113,9 @@ object DesktopSync {
     /** Extensions take a moment to load, without them no title has a number yet */
     private const val AFTER_START_MS = 8_000L
     private const val PAGES_PER_SYNC = 15
+
+    /** Computers in one home that a lost one is looked for among */
+    private const val MAX_TRIED = 5
     private const val PAGE_AGAIN_MS = 60 * 60_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -398,7 +403,7 @@ object DesktopSync {
             DesktopSync.storage.reset(id)
             _storageFailures.update { it - id }
         }
-        return copy(name = info.name, profile = info.profile, storage = next, offers = info.others, forgotten = false).with(info.person)
+        return copy(name = info.name, profile = info.profile, storage = next, offers = info.others, forgotten = false, remote = info.remote).with(info.person)
     }
 
     /** With what is new about its profile, null if nothing is. The account gets the name and picture if it has them from there. */
@@ -448,6 +453,35 @@ object DesktopSync {
             }
         }
         answers.firstOrNull { it.profiles.isNotEmpty() } ?: answers.maxByOrNull { it.waitMs }
+    }
+
+    /**
+     * Does something with the computer [id] where it was the last time, or where it is now. [use] fails with a
+     * [SyncException] if it is not there, only then it is looked for.
+     */
+    internal suspend fun <T> reach(id: String, use: suspend (SyncAddress, PairingKey) -> T): T = withContext(Dispatchers.IO) {
+        val computer = _computers.value.firstOrNull { it.id == id } ?: throw SyncException(SyncFailure.NotPaired)
+        val key = computer.pairingKey() ?: throw SyncException(SyncFailure.NotPaired)
+        val context = CloudStreamApp.context?.takeIf(::isHomeNetwork) ?: throw SyncException(SyncFailure.Unreachable)
+        val first = try {
+            return@withContext use(computer.address, key)
+        } catch (e: SyncException) {
+            if (e.failure == SyncFailure.OldDesktop || e.failure == SyncFailure.OldPhone) throw e
+            e
+        }
+        val tried = hashSetOf(computer.address)
+        repeat(MAX_TRIED) {
+            val address = withTimeoutOrNull(6_000) { DesktopFinder.find(context).firstOrNull { it.address !in tried } }?.address ?: throw first
+            tried += address
+            try {
+                val result = use(address, key)
+                change { list -> list.map { if (it.id == id) it.copy(host = address.host, port = address.port) else it } }
+                return@withContext result
+            } catch (_: SyncException) {
+                // Another computer, only the right one has the key
+            }
+        }
+        throw first
     }
 
     /** Null if it worked */

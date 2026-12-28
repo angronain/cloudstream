@@ -887,6 +887,35 @@
     <string name="desktop_sync_pin_unreachable">This PIN is only known to the computer. Open CloudStream there, in the same network, and try again.</string>
     <string name="desktop_sync_limit_title">Not available in this account</string>
     <string name="desktop_sync_limit_des">Its age rating is above the limit of the account, or could not be found.</string>
+    <string name="computer_remote">Remote control</string>
+    <string name="computer_remote_des">See and control what plays in the CloudStream app on the computer</string>
+    <string name="computer_remote_connecting_format" formatted="true">Connecting to %s…</string>
+    <string name="computer_remote_nothing">Nothing is playing on the computer. Open something there, or choose Play on the computer at a title here.</string>
+    <string name="computer_remote_locked">Another profile is open on the computer. Open the one of this device there first.</string>
+    <string name="computer_remote_off">Remote control from phones is turned off in the settings of the computer</string>
+    <string name="computer_remote_busy">Too many devices control this computer at the moment</string>
+    <string name="computer_remote_still_watching">Still watching?</string>
+    <string name="computer_remote_keep_watching">Keep watching</string>
+    <string name="computer_remote_position">Position in the video</string>
+    <string name="computer_remote_volume">Volume of the computer</string>
+    <string name="computer_remote_back">10 seconds back</string>
+    <string name="computer_remote_forward">10 seconds forward</string>
+    <string name="computer_remote_subtitles">Subtitles</string>
+    <string name="computer_remote_subtitles_earlier">Show subtitles earlier</string>
+    <string name="computer_remote_subtitles_later">Show subtitles later</string>
+    <string name="computer_remote_ms_format" formatted="true">%d ms</string>
+    <string name="computer_remote_sleep">Sleep timer</string>
+    <string name="computer_remote_sleep_end">At the end of the episode</string>
+    <string name="computer_remote_sleep_format" formatted="true">%d min</string>
+    <string name="computer_remote_here">Go on here</string>
+    <string name="computer_remote_no_extension">The extension for this title is not installed here, searching the others</string>
+    <string name="computer_remote_play">Play on the computer</string>
+    <string name="computer_remote_sending_format" formatted="true">Opening on %s…</string>
+    <string name="computer_remote_opened">The computer opens it</string>
+    <string name="computer_remote_searches">The computer does not have this extension and searches the others</string>
+    <string name="computer_remote_not_allowed">Not available in the profile on the computer</string>
+    <string name="computer_remote_failed">The computer could not open it</string>
+    <string name="computer_remote_private">The address of this title has a password in it, which stays on this device</string>
     <string name="suggested_for_you">Recommended for you</string>
     <string name="suggested_because_format">Because of %s</string>
     <string name="suggested_watched_format">Because you watched %s</string>

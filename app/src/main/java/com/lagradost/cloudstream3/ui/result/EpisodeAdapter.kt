@@ -66,6 +66,9 @@ const val ACTION_MARK_AS_WATCHED = 18
 const val TV_EP_SIZE = 400
 const val ACTION_MARK_WATCHED_UP_TO_THIS_EPISODE = 19
 
+/** On a paired computer, see [com.lagradost.cloudstream3.desktopsync.ComputerRemote] */
+const val ACTION_PLAY_ON_COMPUTER = 20
+
 data class EpisodeClickEvent(val position: Int?, val action: Int, val data: ResultEpisode) {
     constructor(action: Int, data: ResultEpisode) : this(null, action, data)
 }

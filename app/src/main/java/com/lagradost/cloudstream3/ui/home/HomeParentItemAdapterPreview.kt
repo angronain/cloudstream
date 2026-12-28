@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
@@ -30,6 +31,8 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.databinding.FragmentHomeHeadBinding
 import com.lagradost.cloudstream3.databinding.FragmentHomeHeadTvBinding
 import com.lagradost.cloudstream3.desktopsync.AccountProfiles
+import com.lagradost.cloudstream3.desktopsync.ComputerRemote
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugException
 import com.lagradost.cloudstream3.mvvm.logError
@@ -39,6 +42,7 @@ import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.account.AccountHelper.showAccountEditDialog
 import com.lagradost.cloudstream3.ui.account.AccountHelper.showAccountSelectLinear
 import com.lagradost.cloudstream3.ui.account.AccountViewModel
+import com.lagradost.cloudstream3.ui.remote.PlayOnComputer
 import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
 import com.lagradost.cloudstream3.ui.result.ResultFragment.bindLogo
 import com.lagradost.cloudstream3.ui.result.ResultViewModel2
@@ -561,6 +565,13 @@ class HomeParentItemAdapterPreview(
 
             headProfilePicCard?.setOnClickListener {
                 activity?.showAccountSelectLinear()
+            }
+
+            (binding as? FragmentHomeHeadBinding)?.homeComputerRemote?.apply {
+                // Each account has computers of its own
+                observe(viewModel.currentAccount) { isVisible = ComputerRemote.computers().isNotEmpty() }
+                observe(DesktopSync.computers.asLiveData()) { isVisible = ComputerRemote.computers().isNotEmpty() }
+                setOnClickListener { activity?.let(PlayOnComputer::openRemote) }
             }
 
             fun showAccountEditBox(context: Context): Boolean {

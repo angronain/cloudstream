@@ -264,6 +264,15 @@
         app:popExitAnim="@anim/exit_anim" />
 
     <fragment
+        android:id="@+id/navigation_computer_remote"
+        android:name="com.lagradost.cloudstream3.ui.remote.ComputerRemoteFragment"
+        android:label="@string/computer_remote"
+        app:enterAnim="@anim/enter_anim"
+        app:exitAnim="@anim/exit_anim"
+        app:popEnterAnim="@anim/enter_anim"
+        app:popExitAnim="@anim/exit_anim" />
+
+    <fragment
         android:id="@+id/navigation_settings_desktop_sync"
         android:name="com.lagradost.cloudstream3.ui.settings.SettingsDesktopSync"
         android:label="@string/title_settings"
@@ -399,6 +408,14 @@
         app:destination="@id/navigation_settings_updates"
         app:enterAnim="@anim/enter_anim"
         app:exitAnim="@anim/exit_anim"
+        app:popEnterAnim="@anim/enter_anim"
+        app:popExitAnim="@anim/exit_anim" />
+    <action
+        android:id="@+id/action_navigation_global_to_navigation_computer_remote"
+        app:destination="@id/navigation_computer_remote"
+        app:enterAnim="@anim/enter_anim"
+        app:exitAnim="@anim/exit_anim"
+        app:launchSingleTop="true"
         app:popEnterAnim="@anim/enter_anim"
         app:popExitAnim="@anim/exit_anim" />
     <action
