@@ -203,6 +203,9 @@ class VlcEngine(
      */
     var videoAspect by mutableStateOf<Float?>(null)
         private set
+    /** VLC's name for the format of the picture, null until it is known */
+    var videoCodec by mutableStateOf<String?>(null)
+        private set
     /** Positive plays the audio later, used to line up audio taken from another source */
     var audioDelayMs by mutableStateOf(0L)
         private set
@@ -239,6 +242,10 @@ class VlcEngine(
     /** Only counted by VLC's video thread, also the ones that are not drawn */
     @Volatile
     private var framesOfVideo = 0
+
+    /** If the open video has more than 8 bits per colour, once a picture was decoded */
+    @Volatile
+    private var tenBit = false
 
     /** What was opened, only touched on the UI thread */
     private var url = ""
@@ -329,7 +336,8 @@ class VlcEngine(
     }
 
     /** Never blocks on the UI thread, release() on the UI thread waits for VLC threads. The same goes for [show]. */
-    private fun pictureFormat(codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
+    private fun pictureFormat(chroma: String, codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
+        tenBit = (PlaneKind.of(chroma)?.bits ?: 8) > 8
         val planes = if (shades) source?.let { PictureFormat.planes(it) ?: PictureFormat.chipPlanes(it) }?.takeIf(PictureShader::takes) else null
         val format = planes ?: run {
             // Without the padding decoders add, VLC would stretch the picture over it. What it decoded on a chip it handles itself.
@@ -433,8 +441,27 @@ class VlcEngine(
             if (VideoDecoding.neverOnChip(track.codecName())) onChip = false
             ofVideo {
                 videoAspect = aspect
+                videoCodec = track.codecName()?.trim()?.lowercase()
                 if (turned && onChip) leaveChip()
             }
+        }
+    }
+
+    /** How the decoding goes, null if nothing plays */
+    internal suspend fun countPictures(): PictureCount? = suspendCancellableCoroutine { result ->
+        if (released) return@suspendCancellableCoroutine result.resume(null)
+        player.submit {
+            if (!result.isActive) return@submit
+            val count = if (released) null else runCatching {
+                val info = player.media().info()
+                val track = info?.videoTracks()?.firstOrNull { it.width() > 0 && it.height() > 0 }
+                val counts = info?.statistics()
+                if (track == null || counts == null) null else PictureCount(
+                    track.width(), track.height(), tenBit, if (track.frameRateBase() > 0) track.frameRate().toDouble() / track.frameRateBase() else 0.0,
+                    counts.picturesDisplayed(), counts.picturesLost(),
+                )
+            }.onFailure { logError(it) }.getOrNull()
+            result.resume(count)
         }
     }
 
@@ -470,6 +497,7 @@ class VlcEngine(
         subtitleFile = null
         ownLines = null
         videoAspect = null
+        videoCodec = null
         aspectFromTrack = false
         audioTracks = emptyList()
         subtitleTracks = emptyList()

@@ -2,6 +2,7 @@ package com.lagradost.cloudstream4.desktop.player
 
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream4.desktop.data.SavedSource
 
 /**
@@ -108,13 +109,17 @@ data class LinkPicker(
     val failed: Set<String> = emptySet(),
     /** Urls that played something too short to be the video, with its length */
     val placeholders: Map<String, Long> = emptyMap(),
+    /** If an AV1 link goes before others of its resolution, and not after those the chip decodes, see [ChipFormats] */
+    val av1First: Boolean = false,
+    /** Urls whose video is too much for this computer, for when nothing else works */
+    val heavy: Set<String> = emptySet(),
 ) {
     fun withinLimit(quality: Int): Boolean = maxQuality <= 0 || quality <= maxQuality
 
     /** The links not tried yet, in the order the user would want them, whether they work or not */
     val candidates: List<ExtractorLink> by lazy {
-        ChipFormats.first(links).filter { it.url !in failed && it.url !in placeholders }.sortedWith(
-            compareBy({ !withinLimit(it.quality) }, {
+        ChipFormats.first(links, av1First = av1First).filter { it.url !in failed && it.url !in placeholders }.sortedWith(
+            compareBy({ !withinLimit(it.quality) }, { it.url in heavy }, {
                 when {
                     remembered == null -> 0
                     remembered.matches(it) -> 0
@@ -141,13 +146,26 @@ data class LinkPicker(
     val ranked: List<ExtractorLink> by lazy {
         candidates.filter { placeholderLength(it) == null }.sortedBy {
             val limit = if (withinLimit(it.quality)) 0 else 2
-            when (health[it.url]?.status) {
-                LinkStatus.Works -> limit
-                LinkStatus.Unknown, null -> limit + 1
-                LinkStatus.Dead -> 4
+            when {
+                health[it.url]?.status == LinkStatus.Dead -> 4
+                // One that plays badly is no reason not to try the others first
+                health[it.url]?.status == LinkStatus.Works && it.url !in heavy -> limit
+                else -> limit + 1
             }
         }
     }
+
+    /**
+     * What to go on with when AV1 of [link] is too much: the best resolution up to its own, there one the chip decodes before
+     * one that does not say what it is. Null if there is none.
+     */
+    fun easierThan(link: ExtractorLink): ExtractorLink? = ranked.filter {
+        val easy = ChipFormats.onChip(it.name, it.url)
+        it.url != link.url && it.url !in heavy && health[it.url]?.status != LinkStatus.Dead && easy != false &&
+            if (link.isSized()) it.isSized() && it.quality <= link.quality else easy == true
+    }.minWithOrNull(compareBy({ -it.quality }, { ChipFormats.onChip(it.name, it.url) != true }, { !works(it) }))
+
+    private fun ExtractorLink.isSized() = quality > 0 && quality != Qualities.Unknown.value
 
     /** For when nothing else is left: the longest of the placeholders, the preferred one when they are about as long */
     val bestPlaceholder: ExtractorLink? by lazy {

@@ -41,4 +41,16 @@ class ChipFormatsTest {
         assertEquals(listOf("AV1", "x265"), order("AV1" to 0, "x265" to 0))
         assertEquals(listOf("AV1", "x265"), order("AV1" to 1080, "x265" to 1080, chip = false))
     }
+
+    private fun orderAv1First(vararg links: Pair<String, Int>, chip: Boolean = true) =
+        ChipFormats.first(links.map { link(it.first, it.second) }, chip, av1First = true).map { it.name }
+
+    @Test
+    fun `AV1 goes first where it is wanted`() {
+        assertEquals(listOf("AV1", "x265"), orderAv1First("x265" to 1080, "AV1" to 1080))
+        assertEquals(listOf("AV1", "x265"), orderAv1First("x265" to 1080, "AV1" to 1080, chip = false))
+        // One that does not say what it is stays where it was, and so does every resolution
+        assertEquals(listOf("AV1", "Server", "x265"), orderAv1First("x265" to 1080, "Server" to 1080, "AV1" to 1080))
+        assertEquals(listOf("x265", "AV1"), orderAv1First("x265" to 2160, "AV1" to 1080))
+    }
 }
