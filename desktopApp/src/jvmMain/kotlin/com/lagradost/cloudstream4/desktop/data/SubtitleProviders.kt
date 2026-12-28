@@ -6,6 +6,7 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.subtitles.SubtitleEncoding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -93,7 +94,8 @@ object SubtitleProviders {
     suspend fun download(subtitle: OnlineSubtitle, query: SubtitleQuery): File = withContext(Dispatchers.IO) {
         val provider = all.first { it.name == subtitle.provider }
         val dir = File(AppDirs.cacheDir, "subtitles").also { it.mkdirs() }
-        val file = File(dir, "${provider.name.lowercase()}-${subtitle.id.hashCode()}-${query.episode ?: 0}.srt")
+        // The 2 leaves the files of older versions alone, which had Chinese and other encodings read wrong
+        val file = File(dir, "${provider.name.lowercase()}-${subtitle.id.hashCode()}-${query.episode ?: 0}-2.srt")
         if (file.isFile && file.length() > 0) return@withContext file
         val text = provider.text(subtitle, query)
         // Kept as .srt for VLC unless it says otherwise
@@ -105,27 +107,32 @@ object SubtitleProviders {
         File(dir, "${file.nameWithoutExtension}.$extension").apply { writeText(text) }
     }
 
-    /** Names read as Latin-1 that were UTF-8 are turned back, episodes can be numbered with accents or in Chinese */
-    private fun zipName(name: String): String =
-        if (name.all { it.code <= 0xFF }) name.toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8).takeUnless { '\uFFFD' in it } ?: name
-        else name
+    /** Names read as Latin-1 that were something else are turned back, episodes can be numbered with accents or in Chinese */
+    private fun zipNames(names: List<String>, language: String?): List<String> {
+        val bytes = names.map { name -> if (name.all { it.code <= 0xFF }) name.toByteArray(Charsets.ISO_8859_1) else null }
+        fun isUtf8(name: ByteArray) = '\uFFFD' !in name.toString(Charsets.UTF_8)
+        // One name is too short to tell
+        val others = bytes.filterNotNull().filterNot(::isUtf8).fold(ByteArray(0)) { all, name -> all + name + '\n'.code.toByte() }
+        val charset = SubtitleEncoding.of(others, language)
+        return names.zip(bytes) { name, read -> if (read == null) name else read.toString(if (isUtf8(read)) Charsets.UTF_8 else charset) }
+    }
 
     /** The subtitle files of a zip, the one for [episode] when it holds a whole season */
-    fun fromZip(bytes: ByteArray, season: Int?, episode: Int?): String {
+    fun fromZip(bytes: ByteArray, season: Int?, episode: Int?, language: String? = null): String {
         val files = mutableListOf<Pair<String, ByteArray>>()
         // Names in another encoding than UTF-8 would stop the reading, this one takes any byte
         ZipInputStream(bytes.inputStream(), Charsets.ISO_8859_1).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (!entry.isDirectory && entry.name.substringAfterLast('.').lowercase() in setOf("srt", "vtt", "ass", "ssa")) {
-                    files += zipName(entry.name) to zip.readBytes()
+                    files += entry.name to zip.readBytes()
                 }
             }
         }
         if (files.isEmpty()) error(tr("The download has no subtitle file"))
-        val chosen = SubtitleZip.pick(files.map { it.first }, files.map { it.second.size }, season, episode)?.let(files::get)
+        val chosen = SubtitleZip.pick(zipNames(files.map { it.first }, language), files.map { it.second.size }, season, episode)?.let(files::get)
             ?: error(tr("The download has no subtitle for this episode"))
-        return subtitleText(chosen.second)
+        return subtitleText(chosen.second, language)
     }
 
     /** English names of a language code, how SubSource and Addic7ed label languages */
@@ -208,7 +215,7 @@ object OpenSubtitles : SubtitleProvider("OpenSubtitles") {
         )
         val download = runCatching { mapper.readValue<Download>(response.text) }.getOrNull()
         val link = download?.link ?: error(download?.message ?: tr("OpenSubtitles did not answer"))
-        return subtitleText(app.get(link).okhttpResponse.body.bytes())
+        return subtitleText(app.get(link).okhttpResponse.body.bytes(), query.language)
     }
 }
 
@@ -271,7 +278,7 @@ object SubDl : SubtitleProvider("SubDL") {
     }
 
     override suspend fun text(subtitle: OnlineSubtitle, query: SubtitleQuery): String =
-        SubtitleProviders.fromZip(app.get("https://dl.subdl.com${subtitle.id}").okhttpResponse.body.bytes(), query.season, query.episode)
+        SubtitleProviders.fromZip(app.get("https://dl.subdl.com${subtitle.id}").okhttpResponse.body.bytes(), query.season, query.episode, query.language)
 }
 
 /** SubSource, found by the IMDb id, or by name when there is none */
@@ -329,7 +336,7 @@ object SubSource : SubtitleProvider("SubSource") {
 
     override suspend fun text(subtitle: OnlineSubtitle, query: SubtitleQuery): String {
         val token = mapper.readValue<Details>(app.get("$API/subtitle/${subtitle.id}").text).subtitle.downloadToken
-        return SubtitleProviders.fromZip(app.get("$API/subtitle/download/$token").okhttpResponse.body.bytes(), query.season, query.episode)
+        return SubtitleProviders.fromZip(app.get("$API/subtitle/download/$token").okhttpResponse.body.bytes(), query.season, query.episode, query.language)
     }
 }
 
@@ -392,19 +399,12 @@ object Addic7ed : SubtitleProvider("Addic7ed") {
     override suspend fun text(subtitle: OnlineSubtitle, query: SubtitleQuery): String {
         val response = app.get(subtitle.id, referer = "$HOST/")
         if (!response.isSuccessful) error(tr("Addic7ed refused the download, it allows a few a day"))
-        return subtitleText(response.okhttpResponse.body.bytes())
+        return subtitleText(response.okhttpResponse.body.bytes(), query.language)
     }
 }
 
-/** Subtitle bytes as text: the right encoding, and garbled characters repaired */
-fun subtitleText(bytes: ByteArray): String = repairMojibake(decodeSubtitle(bytes)).removePrefix("\uFEFF")
-
-/** UTF-8 when the bytes are valid UTF-8, servers often say Latin-1 for it, else the Windows encoding old subtitles use */
-private fun decodeSubtitle(bytes: ByteArray): String = try {
-    Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-} catch (_: java.nio.charset.CharacterCodingException) {
-    String(bytes, charset("windows-1252"))
-}
+/** Subtitle bytes as text: the right encoding, and garbled characters repaired. [language] is a code like "zh-cn" if it is known. */
+fun subtitleText(bytes: ByteArray, language: String? = null): String = repairMojibake(SubtitleEncoding.decode(bytes, language)).removePrefix("\uFEFF")
 
 private val mojibake = Regex("[ÂÃâ][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2013-\u203A\u20AC\u2122]")
 private val cp1252 = charset("windows-1252")

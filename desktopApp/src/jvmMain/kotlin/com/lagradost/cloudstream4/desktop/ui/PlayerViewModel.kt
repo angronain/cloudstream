@@ -41,6 +41,8 @@ import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
 import com.lagradost.cloudstream4.desktop.plugins.ExtensionUse
 import com.lagradost.cloudstream4.desktop.plugins.UseResult
+import com.lagradost.cloudstream4.desktop.subtitles.SubtitleFiles
+import com.lagradost.cloudstream4.desktop.subtitles.languageHint
 import com.lagradost.cloudstream4.desktop.web.SiteChecks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -157,7 +159,7 @@ class PlayerViewModel(
         val subtitles = item.subtitlePaths.map { File(it) }.filter { it.exists() }.map { file ->
             // Files are named video.lang.ext
             newSubtitleFile(file.name.removeSuffix(".${file.extension}").substringAfterLast('.'), file.toPath().toUri().toString())
-        }
+        } + SubtitleFiles.nextTo(item.file).filter { (_, file) -> file.path !in item.subtitlePaths }.map { (name, file) -> newSubtitleFile(name, file.toPath().toUri().toString()) }
         _state.value = PlayerState(links = listOf(link), subtitles = subtitles, isLoadingLinks = false, selectedLink = link)
         return true
     }
@@ -762,7 +764,7 @@ class PlayerViewModel(
     suspend fun downloadSubtitle(subtitle: SubtitleFile, refusals: HostRefusals? = null): File? = withContext(Dispatchers.IO) {
         try {
             if (subtitle.url.startsWith("file:")) {
-                return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }
+                return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }?.let { SubtitleFiles.readable(it, subtitle.languageHint()) }
             }
             var response = app.get(subtitle.url, headers = subtitle.headers.orEmpty())
             // Some sites only give subtitles to the page that plays the video, like the link's own requests
@@ -777,7 +779,7 @@ class PlayerViewModel(
                 AppLog.log("Subtitles: download failed with HTTP ${response.code}")
                 return@withContext null
             }
-            val text = subtitleText(response.okhttpResponse.body.bytes()).removePrefix("\uFEFF")
+            val text = subtitleText(response.okhttpResponse.body.bytes(), subtitle.languageHint())
             // Providers sometimes return a successful HTTP status with an error page instead of cues.
             // Detect the format from the contents, since the URL may not have a meaningful extension.
             val extension = when {

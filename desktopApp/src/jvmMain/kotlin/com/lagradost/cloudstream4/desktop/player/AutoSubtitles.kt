@@ -9,6 +9,7 @@ import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.I18n
 import com.lagradost.cloudstream4.desktop.data.SUBTITLES_OFF
+import com.lagradost.cloudstream4.desktop.data.subtitleText
 import com.lagradost.cloudstream4.subtitles.SileroFrames
 import com.lagradost.cloudstream4.subtitles.SpeechClip
 import com.lagradost.cloudstream4.subtitles.SubtitleAlignment
@@ -131,12 +132,12 @@ object SubtitleSync {
         get() = if (SileroVad.available) SubtitleAlignment.SILERO_CONFIDENCE else SubtitleAlignment.LOUDNESS_CONFIDENCE
 
     /** Start and end of every cue in milliseconds */
-    fun cues(file: File): List<LongRange> = runCatching { SubtitleTimes.cues(file.readLines()) }.getOrDefault(emptyList())
+    fun cues(file: File): List<LongRange> = runCatching { SubtitleTimes.cues(subtitleText(file.readBytes()).lines()) }.getOrDefault(emptyList())
 
     /** A copy of [file] with every cue moved by [timing], for the speed changes VLC cannot do itself */
     fun retimed(file: File, timing: SubtitleTiming): File {
         val ass = file.extension.equals("ass", true) || file.extension.equals("ssa", true)
-        val lines = SubtitleTimes.retimed(file.readLines(), timing, ass)
+        val lines = SubtitleTimes.retimed(subtitleText(file.readBytes()).lines(), timing, ass)
         return File(file.parentFile, "${file.nameWithoutExtension}-synced.${file.extension}").apply { writeText(lines.joinToString("\n")) }
     }
 

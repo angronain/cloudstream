@@ -165,7 +165,9 @@ import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import com.lagradost.cloudstream4.desktop.net.Use
 import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
+import com.lagradost.cloudstream4.desktop.subtitles.SubtitleFiles
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.fileOfTrack
 import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
 import java.awt.Point
@@ -938,7 +940,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             subtitlesChosen = true
             return@LaunchedEffect
         }
-        engine.subtitleTracks.firstOrNull { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }?.let { track ->
+        engine.subtitleTracks.firstOrNull { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }?.takeIf { track ->
+            // A file next to a download in an encoding VLC does not know is shown by the app's own way below
+            val file = fileOfTrack(engine.subtitleTracks, track.id, state.subtitles) ?: return@takeIf true
+            withContext(Dispatchers.IO) { runCatching { SubtitleFiles.isReadByAll(file, language) }.getOrDefault(true) }
+        }?.let { track ->
             subtitlesChosen = true
             if (track.id != engine.subtitleTrack) selectNativeSubtitle(track.id, byUser = false)
             AppLog.log("Subtitles: picked the video's ${track.name}")
