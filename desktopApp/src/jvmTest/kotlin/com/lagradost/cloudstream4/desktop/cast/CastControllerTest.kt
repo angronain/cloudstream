@@ -124,7 +124,8 @@ class CastControllerTest {
         onUi { player.subtitleDelayMs = 100 }
         onUi { player.subtitleDelayMs = 600 }
         val stepsMs = (System.nanoTime() - began) / 1_000_000
-        until("another delay") { "00:00:01.600 --> 00:00:02.600\nOne" in trackText().orEmpty() && player.state?.playing == true }
+        // The last one is gone for a moment before the TV is given the next
+        until("another delay") { "00:00:01.600 --> 00:00:02.600\nOne" in runCatching { trackText() }.getOrNull().orEmpty() && player.state?.playing == true }
         val loads = tv.count("LOAD")
         // They were not quick when the computer had something else to do in between
         if (stepsMs < 600) assertEquals(2, loads)
