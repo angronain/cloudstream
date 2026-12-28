@@ -23,8 +23,10 @@ import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.subtitles.inside.InsideSubtitles
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import com.lagradost.cloudstream4.desktop.ui.SecondSubtitle
+import com.lagradost.cloudstream4.desktop.ui.rememberInsideFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -212,7 +214,7 @@ internal fun fileOfTrack(tracks: List<Track>, id: Int, files: List<SubtitleFile>
 
 /** [WordPlayer] for what plays in the player, only reads the subtitle files while a dictionary for them is there */
 @Composable
-fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable, files: List<SubtitleFile>): WordPlayer {
+fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable, files: List<SubtitleFile>, inside: InsideSubtitles? = null): WordPlayer {
     val scope = rememberCoroutineScope()
     val player = remember(engine) { WordPlayer(engine, scope) }
     if (!isOn) {
@@ -232,7 +234,11 @@ fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean,
             LoggedTitle.of(media, if (playable.episode != null) false else null).copy(posterUrl = null) to episode
         }
     }
-    val file = engine.subtitleFile ?: remember(files, engine.subtitleTracks, engine.subtitleTrack) { fileOfTrack(engine.subtitleTracks, engine.subtitleTrack, files) }
+    val nextTo = remember(files, engine.subtitleTracks, engine.subtitleTrack) { fileOfTrack(engine.subtitleTracks, engine.subtitleTrack, files) }
+    // One inside the video is only read when a dictionary has its words
+    val shown = engine.subtitleTracks.firstOrNull { it.id == engine.subtitleTrack }?.name.orEmpty()
+    val insideFile = rememberInsideFile(engine, inside, isWanted = nextTo == null && engine.remote == null && player.languages.any { SubtitleLanguage.matches(it.code, shown) })
+    val file = engine.subtitleFile ?: nextTo ?: insideFile
     LaunchedEffect(file, installed.isEmpty()) {
         player.first = null
         if (file != null && installed.isNotEmpty()) player.first = withContext(Dispatchers.IO) { runCatching { WordLines.read(file) }.onFailure { logError(it) }.getOrNull() }
