@@ -72,6 +72,7 @@ import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream3.utils.DataStoreHelper.profileImages
@@ -112,7 +113,7 @@ object SettingsFragmentScreen : Screen {
         }
     }
 
-    val screens = persistentListOf(
+    val screens = listOfNotNull(
         SettingsNavigation(
             title = R.string.category_general,
             navigation = R.id.action_navigation_global_to_navigation_settings_general,
@@ -179,13 +180,20 @@ object SettingsFragmentScreen : Screen {
             )
         ),
         SettingsNavigation(
+            title = R.string.desktop_sync,
+            navigation = R.id.action_navigation_global_to_navigation_settings_desktop_sync,
+            screen = SettingsDesktopSyncScreen,
+            icon = R.drawable.baseline_sync_24,
+            subtitle = persistentListOf(R.string.desktop_sync_computers)
+        ).takeIf { DesktopSync.isAvailable },
+        SettingsNavigation(
             title = R.string.pref_category_extensions,
             navigation = R.id.action_navigation_global_to_navigation_settings_extensions,
             screen = null,
             icon = R.drawable.extension_24px,
             subtitle = persistentListOf(R.string.add_repository)
         ),
-    )
+    ).toPersistentList()
 
     @Immutable
     data class SettingsNavigation(

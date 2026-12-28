@@ -90,6 +90,8 @@ data class Position(
     val durationMs: Long,
     val source: SavedSource? = null,
     val updatedAt: Long = System.currentTimeMillis(),
+    /** The title this is an episode of, null when it was saved before this was kept. Phones only take what they can place for sure. */
+    val mediaUrl: String? = null,
 ) {
     val fraction: Float get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
@@ -224,6 +226,8 @@ data class Settings(
     val personProvider: String? = null,
     /** A folder shared between computers (iCloud Drive, Dropbox...) to sync the library through, empty is off */
     val syncFolder: String = "",
+    /** Listens on the home network for the phones and TVs that were paired, to sync the library with their CloudStream app */
+    val phoneSync: Boolean = false,
     /** Shows what is playing on the Discord profile */
     val discordPresence: Boolean = false,
     /** Another Discord application to show instead of CloudStream's, from discord.com/developers/applications */
@@ -347,7 +351,7 @@ object AppData {
 
     fun showSource(mediaUrl: String): SavedSource? = library.showSource(mediaUrl)
     fun saveProgress(progress: WatchProgress, source: SavedSource? = null) = library.saveProgress(progress, source)
-    fun markWatched(episodeData: String, durationMs: Long) = library.markWatched(episodeData, durationMs)
+    fun markWatched(episodeData: String, durationMs: Long, mediaUrl: String? = null) = library.markWatched(episodeData, durationMs, mediaUrl)
     fun removeHistory(url: String) = library.removeHistory(url)
     fun clearHistory() = library.clearHistory()
 

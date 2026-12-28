@@ -109,16 +109,16 @@ class ProfileData internal constructor(
             // LinkedHashMap keeps insertion order, so the oldest entries are dropped first
             val next = LinkedHashMap(map)
             val previous = next.remove(key)
-            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source).withoutStaleSource()
+            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source, mediaUrl = progress.media.url).withoutStaleSource()
             if (next.size > 5000) next.keys.take(next.size - 5000).forEach { next.remove(it) }
             next
         }
     }
 
     /** Marks an episode or movie as finished without changing the history order */
-    fun markWatched(episodeData: String, durationMs: Long) = _positions.persist("positions") { map ->
+    fun markWatched(episodeData: String, durationMs: Long, mediaUrl: String? = null) = _positions.persist("positions") { map ->
         val duration = durationMs.takeIf { it > 0 } ?: 1
-        LinkedHashMap(map).apply { this[episodeData] = Position(duration, duration) }
+        LinkedHashMap(map).apply { this[episodeData] = Position(duration, duration, mediaUrl = mediaUrl) }
     }
 
     /** Subtitle language the user picked per show, [SUBTITLES_OFF] when they turned them off */
@@ -190,7 +190,10 @@ class ProfileData internal constructor(
     fun rate(entry: MediaEntry, stars: Float?, year: Int? = null) = updateRating(entry, year) { it.copy(stars = stars) }
 
     /** Null takes the opinion back, stars stay */
-    fun setThumb(entry: MediaEntry, thumb: Thumb?, year: Int? = null) = updateRating(entry, year) { it.with(thumb) }
+    fun setThumb(entry: MediaEntry, thumb: Thumb?, year: Int? = null) {
+        changed(ThumbMerge.key(entry.url))
+        updateRating(entry, year) { it.with(thumb) }
+    }
 
     /** Ratings imported from Letterboxd or Trakt, by [ImportedRating.key] */
     private val _importedRatings = MutableStateFlow(store.get("importedRatings", emptyMap<String, ImportedRating>()))
@@ -222,8 +225,8 @@ class ProfileData internal constructor(
     }
 
     /**
-     * When each bookmark last changed and when ratings and history entries were removed, by "bookmark:url",
-     * "rating:url" and "history:url". Syncing needs them to tell a removal on one computer from an addition on another.
+     * When each bookmark last changed or thumb last changed and when ratings and history entries were removed,
+     * by "bookmark:url", "thumb:url", "rating:url" and "history:url". Syncing needs them to tell a removal on one computer from an addition on another.
      */
     private val _changes = MutableStateFlow(store.get("changes", emptyMap<String, Long>()))
 
@@ -291,13 +294,16 @@ class ProfileData internal constructor(
 
         // Ratings, a removal counts from when it happened
         val ratings = HashMap<String, Rating>()
-        (_ratings.value.keys + remote.ratings.keys + remoteChanges.keys.filter { it.startsWith("rating:") }.map { it.removePrefix("rating:") }).forEach { url ->
+        (_ratings.value.keys + remote.ratings.keys + (changes.keys + remoteChanges.keys).filter { it.startsWith("rating:") || it.startsWith("thumb:") }.map { it.substringAfter(':') }).forEach { url ->
             val key = "rating:$url"
             val mine = maxOf(_ratings.value[url]?.updatedAt ?: 0L, time(key))
             val other = maxOf(remote.ratings[url]?.updatedAt ?: 0L, remoteTime(key))
             val winner = if (other > mine) remote.ratings[url] else _ratings.value[url] ?: remote.ratings[url].takeIf { other == mine }
             if (other > mine && remoteTime(key) > time(key)) changes[key] = remoteTime(key)
-            winner?.let { ratings[url] = it }
+            ThumbMerge.merged(
+                winner, _ratings.value[url], remote.ratings[url],
+                ThumbMerge.time(_ratings.value[url], _changes.value, url), ThumbMerge.time(remote.ratings[url], remoteChanges, url),
+            )?.let { ratings[url] = it }
         }
 
         // History, one entry per show

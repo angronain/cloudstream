@@ -190,7 +190,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
-                        <string>CloudStream looks for TVs on your network to play videos on them.</string>
+                        <string>CloudStream looks for TVs on your network to play videos on them, and syncs your library with your phone or TV when you turn that on.</string>
                         <key>NSAppTransportSecurity</key>
                         <dict>
                             <key>NSAllowsArbitraryLoadsInWebContent</key>
@@ -199,6 +199,7 @@ compose.desktop {
                         <key>NSBonjourServices</key>
                         <array>
                             <string>_googlecast._tcp</string>
+                            <string>_cloudstream._tcp</string>
                         </array>
                     """
                 }

@@ -64,6 +64,7 @@ import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
+import com.lagradost.cloudstream4.desktop.sync.PhoneSync
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -100,6 +101,7 @@ fun App(navigator: Navigator) {
     var loadingPlugins by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         Sync.start()
+        PhoneSync.start()
         PluginManager.loadAll()
         loadingPlugins = false
         val failed = PluginManager.errors.value.size

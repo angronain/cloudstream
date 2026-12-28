@@ -1,0 +1,407 @@
+package com.lagradost.cloudstream3.desktopsync
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import com.lagradost.cloudstream3.APIHolder.getApiFromNameNull
+import com.lagradost.cloudstream3.BuildConfig
+import com.lagradost.cloudstream3.CloudStreamApp
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.mvvm.Resource
+import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.syncproviders.AccountManager
+import com.lagradost.cloudstream3.ui.APIRepository
+import com.lagradost.cloudstream3.ui.result.getId
+import com.lagradost.cloudstream3.utils.AppUtils.parseJson
+import com.lagradost.cloudstream3.utils.AppUtils.toJson
+import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream4.sync.PairingKey
+import com.lagradost.cloudstream4.sync.PhoneLibrary
+import com.lagradost.cloudstream4.sync.PhoneSession
+import com.lagradost.cloudstream4.sync.PhoneTitle
+import com.lagradost.cloudstream4.sync.SyncAddress
+import com.lagradost.cloudstream4.sync.SyncException
+import com.lagradost.cloudstream4.sync.SyncFailure
+import com.lagradost.cloudstream4.sync.SyncTitle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.io.File
+
+/** A computer whose desktop app one of the accounts syncs with */
+@Serializable
+data class PairedDesktop(
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String,
+    /** Its profile, picked there when it was paired */
+    @SerialName("profile") val profile: String,
+    /** Key index of the account, whatever account is in use only this one is synced with it */
+    @SerialName("account") val account: Int,
+    @SerialName("host") val host: String,
+    @SerialName("port") val port: Int,
+    /** The keys, see [KeyBox] */
+    @SerialName("key") val key: String,
+    /** What was removed before this never carries over */
+    @SerialName("since") val since: Long,
+    /** False until a sync was finished, also after a backup was put back */
+    @SerialName("synced") val synced: Boolean = false,
+    @SerialName("lastSync") val lastSync: Long = 0,
+) {
+    val address get() = SyncAddress(host, port)
+}
+
+@Serializable
+private data class PairedDesktops(@SerialName("computers") val computers: List<PairedDesktop>)
+
+/**
+ * Keeps the library of an account the same as that of a profile in the desktop app, over the home network. It only runs
+ * while the app is open: when it opens, a moment after the library changed, every few minutes, and once when it closes.
+ */
+object DesktopSync {
+    /** The desktop app is only made by this fork */
+    val isAvailable: Boolean get() = BuildConfig.UPDATE_REPOSITORY.isNotBlank()
+
+    private const val EVERY_MS = 5 * 60_000L
+    private const val AT_MOST_EVERY_MS = 45_000L
+    private const val AFTER_CHANGE_MS = 15_000L
+
+    /** Extensions take a moment to load, without them no title has a number yet */
+    private const val AFTER_START_MS = 8_000L
+    private const val PAGES_PER_SYNC = 15
+    private const val PAGE_AGAIN_MS = 60 * 60_000L
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutex = Mutex()
+    private var loop: Job? = null
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
+    private var changed = false
+
+    private val libraries = HashMap<Int, PhoneLibrary>()
+    private val saved = HashMap<Int, String>()
+
+    /** The last pages that were opened, for a library that is paired or read later */
+    private val pages = ArrayDeque<PhoneTitle>()
+    private val pageTries = HashMap<String, Long>()
+
+    // Not a part of Android's backups: the keys are only for this device, and another one would sync as if it was this one
+    private val folder: File? get() = CloudStreamApp.context?.let { File(it.noBackupFilesDir, "desktop_sync").apply { mkdirs() } }
+
+    private val _computers by lazy { MutableStateFlow(readComputers()) }
+    val computers: StateFlow<List<PairedDesktop>> get() = _computers.asStateFlow()
+
+    /** What went wrong the last time, by computer */
+    private val _failures = MutableStateFlow<Map<String, SyncFailure>>(emptyMap())
+    val failures: StateFlow<Map<String, SyncFailure>> = _failures.asStateFlow()
+
+    private val _syncing = MutableStateFlow(false)
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
+    val deviceName: String
+        get() {
+            val name = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+            return if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else name
+        }
+
+    private fun readComputers(): List<PairedDesktop> = try {
+        folder?.let { File(it, "computers.json") }?.takeIf { it.exists() }?.let { parseJson<PairedDesktops>(it.readText()).computers }.orEmpty()
+    } catch (e: Exception) {
+        logError(e)
+        emptyList()
+    }
+
+    private fun write(name: String, text: String) {
+        val folder = folder ?: return
+        val next = File(folder, "$name.new")
+        next.writeText(text)
+        // In one step, so a phone that turns off leaves the old one
+        if (!next.renameTo(File(folder, name))) logError(Exception("Could not save $name"))
+    }
+
+    private fun change(transform: (List<PairedDesktop>) -> List<PairedDesktop>) {
+        _computers.update(transform)
+        write("computers.json", PairedDesktops(_computers.value).toJson())
+    }
+
+    // Libraries
+
+    private fun libraryFile(account: Int) = "library_$account.json"
+
+    private fun library(account: Int): PhoneLibrary = synchronized(libraries) {
+        libraries.getOrPut(account) {
+            val text = folder?.let { File(it, libraryFile(account)) }?.takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() }.orEmpty()
+            val since = _computers.value.filter { it.account == account }.minOfOrNull { it.since } ?: System.currentTimeMillis()
+            PhoneLibrary(AccountLibrary("$account"), PhoneLibrary.State.read(text), since).also { library -> pages.forEach(library::titleLoaded) }
+        }
+    }
+
+    private fun save(account: Int) {
+        val text = library(account).state().text()
+        if (saved.put(account, text) != text) write(libraryFile(account), text)
+    }
+
+    private fun forgetLibrary(account: Int) = synchronized(libraries) {
+        libraries.remove(account)
+        saved.remove(account)
+        folder?.let { File(it, libraryFile(account)).delete() }
+    }
+
+    /** Shows what the sync changed, if it was in the account in use */
+    private fun show(account: Int) {
+        if (account != DataStoreHelper.selectedKeyIndex) return
+        AccountManager.localListApi.requireLibraryRefresh = true
+        MainActivity.bookmarksUpdatedEvent(true)
+        MainActivity.reloadLibraryEvent(true)
+    }
+
+    /**
+     * The page of a title was loaded: the only moment that shows which episode has which number here. Called before the
+     * page is shown, so that it has what came from the desktop app.
+     */
+    fun titleLoaded(response: LoadResponse, requestedUrl: String, id: Int) {
+        if (!isAvailable) return
+        try {
+            val page = phoneTitle(response, requestedUrl, id)
+            val accounts = _computers.value.map { it.account }.distinct()
+            synchronized(libraries) {
+                pages.removeAll { it.id == id }
+                pages.addLast(page)
+                while (pages.size > 20) pages.removeFirst()
+            }
+            accounts.forEach { account -> if (library(account).titleLoaded(page)) show(account) }
+        } catch (t: Throwable) {
+            // Never in the way of the page
+            logError(t)
+        }
+    }
+
+    // When to sync
+
+    /** The user changed something */
+    fun libraryChanged() {
+        if (!isAvailable || _computers.value.isEmpty()) return
+        changed = true
+        wake.trySend(Unit)
+    }
+
+    fun onResume() {
+        if (!isAvailable) return
+        loop?.cancel()
+        loop = scope.launch {
+            delay(AFTER_START_MS)
+            while (true) {
+                if (_computers.value.isNotEmpty()) syncAll()
+                // Nobody answered: the computer is off, a change is no reason to look for it again right away
+                if (_failures.value.isNotEmpty()) {
+                    delay(EVERY_MS)
+                    continue
+                }
+                // The place in a video changes all the time while it plays
+                delay(AT_MOST_EVERY_MS)
+                withTimeoutOrNull(EVERY_MS) {
+                    wake.receive()
+                    delay(AFTER_CHANGE_MS)
+                }
+            }
+        }
+    }
+
+    fun onPause() {
+        loop?.cancel()
+        loop = null
+        // Android gives a closed app a moment, if that is too short the next start syncs it
+        if (changed && _computers.value.isNotEmpty()) scope.launch { syncAll(pages = false) }
+    }
+
+    fun syncNow() = scope.launch { syncAll() }
+
+    private fun isHomeNetwork(context: Context): Boolean {
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = manager.getNetworkCapabilities(manager.activeNetwork ?: return false) ?: return false
+        return network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || network.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private suspend fun syncAll(pages: Boolean = true) = mutex.withLock {
+        val context = CloudStreamApp.context ?: return@withLock
+        _syncing.value = true
+        try {
+            _computers.value.forEach { computer ->
+                val failure = if (!isHomeNetwork(context)) SyncFailure.Unreachable else sync(context, computer)
+                // Pages are only loaded for a computer that answered, so nothing is looked up away from home
+                if (failure == null && pages && loadPages(computer.account)) sync(context, _computers.value.firstOrNull { it.id == computer.id } ?: return@forEach)
+                _failures.update { if (failure == null) it - computer.id else it + (computer.id to failure) }
+            }
+        } finally {
+            _syncing.value = false
+        }
+    }
+
+    /** Null if it worked */
+    private suspend fun sync(context: Context, computer: PairedDesktop): SyncFailure? {
+        val key = computer.pairingKey() ?: return SyncFailure.NotPaired
+        val first = trySync(computer, key, computer.address)
+        if (first == null || first == SyncFailure.OldDesktop || first == SyncFailure.OldPhone) return first
+        // It can have another address by now
+        val found = withTimeoutOrNull(6_000) {
+            DesktopFinder.find(context).mapNotNull { desktop ->
+                desktop.address.takeIf { it != computer.address && trySync(computer, key, it) == null }
+            }.firstOrNull()
+        }
+        return if (found != null) null else first
+    }
+
+    private suspend fun trySync(computer: PairedDesktop, key: PairingKey, address: SyncAddress): SyncFailure? = withContext(Dispatchers.IO) {
+        try {
+            changed = false
+            val library = library(computer.account)
+            val info = address.connect { socket ->
+                library.collect()
+                PhoneSession(socket.getInputStream(), socket.getOutputStream())
+                    .sync(key, deviceName, accountName(computer.account), computer.since.takeIf { computer.synced }, library)
+            }
+            finished(computer.copy(name = info.name, profile = info.profile, host = address.host, port = address.port))
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SyncException) {
+            changed = true
+            e.failure
+        } catch (e: Exception) {
+            logError(e)
+            changed = true
+            SyncFailure.Broken
+        }
+    }
+
+    private fun finished(computer: PairedDesktop) {
+        // It can have been removed meanwhile, also because the account was deleted
+        if (_computers.value.none { it.id == computer.id }) return
+        val different = library(computer.account).apply()
+        change { list ->
+            list.map {
+                // Not synced yet if a backup was put back meanwhile
+                if (it.id == computer.id) computer.copy(since = it.since, synced = it.since == computer.since, lastSync = System.currentTimeMillis()) else it
+            }
+        }
+        save(computer.account)
+        if (different) show(computer.account)
+    }
+
+    /** Loads the pages of titles whose episode cannot be placed without them, a few at a time. True if it found any. */
+    private suspend fun loadPages(account: Int): Boolean {
+        val now = System.currentTimeMillis()
+        val library = library(account)
+        val titles = library.waiting().filter { (pageTries[it.url] ?: 0) < now - PAGE_AGAIN_MS }.take(PAGES_PER_SYNC)
+        var found = false
+        var different = false
+        for (title in titles) {
+            val page = loadPage(title) ?: continue
+            found = true
+            different = library.titleLoaded(page) || different
+        }
+        if (found) save(account)
+        if (different) show(account)
+        return found
+    }
+
+    private suspend fun loadPage(title: SyncTitle): PhoneTitle? {
+        val api = getApiFromNameNull(title.api) ?: return null
+        pageTries[title.url] = System.currentTimeMillis()
+        return try {
+            val response = (APIRepository(api).load(title.url) as? Resource.Success)?.value ?: return null
+            phoneTitle(response, title.url, response.getId())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logError(t)
+            null
+        }
+    }
+
+    // Pairing
+
+    private fun PairedDesktop.pairingKey(): PairingKey? =
+        KeyBox.open(key)?.takeIf { it.size == 64 }?.let { PairingKey(id, it.copyOf(32), it.copyOfRange(32, 64)) }
+
+    private fun accountName(account: Int): String =
+        CloudStreamApp.context?.let { context -> DataStoreHelper.getAccounts(context).firstOrNull { it.keyIndex == account }?.name }.orEmpty()
+
+    /** Pairs [account] with the computer at [address] and syncs for the first time. Null if it worked. */
+    suspend fun pair(address: SyncAddress, code: String, account: Int): SyncFailure? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val now = System.currentTimeMillis()
+            var paired: PairedDesktop? = null
+            try {
+                address.connect { socket ->
+                    val session = PhoneSession(socket.getInputStream(), socket.getOutputStream())
+                    val key = session.pair(code)
+                    // What was removed until now is not removed there
+                    if (_computers.value.none { it.account == account }) forgetLibrary(account)
+                    val library = library(account)
+                    library.collect()
+                    session.sync(key, deviceName, accountName(account), null, library) { info ->
+                        // The desktop app knows this device from here on, so it is kept even if the rest fails
+                        val computer = PairedDesktop(key.id, info.name, info.profile, account, address.host, address.port, KeyBox.seal(key.secret + key.storageKey), now)
+                        change { it + computer }
+                        paired = computer
+                    }
+                }
+                paired?.let(::finished)
+                wake.trySend(Unit)
+                null
+            } catch (e: SyncException) {
+                if (paired != null) null else e.failure
+            } catch (e: Exception) {
+                logError(e)
+                SyncFailure.Broken
+            }
+        }
+    }
+
+    /** Also tells the computer, if it can be reached */
+    fun remove(computer: PairedDesktop) {
+        change { list -> list.filterNot { it.id == computer.id } }
+        _failures.update { it - computer.id }
+        if (_computers.value.none { it.account == computer.account }) forgetLibrary(computer.account)
+        scope.launch {
+            val key = computer.pairingKey() ?: return@launch
+            runCatching { computer.address.connect { PhoneSession(it.getInputStream(), it.getOutputStream()).forget(key, deviceName) } }
+        }
+    }
+
+    /** The number of a deleted account can be given to a new one, which must not get its library */
+    fun accountDeleted(account: Int) {
+        if (!isAvailable) return
+        _computers.value.filter { it.account == account }.forEach(::remove)
+        forgetLibrary(account)
+    }
+
+    /** A backup was put back. What it does not have was not removed by the user, so the next sync only adds again. */
+    fun restored() {
+        if (!isAvailable || _computers.value.isEmpty()) return
+        val now = System.currentTimeMillis()
+        _computers.value.map { it.account }.distinct().forEach(::forgetLibrary)
+        change { list -> list.map { it.copy(since = now, synced = false) } }
+        libraryChanged()
+    }
+}

@@ -275,7 +275,7 @@ fun ContinueWatchingCard(
             listOf(ContextMenuItem(tr("Play"), ::play)) + mediaMenu(progress.media, navigator) + listOfNotNull(
                 progress.episodeData?.let { data ->
                     ContextMenuItem(if (progress.episodeName != null) tr("Mark episode as watched") else tr("Mark as watched")) {
-                        AppData.markWatched(data, progress.durationMs)
+                        AppData.markWatched(data, progress.durationMs, progress.media.url)
                     }
                 },
                 ContextMenuItem(tr("Remove from history")) { AppData.removeHistory(progress.media.url) },

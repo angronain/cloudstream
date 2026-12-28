@@ -444,6 +444,53 @@
                         </LinearLayout>
                     </LinearLayout>
 
+                    <com.lagradost.cloudstream3.widget.FlowLayout
+                        android:id="@+id/result_thumbs"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="5dp"
+                        android:layout_marginBottom="10dp"
+                        android:visibility="gone"
+                        app:itemSpacing="8dp"
+                        tools:visibility="visible">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/result_thumb_down"
+                            style="@style/SelectableButton"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="0dp"
+                            android:minWidth="0dp"
+                            android:nextFocusLeft="@id/result_thumb_down"
+                            android:nextFocusRight="@id/result_thumb_up"
+                            android:text="@string/thumb_down"
+                            android:textSize="13sp"
+                            app:icon="@drawable/ic_outline_thumb_down_24" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/result_thumb_up"
+                            style="@style/SelectableButton"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="0dp"
+                            android:minWidth="0dp"
+                            android:nextFocusLeft="@id/result_thumb_down"
+                            android:nextFocusRight="@id/result_thumb_love"
+                            android:text="@string/thumb_up"
+                            android:textSize="13sp"
+                            app:icon="@drawable/ic_outline_thumb_up_24" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/result_thumb_love"
+                            style="@style/SelectableButton"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="0dp"
+                            android:minWidth="0dp"
+                            android:nextFocusLeft="@id/result_thumb_up"
+                            android:nextFocusRight="@id/result_thumb_love"
+                            android:text="@string/thumb_love"
+                            android:textSize="13sp"
+                            app:icon="@drawable/ic_baseline_favorite_border_24" />
+                    </com.lagradost.cloudstream3.widget.FlowLayout>
+
                     <!--
                                         <com.google.android.material.button.MaterialButton
                                                 android:id="@+id/result_bookmark_button"
