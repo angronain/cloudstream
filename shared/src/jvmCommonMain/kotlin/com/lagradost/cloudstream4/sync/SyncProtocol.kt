@@ -44,6 +44,10 @@ internal data class Hello(
     val forget: Boolean = false,
     /** Knows what to do with a [StorageGrant], the password in it is not sent to an app that does not */
     val storage: Boolean = false,
+    /** Knows what a [SyncProfile] is */
+    val profiles: Boolean = false,
+    /** A PIN that was typed here and is only to be looked at, instead of syncing. The answer is a [PinAnswer]. */
+    val pin: String? = null,
 )
 
 @Serializable
@@ -56,6 +60,10 @@ internal data class Welcome(
     val storage: StorageGrant? = null,
     /** There is none (anymore). Without either the phone keeps what it has. */
     val noStorage: Boolean = false,
+    /** The profile it is paired with */
+    val person: SyncProfile? = null,
+    /** Further ones this device may have */
+    val others: List<OfferedProfile> = emptyList(),
 )
 
 @Serializable
@@ -137,6 +145,13 @@ interface DesktopPairings {
 
     /** What the device syncs with away from home, null if that is off. Fails if it cannot be told right now. */
     fun storage(id: String): StorageGrant? = null
+
+    /** The profile it is paired with, and the further ones the user allowed it */
+    fun person(id: String): SyncProfile? = null
+    fun others(id: String): List<OfferedProfile> = emptyList()
+
+    /** Whether [pin] is of someone who may open the profile it is paired with, null if this cannot be told */
+    fun checkPin(id: String, pin: String): PinAnswer? = null
 }
 
 /** The desktop's side of one connection */
@@ -168,6 +183,10 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
             pairings.forget(id)
             return channel.send(encode(Done(taken = 0)))
         }
+        if (hello.pin != null) {
+            val answer = if (fresh == null) pairings.checkPin(id, hello.pin.take(MAX_PIN)) else null
+            return channel.send(encode(answer ?: PinAnswer(checked = false)))
+        }
         if (fresh != null) pairings.paired(fresh, name, account)
         val time = now()
         // The later of the two, the phone's library can have been put back from a backup since
@@ -178,6 +197,8 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
                 Welcome(
                     name = with(SyncProtocol) { pairings.deviceName.asName() }, profile = with(SyncProtocol) { pairings.profileName(id).asName() }, time = time, since = since,
                     storage = storage.getOrNull(), noStorage = storage.isSuccess && storage.getOrNull() == null,
+                    person = if (hello.profiles) pairings.person(id)?.checked() else null,
+                    others = if (hello.profiles) pairings.others(id).take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked().copy(guardians = emptyList())) } else emptyList(),
                 )
             )
         )
@@ -266,6 +287,7 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
         const val WRONG_CODE = "wrong code"
         /** Records asked for at once. Large ones are sent in part and asked for again. */
         const val ASK = 500
+        private const val MAX_PIN = 20
 
         fun versions(bytes: ByteArray): Pair<Int, Int> {
             val message = decode<JsonObject>(bytes)
@@ -284,7 +306,15 @@ interface PhoneSyncLibrary {
 }
 
 /** What the desktop app said about itself, and what to sync with away from home. With [noStorage] an earlier one no longer counts. */
-data class DesktopInfo(val name: String, val profile: String, val storage: StorageGrant? = null, val noStorage: Boolean = false)
+data class DesktopInfo(
+    val name: String,
+    val profile: String,
+    val storage: StorageGrant? = null,
+    val noStorage: Boolean = false,
+    /** Null from an app that does not say it yet */
+    val person: SyncProfile? = null,
+    val others: List<OfferedProfile> = emptyList(),
+)
 
 /** The phone's side of one connection */
 class PhoneSession(input: InputStream, output: OutputStream, private val now: () -> Long = System::currentTimeMillis) {
@@ -337,6 +367,13 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
         decode<Done>(channel.receive())
     }
 
+    /** Has the desktop app look at a PIN that was typed here. Fails if it cannot tell. */
+    fun checkPin(key: PairingKey, name: String, pin: String): PinAnswer {
+        val channel = connect(key)
+        channel.send(encode(Hello(name = name, account = name, pin = pin)))
+        return decode<PinAnswer>(channel.receive(SyncProtocol.MAX_OPENING)).takeIf { it.checked } ?: throw SyncException(SyncFailure.OldDesktop)
+    }
+
     /**
      * Syncs [library] both ways. [since] is when it was paired or put back from a backup, null if this was never finished. Nothing received is used before the desktop app confirmed its side of a round, so a
      * connection that is cut leaves both libraries whole, and the next sync does the rest.
@@ -345,9 +382,9 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
         with(SyncProtocol) {
             val channel = connect(key)
             val asked = now()
-            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true)))
+            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true, profiles = true)))
             val welcome = decode<Welcome>(channel.receive(MAX_OPENING))
-            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage)
+            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage, welcome.person?.checked(), welcome.others.take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked()) })
             connected(info)
             // Times are sent in the desktop's time, whatever the clock of this device says
             val offset = welcome.time - (asked + now()) / 2

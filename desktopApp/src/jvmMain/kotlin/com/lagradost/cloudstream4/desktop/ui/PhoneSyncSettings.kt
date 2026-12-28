@@ -48,7 +48,7 @@ fun PhoneSyncSettings() {
     PhoneSyncSettings(settings.phoneSync, state, phones.filter { it.profileId == profile.id }, pairing?.takeIf { it.second.id == profile.id }, {
         AppData.updateSettings { settings -> settings.copy(phoneSync = it) }
         PhoneSync.start()
-    }, PhoneSync.pairings::startPairing, PhoneSync.pairings::stopPairing, PhoneSync.pairings::forget)
+    }, PhoneSync.pairings::startPairing, PhoneSync.pairings::stopPairing, PhoneSync.pairings::remove)
 }
 
 @Composable
@@ -71,6 +71,10 @@ internal fun PhoneSyncSettings(
         val small = MaterialTheme.typography.bodySmall
         val gray = MaterialTheme.colorScheme.onSurfaceVariant
         (state as? PhoneSyncState.Failed)?.let { Text(tr("Could not start: {0}", it.message), style = small, color = MaterialTheme.colorScheme.error) }
+        val profiles by Profiles.list.collectAsState()
+        val all by PhoneSync.pairings.phones.collectAsState()
+        // The device whose profiles are shown
+        var shared by remember { mutableStateOf<String?>(null) }
         phones.forEach { phone ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -79,7 +83,16 @@ internal fun PhoneSyncSettings(
                         tr("Last synced {0}", DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(phone.lastSync)))
                     Text(last, style = small, color = gray)
                 }
+                if (PhoneSync.pairings.canHaveMore(phone) && profiles.size > 1) {
+                    TextButton(onClick = { shared = if (shared == phone.id) null else phone.id }) { Text(tr("Profiles")) }
+                }
                 TextButton(onClick = { onRemove(phone.id) }, Modifier.semantics { contentDescription = tr("Remove {0}", phone.name) }) { Text(tr("Remove")) }
+            }
+            if (shared == phone.id) {
+                val further = all.filter { it.device == phone.id }
+                PhoneProfiles(phone.profileId, further.mapTo(HashSet()) { it.profileId }, profiles) { profile, allowed ->
+                    if (allowed) PhoneSync.pairings.allow(phone.id, profile) else further.filter { it.profileId == profile }.forEach { onRemove(it.id) }
+                }
             }
         }
         if (pairing == null) {
@@ -98,9 +111,13 @@ internal fun PhoneSyncSettings(
                     // Read as digits, not as a number
                     modifier = Modifier.semantics { contentDescription = code.code.toList().joinToString(" ") },
                 )
+                val also by PhoneSync.pairings.also.collectAsState()
                 // The main profile has no name of its own until there are others
-                if (profile.name.isNotBlank() || Profiles.list.collectAsState().value.size > 1) {
+                if (also.isEmpty() && (profile.name.isNotBlank() || profiles.size > 1)) {
                     Text(tr("It will sync with the profile {0} only.", profile.title), style = small, color = gray)
+                }
+                if (profiles.size > 1 && profile.maxAge == null) {
+                    PhoneProfiles(profile.id, also, profiles, onChange = PhoneSync.pairings::allowNext)
                 }
                 (state as? PhoneSyncState.Listening)?.addresses?.takeIf { it.isNotEmpty() }?.let { addresses ->
                     SelectionContainer {

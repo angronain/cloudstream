@@ -1,6 +1,5 @@
 package com.lagradost.cloudstream4.desktop.data
 
-import kotlin.math.abs
 
 /** A title of TMDB, movies and shows are numbered apart there */
 data class TmdbRef(val id: Int, val movie: Boolean) {
@@ -40,7 +39,7 @@ object SureTitle {
         sure()?.let { return it }
         // Found by another of its names, like the Japanese one of an anime. Without a year that is a guess
         if (year == null || results.any { named(it, title.name, parts) }) return null
-        val likely = results.firstOrNull { it.year != null && abs(it.year - year) <= 1 } ?: return null
+        val likely = results.firstOrNull { it.year != null && TitleMatch.yearFits(year, it.year) } ?: return null
         return TmdbRef(likely.id, likely.movie).takeIf { source.otherNames(likely).any { other -> TitleMatch.sameName(other, parts.name) } }
     }
 
@@ -58,7 +57,7 @@ object SureTitle {
             .filter { parts.country == null || it.countries.isEmpty() || parts.country in it.countries }
         if (year == null) return exact.singleOrNull()
         // The year can be off by one between sites
-        val fitting = exact.filter { it.year == year }.ifEmpty { exact.filter { it.year != null && abs(it.year - year) <= 1 } }
+        val fitting = exact.filter { it.year == year }.ifEmpty { exact.filter { it.year != null && TitleMatch.yearFits(year, it.year) } }
         if (fitting.size <= 1) return fitting.singleOrNull()
         val (best, second) = fitting.sortedByDescending { it.votes }
         return best.takeIf { it.votes >= KNOWN_VOTES && second.votes * 50 <= it.votes }

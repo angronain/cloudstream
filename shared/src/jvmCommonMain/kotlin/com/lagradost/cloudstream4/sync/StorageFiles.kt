@@ -22,7 +22,10 @@ import javax.crypto.spec.SecretKeySpec
  *    with and nothing that leads to another. It has a number, and removing a device goes on with the next one: under new
  *    names, encrypted with a key that the removed device does not have and cannot work out.
  *  - Each phone has a [box][StorageBox] that only it and the computer it is paired with can open, where it finds new
- *    keys and passwords while it is away.
+ *    keys and passwords while it is away, and the name, picture and age limit of its profile.
+ *  - A device with several profiles is paired once for each, with keys, a box and files of their own, and each only
+ *    after the user allowed it on the computer, see [PairingKey.further]. One that is only paired with a profile with an
+ *    age limit has nothing that leads to another. PINs are in none of the files that phones can read, see [SyncProfile].
  *
  * Each device only writes files of its own and reads those of the others, so nothing is ever written by two.
  *
@@ -216,16 +219,16 @@ data class StorageGrant(
     }
 }
 
-/** What a phone finds in its box. No [grant] means it was removed. */
+/** What a phone finds in its box. No [grant] means it was removed. [person] is how its profile is now, so that a changed limit arrives here too. */
 @Serializable
-internal data class StoredBox(val grant: StorageGrant? = null)
+internal data class StoredBox(val grant: StorageGrant? = null, val person: SyncProfile? = null)
 
 /** The place where a phone looks for a new [StorageGrant], made from the key that pairing left for this */
 class StorageBox(storageKey: ByteArray) {
     val key = StorageKey(SyncCrypto.expand(storageKey, "storage box"))
     val name = key.name("box")
 
-    fun body(grant: StorageGrant?): ByteArray = encode(StoredBox(grant))
+    fun body(grant: StorageGrant?, person: SyncProfile? = null): ByteArray = encode(StoredBox(grant, person?.checked()))
 }
 
 /** What phones and computers tell each other about one profile */

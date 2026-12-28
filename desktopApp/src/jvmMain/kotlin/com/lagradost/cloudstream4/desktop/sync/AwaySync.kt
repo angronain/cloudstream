@@ -18,6 +18,7 @@ import com.lagradost.cloudstream4.sync.StorageLogin
 import com.lagradost.cloudstream4.sync.StorageMemory
 import com.lagradost.cloudstream4.sync.StorageRecords
 import com.lagradost.cloudstream4.sync.StorageRoot
+import com.lagradost.cloudstream4.sync.SyncProfile
 import com.lagradost.cloudstream4.sync.WebDav
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -69,12 +70,15 @@ internal class AwaySync(
     private val deviceName: String,
     private val pairings: () -> PhonePairings,
     /** The phones to sync with, none when that is turned off */
-    private val phones: () -> List<PairedPhone> = { pairings().phones.value },
+    private val allPhones: () -> List<PairedPhone> = { pairings().phones.value },
     private val now: () -> Long = System::currentTimeMillis,
     /** Only for tests, a phone away from home must not send its password over plain http to whatever answers there */
     private val phonesUseHttp: Boolean = false,
 ) : PhonePairings.PhonesAway {
     private val secrets by lazy(secretStore)
+
+    /** Not those a profile is only on offer to, they get it at home */
+    private fun phones() = allPhones().filterNot { it.isOffer }
 
     /** One sync or change of the setup at a time */
     private val running = Any()
@@ -256,7 +260,8 @@ internal class AwaySync(
     }
 
     override fun removed(phone: PairedPhone, storageKey: ByteArray?) {
-        if (!isOn) return
+        // What it was only offered it never had a key of
+        if (!isOn || phone.isOffer) return
         // Only noted here, the next sync writes everything under the new key and removes the old files
         synchronized(state) {
             keys = keys + (phone.profileId to (keys[phone.profileId] ?: 1) + 1)
@@ -287,7 +292,7 @@ internal class AwaySync(
     @Volatile
     private var written: Int? = null
 
-    private fun contentHash(file: SyncFile) = file.contentHash() * 31 + issue.toInt()
+    private fun contentHash(file: SyncFile) = (file.contentHash() * 31 + issue.toInt()) * 31 + phones().map { it.id to pairings().person(it.id) }.hashCode()
 
     /** Tells if something here changed since the last sync */
     fun hasChanges(): Boolean = written.let { it != null && it != contentHash(store.syncFile(deviceName)) }
@@ -334,7 +339,7 @@ internal class AwaySync(
             val active = (phones.map { it.profileId } + computers.values.flatMap { it.phones }).toSet().filter { store.data(it) != null }
             val shared = active.associateWith { StorageKey(root.profile(it, keys[it] ?: 1)) }
             shared.forEach { (profile, key) -> readPhones(folder, key, profile) }
-            grants.forEach { (phone, grant) -> pairings().storageKey(phone.id)?.let { tell(folder, StorageBox(it), grant) } }
+            grants.forEach { (phone, grant) -> pairings().storageKey(phone.id)?.let { tell(folder, StorageBox(it), grant, pairings().person(phone.id)) } }
 
             val current = store.syncFile(deviceName)
             val content = contentHash(current)
@@ -387,9 +392,9 @@ internal class AwaySync(
         }
     }
 
-    private fun tell(folder: StorageFolder, box: StorageBox, grant: StorageGrant?) {
+    private fun tell(folder: StorageFolder, box: StorageBox, grant: StorageGrant?, person: SyncProfile? = null) {
         folder.read(box.key, listOf(box.name)) { _, _ -> }
-        folder.write(box.key, box.name, deviceName, box.body(grant))
+        folder.write(box.key, box.name, deviceName, box.body(grant, person))
     }
 
     private fun tellRemoved(folder: StorageFolder) = leaving.forEach { id ->
