@@ -34,18 +34,19 @@ object SecretStores {
      */
     val isInstalledApp: Boolean get() = !System.getProperty("jpackage.app-path").isNullOrBlank()
 
-    fun forApp(): SecretStore {
+    /** [file] is only for this store, two that write the same one would lose each other's changes */
+    fun forApp(file: String = "secrets"): SecretStore {
         val system = if (!isInstalledApp) null else try {
             when (AppDirs.os) {
                 OperatingSystem.MacOS -> MacKeychain("CloudStream")
-                OperatingSystem.Windows -> SecretFile(File(AppDirs.dataDir, "secrets-windows.json"), WindowsProtection)
+                OperatingSystem.Windows -> SecretFile(File(AppDirs.dataDir, "$file-windows.json"), WindowsProtection)
                 OperatingSystem.Linux -> LinuxSecretService("CloudStream")
             }
         } catch (t: Throwable) {
             AppLog.log("Accounts: the system has no usable secret store, ${t.javaClass.simpleName}: ${t.message}")
             null
         }
-        return FallbackSecretStore(system, SecretFile(File(AppDirs.dataDir, "secrets.json")))
+        return FallbackSecretStore(system, SecretFile(File(AppDirs.dataDir, "$file.json")))
     }
 }
 
