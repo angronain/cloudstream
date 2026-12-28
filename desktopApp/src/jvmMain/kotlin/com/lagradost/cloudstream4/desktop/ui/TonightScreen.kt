@@ -151,7 +151,10 @@ internal fun conflictText(state: TonightState): String? = state.conflict?.let { 
     val instead = conflict.instead
     if (instead == null) tr("{0} wants: {1}. It is a hard no for {2}, so it is left out.", viewer, part(conflict.wants), other)
     // It can start with a language, which French writes small
-    else tr("{0} for {1} and {2} for {3} hardly go together. These come closest.", part(conflict.wants), viewer, part(instead), other).replaceFirstChar { it.uppercase() }
+    else (
+        state.turnOf?.let { tr("{0} for {1} and {2} for {3} hardly go together, so you take turns. This one is for {4}.", part(conflict.wants), viewer, part(instead), other, it.name) }
+            ?: tr("{0} for {1} and {2} for {3} hardly go together. These come closest.", part(conflict.wants), viewer, part(instead), other)
+        ).replaceFirstChar { it.uppercase() }
 }
 
 // One title at a time

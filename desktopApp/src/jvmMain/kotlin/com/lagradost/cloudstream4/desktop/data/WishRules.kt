@@ -81,10 +81,17 @@ object WishRules {
         )
     }
 
+    /** Genres that titles of a genre mostly have as well */
+    private val company = mapOf(10752 to setOf(28), 53 to setOf(80, 9648, 28), 80 to setOf(53), 27 to setOf(53, 9648), 9648 to setOf(53, 80), 878 to setOf(28), 12 to setOf(28))
+
+    /** [genres] of movies and what mostly comes with them */
+    fun withCompany(genres: Set<Int>): Set<Int> = genres + genres.flatMap { company[it].orEmpty() }
+
     /** The genres of what was not wanted, and those that spoil a mood */
     fun unwanted(wish: Wish): Set<Int> {
         val wanted = wish.genres + wish.moods.flatMap { mood -> listOfNotNull(mood.genre) + mood.movies.first().genres }
-        val spoiling = wish.moods.flatMap { it.never }.toSet() - RecommendationRules.related(wanted)
+        // Most war films are action films too. Without those, "relaxing" and "war" together would find next to nothing
+        val spoiling = wish.moods.flatMap { it.never }.toSet() - RecommendationRules.related(withCompany(wanted))
         // Not every violent title has a keyword that says so
         val violent = if (Topic.Violence in wish.withoutTopics) setOf(27, 28, 10759, 10752, 10768) - RecommendationRules.related(wanted) else emptySet()
         return spoiling + violent + RecommendationRules.related(wish.withoutGenres + wish.withoutMoods.flatMap { it.against?.genres.orEmpty() })
@@ -137,11 +144,17 @@ object WishRules {
     fun isOfGenre(genre: Int, title: CatalogTitle, keywords: Set<Int>): Boolean =
         genre in RecommendationRules.movieGenres(title.genres) || !title.title.movie && showKeywords[genre].orEmpty().any(keywords::contains)
 
+    /** From 0 to 1, how well a title fits what is searched for a [mood], by the recipes that are [onlyKeywords] or the others, null for all */
+    internal fun recipeOf(mood: Mood, title: CatalogTitle, keywords: Set<Int>, onlyKeywords: Boolean? = null): Double {
+        val recipes = mood.recipes(title.title.movie)
+        val fit = recipes.filter { onlyKeywords == null || it.genres.isEmpty() == onlyKeywords }
+            .filter { title.genres.containsAll(it.genres) && (it.keywords.isEmpty() || it.keywords.any(keywords::contains)) }.maxOfOrNull { it.weight } ?: return 0.0
+        return fit / recipes.maxOf { it.weight }
+    }
+
     /** From 0 to 1, how much a title is of a [mood] by its genres and [keywords] */
     fun moodOf(mood: Mood, title: CatalogTitle, keywords: Set<Int>): Double {
-        val recipes = mood.recipes(title.title.movie)
-        val fit = recipes.filter { title.genres.containsAll(it.genres) && (it.keywords.isEmpty() || it.keywords.any(keywords::contains)) }.maxOfOrNull { it.weight } ?: return 0.0
         // A horror comedy is only a little scary to who wants to be scared
-        return fit / recipes.maxOf { it.weight } * if (title.genres.any((mood.never - RecommendationRules.related(setOfNotNull(mood.genre)))::contains)) 0.6 else 1.0
+        return recipeOf(mood, title, keywords) * if (title.genres.any((mood.never - RecommendationRules.related(setOfNotNull(mood.genre)))::contains)) 0.6 else 1.0
     }
 }
