@@ -76,6 +76,7 @@ private val supportsTransparency: Boolean by lazy {
 fun PipWindow(
     engine: VlcEngine,
     second: SecondSubtitle,
+    first: FirstSubtitle,
     title: String,
     seekMs: Long,
     onExpand: () -> Unit,
@@ -150,7 +151,7 @@ fun PipWindow(
                     contentAlignment = Alignment.Center,
                 ) {
                     VideoFrame(frame, engine.videoAspect)
-                    SecondSubtitleLayer(engine, second)
+                    SecondSubtitleLayer(engine, second, first = first)
                 }
             }
             if (engine.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)

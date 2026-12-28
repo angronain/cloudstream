@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.player.SubtitleCues
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.player.translate.LiveTranslation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
@@ -23,6 +24,9 @@ abstract class SubtitleSlot {
     var retimed = false
     var loadJob: Job? = null
     var syncJob: Job? = null
+    /** Shown in place of a real subtitle, [file] is then what it is made from. The app draws it in both slots. */
+    internal var translation by mutableStateOf<LiveTranslation?>(null)
+    var translateJob: Job? = null
 
     abstract val delayMs: Long
     abstract fun changeDelay(ms: Long)
@@ -32,6 +36,7 @@ abstract class SubtitleSlot {
     fun cancel() {
         loadJob?.cancel()
         syncJob?.cancel()
+        translateJob?.cancel()
     }
 }
 
@@ -39,8 +44,17 @@ abstract class SubtitleSlot {
 class FirstSubtitle(private val engine: VlcEngine) : SubtitleSlot() {
     override val delayMs: Long get() = engine.subtitleDelayMs
     override fun changeDelay(ms: Long) = engine.changeSubtitleDelay(ms)
-    override suspend fun show(file: File): Boolean = engine.addSubtitleFile(file)
+    override suspend fun show(file: File): Boolean {
+        val translated = translation ?: return engine.addSubtitleFile(file)
+        val moved = readCues(file)?.let(translated::move) ?: false
+        // The TV has a file of it
+        return moved && (engine.subtitleFile == null || engine.addSubtitleFile(translated.file()))
+    }
 }
+
+internal suspend fun readCues(file: File): SubtitleCues? = withContext(Dispatchers.IO) {
+    runCatching { SubtitleCues.read(file) }.onFailure { logError(it) }.getOrNull()
+}?.takeIf { it.size > 0 }
 
 /** The one the app draws itself, VLC 3 shows one at a time. Only files, VLC keeps the text of the video's own to itself. */
 class SecondSubtitle : SubtitleSlot() {
@@ -48,6 +62,8 @@ class SecondSubtitle : SubtitleSlot() {
         private set
     var cues by mutableStateOf<SubtitleCues?>(null)
         private set
+    /** What to draw, translated or not */
+    val shown: SubtitleCues? get() = translation?.cues ?: cues
     /** Picked for this video already, by the user or automatically, also when it was to have none */
     var isChosen = false
 
@@ -56,9 +72,8 @@ class SecondSubtitle : SubtitleSlot() {
     }
 
     override suspend fun show(file: File): Boolean {
-        val read = withContext(Dispatchers.IO) {
-            runCatching { SubtitleCues.read(file) }.onFailure { logError(it) }.getOrNull()
-        }?.takeIf { it.size > 0 } ?: return false
+        val read = readCues(file) ?: return false
+        translation?.let { return it.move(read) }
         cues = read
         return true
     }
@@ -66,6 +81,7 @@ class SecondSubtitle : SubtitleSlot() {
     fun turnOff() {
         cancel()
         active = null
+        translation = null
         file = null
         cues = null
         delayMs = 0

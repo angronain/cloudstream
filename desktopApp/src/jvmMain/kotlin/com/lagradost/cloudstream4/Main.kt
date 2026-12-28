@@ -35,6 +35,7 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
+import com.lagradost.cloudstream4.desktop.player.translate.SharedEngine
 import com.lagradost.cloudstream4.desktop.sync.Away
 import com.lagradost.cloudstream4.desktop.ui.App
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -70,6 +71,7 @@ fun main() {
         JsonFileStore.flushAll()
         Away.finish()
         WebPages.shutdown()
+        SharedEngine.ofApp.stop()
         Updater.installOnExitIfReady()
     })
 

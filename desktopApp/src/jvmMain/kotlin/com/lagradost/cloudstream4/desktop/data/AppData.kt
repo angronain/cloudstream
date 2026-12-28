@@ -220,6 +220,8 @@ data class Settings(
     val subtitleLanguage: String = "",
     /** Language code of a second subtitle shown at the same time, for learning a language, empty is off */
     val secondSubtitleLanguage: String = "",
+    /** Translates subtitles on this computer when there are none in the wanted language */
+    val translateSubtitles: Boolean = false,
     /** Lines up subtitles from another release with the video's speech */
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
@@ -263,6 +265,7 @@ data class ProfileSettings(
     val autoSubtitles: Boolean = true,
     val subtitleLanguage: String = "",
     val secondSubtitleLanguage: String = "",
+    val translateSubtitles: Boolean = false,
     val autoSkipIntros: Boolean = false,
     val newEpisodeChecks: Boolean = true,
     val episodeAlerts: Boolean = true,
@@ -275,7 +278,7 @@ data class ProfileSettings(
 )
 
 fun Settings.ofProfile() = ProfileSettings(
-    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, autoSkipIntros,
+    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, translateSubtitles, autoSkipIntros,
     newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress,
 )
 
@@ -283,7 +286,7 @@ fun Settings.ofProfile() = ProfileSettings(
 fun Settings.with(own: ProfileSettings) = copy(
     homeProvider = own.homeProvider, recommendationProvider = own.recommendationProvider, personProvider = own.personProvider,
     nightMode = own.nightMode, autoSubtitles = own.autoSubtitles, subtitleLanguage = own.subtitleLanguage,
-    secondSubtitleLanguage = own.secondSubtitleLanguage, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
+    secondSubtitleLanguage = own.secondSubtitleLanguage, translateSubtitles = own.translateSubtitles, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
     episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations, yearlyRecap = own.yearlyRecap,
     discordPresence = own.discordPresence, traktScrobble = own.traktScrobble, aniListProgress = own.aniListProgress,
 )

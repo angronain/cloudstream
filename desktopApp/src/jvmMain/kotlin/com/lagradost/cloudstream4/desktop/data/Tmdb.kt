@@ -98,13 +98,14 @@ object Tmdb {
         @JsonProperty("backdrop_path") val backdropPath: String? = null,
         @JsonProperty("original_title") val originalTitle: String? = null,
         @JsonProperty("original_name") val originalName: String? = null,
+        @JsonProperty("original_language") val originalLanguage: String? = null,
         @JsonProperty("origin_country") val countries: List<String>? = null,
         @JsonProperty("external_ids") val externalIds: ExternalIds? = null,
         @JsonProperty("vote_count") val votes: Int = 0,
     ) {
         fun toCandidate(movie: Boolean) = TitleCandidate(
             id, movie, listOfNotNull(title ?: name, originalTitle ?: originalName).distinct(),
-            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(), votes,
+            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(), votes, originalLanguage,
         )
 
         fun toTitle(movie: Boolean) = TmdbTitle(
