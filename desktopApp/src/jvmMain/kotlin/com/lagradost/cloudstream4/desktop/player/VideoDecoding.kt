@@ -23,12 +23,15 @@ internal object VideoDecoding {
     /** If the next video should use the chip */
     val wantsChip: Boolean get() = canUseChip && AppData.settings.value.hardwareDecoding
 
+    /** The only computers the graphics chip has made the colours on yet. A driver that refuses to would leave the video black. */
+    val isTriedHere: Boolean get() = canUseChip && System.getProperty("os.arch") == "aarch64"
+
     /**
      * If the graphics chip can turn the pictures into red, green and blue. Not when the app is drawn by the processor,
      * as in some virtual machines: VLC is faster at it then. The same setting turns it off, for a chip that draws errors.
      */
     val canShade: Boolean
-        get() = AppData.settings.value.hardwareDecoding && Window.getWindows().none { it is ComposeWindow && it.renderApi in setOf(GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT) }
+        get() = isTriedHere && AppData.settings.value.hardwareDecoding && Window.getWindows().none { it is ComposeWindow && it.renderApi in setOf(GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT) }
 
     /**
      * For everything VLC opens. On a Mac without the chip, videos that may use it get [chipOptions] on top.

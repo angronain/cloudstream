@@ -52,6 +52,7 @@ internal class PictureSurface(
     }
 
     private fun source(chroma: String, width: IntByReference, height: IntByReference): SourceFormat? {
+        if (!VideoDecoding.isTriedHere) return null
         // Both point into VLC's description of the source, where the height follows the width
         val start = Pointer.nativeValue(width.pointer)
         if (Pointer.nativeValue(height.pointer) != start + 4) return null

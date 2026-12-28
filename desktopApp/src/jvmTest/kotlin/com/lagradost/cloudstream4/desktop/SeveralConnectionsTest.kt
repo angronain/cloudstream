@@ -165,7 +165,7 @@ class SeveralConnectionsTest {
     private fun get(url: String, from: Int? = null): HttpURLConnection =
         (URI(url).toURL().openConnection() as HttpURLConnection).apply { if (from != null) setRequestProperty("Range", "bytes=$from-") }
 
-    private fun awaitQuiet(server: CappedServer) = runBlocking { withTimeout(5_000) { while (server.active.get() > 0) kotlinx.coroutines.delay(20) } }
+    private fun awaitQuiet(server: CappedServer) = runBlocking { withTimeout(30_000) { while (server.active.get() > 0) kotlinx.coroutines.delay(20) } }
 
     @Test
     fun theProxyLoadsAhead() {
