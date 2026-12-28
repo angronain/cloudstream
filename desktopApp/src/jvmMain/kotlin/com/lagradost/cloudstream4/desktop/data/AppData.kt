@@ -94,6 +94,8 @@ data class Position(
     val updatedAt: Long = System.currentTimeMillis(),
     /** The title this is an episode of, null when it was saved before this was kept. Phones only take what they can place for sure. */
     val mediaUrl: String? = null,
+    /** Where the intro ended, only when that is just before the place: going on a little earlier must not play it again */
+    val introEndMs: Long? = null,
 ) {
     val fraction: Float get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
@@ -201,6 +203,10 @@ data class Settings(
     val seekPreviews: SeekPreviewMode = SeekPreviewMode.Always,
     /** Sources above this height are only played when nothing else works, 0 is no limit */
     val maxQuality: Int = 0,
+    /** Goes on a few seconds earlier after a break, more after a longer one */
+    val rewindAfterBreak: Boolean = true,
+    /** Asks before the next episode when several started by themselves and nobody seems to be there */
+    val askStillWatching: Boolean = true,
     /** When no link of an extension works, goes on with the same title from another one */
     val otherExtensions: Boolean = true,
     /** Loads videos and downloads over a few connections at once, for hosts that give each one only so much speed */
