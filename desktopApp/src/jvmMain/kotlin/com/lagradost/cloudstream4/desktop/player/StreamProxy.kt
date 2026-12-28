@@ -99,15 +99,18 @@ object StreamProxy {
     private val server: HttpServer by lazy {
         HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/stream") { exchange ->
+                var broken: Throwable? = null
                 try {
                     handle(exchange)
                 } catch (t: Throwable) {
                     // The player hangs up whenever it seeks
                     if (t !is IOException) logError(t)
-                    runCatching { exchange.sendResponseHeaders(502, -1) }
+                    broken = runCatching { exchange.sendResponseHeaders(502, -1) }.exceptionOrNull()
                 } finally {
                     exchange.close()
                 }
+                // Only told so does the server let go of a connection that broke while it was closed, else each seek leaves one open
+                broken?.let { throw IOException("The player hung up", it) }
             }
             executor = Executors.newCachedThreadPool { runnable ->
                 Thread(runnable, "StreamProxy").apply { isDaemon = true }
