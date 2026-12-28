@@ -61,8 +61,8 @@ internal object UserActions {
             try {
                 return@coroutineScope withTimeout(budget) { work.await() }
             } catch (e: TimeoutCancellationException) {
-                // The work's own time ran out, not this one
-                if (work.isCompleted) throw e
+                // Done just now after all, or its own time ran out
+                if (work.isCompleted) return@coroutineScope work.await()
                 val now = pausedMs()
                 budget = now - counted
                 counted = now
