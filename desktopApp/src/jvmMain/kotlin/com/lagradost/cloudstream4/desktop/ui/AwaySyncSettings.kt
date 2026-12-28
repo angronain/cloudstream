@@ -217,6 +217,7 @@ private fun ColumnScope.Setup(actions: AwayActions) {
                 }
             }) { Text(tr("Sign in with the browser")) }
             TextButton(enabled = !work.busy, onClick = { byHand = true }) { Text(tr("Use an app password")) }
+            TextButton(onClick = { open = false }) { Text(tr("Cancel")) }
         }
         if (waiting) Hint(tr("Allow it in the browser, this continues by itself."))
     } else {
@@ -273,6 +274,7 @@ private fun ColumnScope.TurnedOn(status: AwayStatus, storage: AwayStorage, actio
                 scope.launch { if (work.run(tr("The new password works.")) { actions.changePassword(typed.trim()) }) panel = null }
             }) { Text(tr("Save")) }
             if (panel == Panel.Password) TextButton(onClick = { panel = null }) { Text(tr("Cancel")) }
+            else if (panel == null) TextButton(onClick = { panel = Panel.Off }) { Text(tr("Turn off")) }
         }
     }
     when (panel) {
