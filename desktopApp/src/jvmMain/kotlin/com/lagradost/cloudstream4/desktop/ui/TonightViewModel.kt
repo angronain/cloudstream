@@ -89,6 +89,9 @@ data class TonightState(
         if (evening.answers.distinctBy { it.title }.size >= 3) null
         else TonightRules.conflicts(evening.viewers).firstOrNull { it.instead == null || pool.title(evening.current)?.let { title -> TonightRules.isCompromise(it, title, pool.words) } == true }
     }
+
+    /** Whom the current title is for, when nothing is in between and they take turns */
+    val turnOf: Viewer? by lazy { pool.title(evening.current)?.let { TonightRules.turnOf(evening, pool, it) } }
 }
 
 /**

@@ -173,8 +173,9 @@ class TonightSearch(
         val all = if (own.size < 2) null else together(own)
         val shared = if (all == null) emptyList() else listOf(all to 6) +
             if (own.size < 3) emptyList() else own.indices.flatMap { i -> own.drop(i + 1).map { listOf(own[i], it) } }.sortedByDescending { RecommendationRules.chance(it.toString()) }.take(MOST_PAIRS).map { together(it) to 1 }
-        val each = own.map { it to (SEARCHES / own.size).coerceIn(4, WishRules.MOST_SEARCHES) }
-        val searches = (shared + each).mapNotNull { (wish, count) -> loosened(wish)?.let { it to count } }.flatMap { (wish, count) ->
+        val between = if (round > 0) emptyList() else TonightRules.bridges(own, never)
+        val each = own.map { it to ((SEARCHES - between.size) / own.size).coerceIn(3, WishRules.MOST_SEARCHES) }
+        val searches = between + (shared + each).mapNotNull { (wish, count) -> loosened(wish)?.let { it to count } }.flatMap { (wish, count) ->
             fun lists(lessKnown: Boolean) = WishRules.searches(wish.first, wish.first.words.map(words::getValue), wish.first.like?.let(examples::get), lessKnown).map { it.discovery }
             // There are few titles with all of it, so those that not many people know are welcome right away
             if (wish.first == all) lists(false).take(count / 2) + lists(true).take(count / 2) else lists(wish.second).take(count)
@@ -185,7 +186,7 @@ class TonightSearch(
         val lists = coroutineScope {
             (searches + general).distinctBy { it.key }.map { search -> async { search to session.discover(search, if (pages > 1) Int.MAX_VALUE else 0, pages) } }.awaitAll()
         }
-        lists.forEach { (search, titles) -> add(titles, search.keywords) }
+        lists.forEach { (search, titles) -> add(titles, search.keywords, setOfNotNull(search.country)) }
         if (round == 1) tasters.filter { !isWish(wishes[tasters.indexOf(it)]) }.forEach { taster ->
             add(taster.seat.suggested, emptySet())
             // What is next to the titles they liked, that was asked for to learn their taste
@@ -214,15 +215,15 @@ class TonightSearch(
     private fun isKnown(title: CatalogTitle): Boolean = tasters.any { title.key !in it.seat.again && it.known.has(title) }
 
     /** [keywords] are the ones of the list, a title most likely has them. That is certain once it was looked up */
-    private fun add(titles: List<CatalogTitle>, keywords: Set<Int>) = titles.forEach { title ->
+    private fun add(titles: List<CatalogTitle>, keywords: Set<Int>, countries: Set<String> = emptySet()) = titles.forEach { title ->
         val before = waiting[title.key]
         if (before != null) {
-            waiting[title.key] = before.copy(keywords = before.keywords + keywords)
+            waiting[title.key] = before.copy(keywords = before.keywords + keywords, countries = before.countries + countries)
             return@forEach
         }
         if (title.key in looked || examples.values.any { it.key == title.key } || !session.accepts(title, NOTHING) || isKnown(title)) return@forEach
         val found = PoolTitle(
-            title, keywords = keywords - TonightRules.keywordsOf(never), like = examples.mapValues { (_, example) -> alike(title, example) },
+            title, keywords = keywords - TonightRules.keywordsOf(never), countries = countries, like = examples.mapValues { (_, example) -> alike(title, example) },
             liking = tasters.filter { it.isKnown }.associate { it.seat.viewer.id to liking(it, title) }, because = tasters.singleOrNull()?.let { because(it, title) },
         )
         if (TonightRules.isKeptOut(never, found, yet = true)) return@forEach

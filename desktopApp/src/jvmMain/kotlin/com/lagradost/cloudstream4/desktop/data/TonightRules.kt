@@ -9,11 +9,16 @@ import kotlin.math.max
  * How it ranks:
  * 1. Each viewer gets a happiness with each title, from 0 to about 1: mostly how much of their wish it is, then their taste and how good
  *    it is. For who has no wish their taste takes its place, and who has neither is happy with anything.
+ *    A mood is met by degrees, see [Closeness]: a war comedy is a little relaxing. What a wish is really about (mood, genre, subject,
+ *    language, a title it is like) comes first, and the part of that which is met the least counts for as much as their average. The
+ *    length, the years and movie or show count for next to nothing in a title that has none of it.
  * 2. Their answers tonight move that. An answer counts for what the title is (genres, mood, decade, language, movie or show), and the more
  *    for what few of the other titles are. The first No to a kind is mostly about that title and only the next ones about the kind, so
- *    one never wipes out a genre.
+ *    one never wipes out a genre. They also say which part of a wish matters: a Yes to a title without it means they can do without.
  * 3. The group's score is not the average: the least happy viewer counts for two thirds and all of them together for the rest.
  * 4. Titles much like the last ones shown wait a little.
+ * 5. For wishes that clash the search also asks for what lies in between, see [bridges]. When nothing that is left does, they take turns:
+ *    a title that is mostly for the one, then one that is mostly for the other.
  *
  * Hard no's, a No from anyone and the strictest age limit come before all of it, those titles are not ranked at all.
  */
@@ -30,6 +35,8 @@ object TonightRules {
     private const val SERIES = 0.3
     /** A movie shorter than this is not what an evening is for, unless it is asked for */
     private const val TINY = 45
+    /** With less than this of what they could get, a title is nothing in between for somebody */
+    private const val BRIDGE = 0.35
     /** From here on a part of a wish is met */
     const val MET = 0.5
 
@@ -55,22 +62,27 @@ object TonightRules {
     // Wishes
 
     /** Each thing [wish] asks for as a wish of its own, with how well [title] meets it from 0 to 1 and how much that matters */
-    internal class Met(val part: Wish, val fit: Double, val weight: Double)
+    internal class Met(
+        val part: Wish, val fit: Double, val weight: Double,
+        /** What a wish is really about. How long it is and from when only matters once a title has some of that */
+        val isCore: Boolean = true,
+    )
 
     internal fun met(wish: Wish, title: PoolTitle, words: Map<String, Int>): List<Met> = buildList {
         val of = title.title
         fun part(part: Wish, fit: Double, weight: Double) = add(Met(part, fit, weight))
+        fun rest(part: Wish, fit: Double, weight: Double) = add(Met(part, fit, weight, isCore = false))
         fun either(fits: Boolean) = if (fits) 1.0 else 0.0
-        wish.moods.forEach { part(Wish(moods = setOf(it)), WishRules.moodOf(it, of, title.keywords), 1.0) }
+        wish.moods.forEach { part(Wish(moods = setOf(it)), Closeness.of(it, of, title.keywords, wish.genres), 1.0) }
         wish.genres.forEach { part(Wish(genres = setOf(it)), either(WishRules.isOfGenre(it, of, title.keywords)), 1.0) }
         wish.topics.forEach { topic -> part(Wish(topics = setOf(topic)), either(topic.keywords.any(title.keywords::contains)), 1.0) }
         wish.words.forEach { word -> words[word]?.let { part(Wish(words = listOf(word)), either(it in title.keywords), 1.0) } }
         wish.like?.let { part(Wish(like = it), title.like[it] ?: 0.0, 1.2) }
-        wish.movie?.let { part(Wish(movie = it), either(of.title.movie == it), 0.7) }
-        if (wish.languages.isNotEmpty()) part(Wish(languages = wish.languages), either(of.language in wish.languages), 0.9)
+        wish.movie?.let { rest(Wish(movie = it), either(of.title.movie == it), 0.7) }
+        if (wish.languages.isNotEmpty()) part(Wish(languages = wish.languages), Closeness.ofLanguages(wish.languages, title), 0.9)
         wish.country?.let { part(Wish(country = it), either(it in title.countries), 0.9) }
-        WishRules.minutes(wish, of.title.movie)?.let { wanted -> part(Wish(length = wish.length, minutes = wish.minutes), near(title.minutes, wanted, 45.0), 0.6) }
-        wish.years?.let { part(Wish(years = it), near(of.title.year, it, 15.0), 0.6) }
+        WishRules.minutes(wish, of.title.movie)?.let { wanted -> rest(Wish(length = wish.length, minutes = wish.minutes), near(title.minutes, wanted, 45.0), 0.6) }
+        wish.years?.let { rest(Wish(years = it), near(of.title.year, it, 15.0), 0.6) }
     }
 
     /** 1 within [wanted], and less the further off it is. An unknown one is given the benefit of the doubt */
@@ -80,11 +92,21 @@ object TonightRules {
         return if (off <= 0) 1.0 else (0.8 - off / most).coerceAtLeast(0.0)
     }
 
-    private fun wishFit(viewer: Viewer, title: PoolTitle, words: Map<String, Int>): Double {
+    /** From 0 to 1, how much [title] is of the wish of [viewer]. [care] is how much each part turned out to matter, 1 when nothing is known */
+    private fun wishFit(viewer: Viewer, title: PoolTitle, words: Map<String, Int>, care: Map<Wish, Double> = emptyMap()): Double {
         val met = met(viewer.wish, title, words)
-        if (met.isNotEmpty()) return met.sumOf { it.fit * it.weight } / met.sumOf { it.weight }
         // Without a wish they are easy to please, not hard
-        return title.liking[viewer.id]?.let { (0.8 + 0.6 * (it - 0.5)).coerceIn(0.0, 1.0) } ?: 1.0
+        if (met.isEmpty()) return title.liking[viewer.id]?.let { (0.8 + 0.6 * (it - 0.5)).coerceIn(0.0, 1.0) } ?: 1.0
+        fun care(met: Met) = care[met.part] ?: 1.0
+        // Someone who said Yes without it can do without it
+        fun fit(met: Met) = met.fit + (1 - met.fit) * (1 - care(met)).coerceAtLeast(0.0) * 0.5
+        fun average(parts: List<Met>) = parts.sumOf { fit(it) * it.weight * care(it) } / parts.sumOf { it.weight * care(it) }
+        val (core, rest) = met.partition { it.isCore }
+        if (core.isEmpty()) return average(rest)
+        // "Funny" and "sad" is a wish for some of both, not for either
+        val real = (average(core) + core.minOf(::fit)) / 2
+        val share = core.sumOf { it.weight * care(it) } / met.sumOf { it.weight * care(it) }
+        return if (rest.isEmpty()) real else share * real + (1 - share) * average(rest) * (0.1 + 0.9 * real)
     }
 
     // Scores
@@ -152,8 +174,31 @@ object TonightRules {
             return if (weights == 0.0) 0.0 else sum / weights
         }
 
+        /** By viewer, how much the parts of their wish turned out to matter to them */
+        private val care: Map<String, Map<Wish, Double>> = evening.viewers.associate { it.id to cared(it) }
+
+        private fun cared(viewer: Viewer): Map<Wish, Double> {
+            val care = HashMap<Wish, Double>()
+            fun change(part: Wish, by: Double) = care.merge(part, by) { a, b -> (a * b).coerceIn(0.3, 2.0) }
+            evening.answers.filter { it.viewer == viewer.id }.forEach { given ->
+                val (has, lacks) = met(viewer.wish, pool.title(given.title) ?: return@forEach, pool.words).partition { it.fit >= MET }
+                when (given.answer) {
+                    Answer.Yes -> lacks.forEach { change(it.part, 0.5) }
+                    // All they asked for and still a No is about something else
+                    Answer.No -> if (lacks.isNotEmpty() && has.isNotEmpty()) {
+                        has.forEach { change(it.part, 0.8) }
+                        lacks.forEach { change(it.part, 1.4) }
+                    }
+                    Answer.Maybe -> Unit
+                }
+            }
+            return care
+        }
+
+        private fun wish(viewer: Viewer, title: PoolTitle) = wishFit(viewer, title, pool.words, care[viewer.id].orEmpty())
+
         fun happiness(viewer: Viewer, title: PoolTitle): Double =
-            WISH * wishFit(viewer, title, pool.words) + TASTE * (title.liking[viewer.id] ?: if (viewer.wish.isEmpty) 1.0 else 0.5) + WORTH * worth(title.title) + ANSWERS * lean(viewer, title)
+            WISH * wish(viewer, title) + TASTE * (title.liking[viewer.id] ?: if (viewer.wish.isEmpty) 1.0 else 0.5) + WORTH * worth(title.title) + ANSWERS * lean(viewer, title)
 
         fun score(title: PoolTitle): Double {
             val each = evening.viewers.map { happiness(it, title) }
@@ -169,14 +214,31 @@ object TonightRules {
             pool.titles.filter { it.key !in answered && !isKeptOut(never, it) }.map { it to score(it) }.sortedByDescending { it.second }
         }
 
+        /**
+         * Those with a wish of their own, when nothing that is left has a real part of each: then they take turns, instead of all getting
+         * what none of them wants. A part of what is possible for them, someone who asked for a lot never gets all of it.
+         */
+        val inTurn: List<Viewer> by lazy {
+            val asking = evening.viewers.filter { !it.wish.isEmpty }
+            if (all.isEmpty() || conflicts(asking).none { it.instead != null }) return@lazy emptyList()
+            val possible = asking.associate { viewer -> viewer.id to all.map { wish(viewer, it.first) }.sortedDescending().take(3).average().coerceIn(0.4, 1.0) }
+            if (all.any { (title) -> asking.all { wish(it, title) >= BRIDGE * possible.getValue(it.id) } }) emptyList() else asking
+        }
+
+        /** What [title] is worth when it is the turn of [viewer] */
+        private fun scoreFor(viewer: Viewer, title: PoolTitle, score: Double) = 0.75 * happiness(viewer, title) + 0.25 * score
+
         /** The next [count] titles, not many alike in a row. [after] is what is on screen already */
         fun queue(count: Int, after: PoolTitle? = null): List<PoolTitle> {
             val shown = evening.answers.map { it.title }.distinct().takeLast(3).mapNotNull(pool::title) + listOfNotNull(after)
             val picked = ArrayList<PoolTitle>()
             // Further down nothing can catch up
             val left = all.filter { it.first.key != after?.key }.take(60).toMutableList()
+            val first = evening.answers.map { it.title }.distinct().count { it != after?.key } + if (after == null) 0 else 1
             while (picked.size < count && left.isNotEmpty()) {
-                val best = left.maxBy { (title, score) ->
+                val favoured = if (inTurn.isEmpty()) null else inTurn[(first + picked.size) % inTurn.size]
+                val best = left.maxBy { (title, group) ->
+                    val score = if (favoured == null) group else scoreFor(favoured, title, group)
                     val before = (shown + picked).takeLast(4)
                     score - before.sumOf { other ->
                         if (RecommendationRules.sameSeries(other.title.title.name, title.title.title.name)) SERIES else if (WishRules.isAlike(other.title, title.title)) ALIKE else 0.0
@@ -291,6 +353,31 @@ object TonightRules {
         if (apart(a.years, b.years)) return Wish(years = a.years) to Wish(years = b.years)
         if (apart(WishRules.minutes(a, true), WishRules.minutes(b, true))) return Wish(length = a.length, minutes = a.minutes) to Wish(length = b.length, minutes = b.minutes)
         return null
+    }
+
+    /**
+     * Lists of what lies between [wishes] that clash: the genre of the one with those that come close to the mood of the other, or what two
+     * countries made together. At most [MOST_BRIDGES], each is a request.
+     */
+    fun bridges(wishes: List<Wish>, never: HardNo): List<Discovery> {
+        val pairs = conflicts(wishes.mapIndexed { index, wish -> Viewer("$index", "", wish = wish) }).mapNotNull { conflict -> conflict.instead?.let { conflict.wants to it } }
+        fun genreOf(wish: Wish) = wish.genres.firstOrNull() ?: wish.moods.firstOrNull()?.let { it.genre ?: it.movies.first().genres.firstOrNull() }
+        fun genres(hard: Wish, soft: Wish): List<Wish> {
+            val genre = genreOf(hard) ?: return emptyList()
+            return soft.moods.firstOrNull()?.let(Closeness::softer).orEmpty().filter { it != genre }.take(3).map { Wish(hard.movie ?: soft.movie ?: true, genres = setOf(genre, it)) }
+        }
+        fun countries(a: Wish, b: Wish): List<Wish> = if (a.languages.isEmpty()) emptyList() else Closeness.countriesOf(b.languages).take(1).map { Wish(languages = a.languages, country = it) }
+        // The best of the genres, there are plenty. Films of two countries are few, so all kinds of them
+        val between = pairs.flatMap { (a, b) -> (genres(a, b) + genres(b, a)).map { it to false } + (countries(a, b) + countries(b, a)).map { it to true } }.distinct()
+        return between.mapNotNull { (wish, rare) -> WishRules.searches(never.limit(wish), lessKnown = rare).firstOrNull()?.discovery }.distinctBy { it.key }.take(MOST_BRIDGES)
+    }
+
+    private const val MOST_BRIDGES = 6
+
+    /** Whose turn [title] is when the wishes clash and nothing is in between, null when they do not take turns */
+    fun turnOf(evening: Evening, pool: Pool, title: PoolTitle): Viewer? {
+        val ranking = Ranking(evening, pool)
+        return ranking.inTurn.maxByOrNull { ranking.happiness(it, title) }
     }
 
     /** Whether [title] does not give both what they want, so it is only what comes closest */
