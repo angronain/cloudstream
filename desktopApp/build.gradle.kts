@@ -89,6 +89,8 @@ tasks.withType<JavaExec> {
 tasks.withType<Test> {
     val home = layout.buildDirectory.dir("test-home").get().asFile.path
     systemProperty("user.home", home)
+    // For checks that need a file nobody has by default, see TranslationModelCheck
+    listOf("translate.model", "translate.server").forEach { name -> providers.systemProperty(name).orNull?.let { systemProperty(name, it) } }
     listOf("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CACHE_HOME").forEach { environment(it, home) }
 }
 

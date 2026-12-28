@@ -15,7 +15,7 @@ data class SubtitleCue(val startMs: Long, val endMs: Long, val text: AnnotatedSt
 
 /** The lines of a subtitle file, for finding the ones to show at a time. A line is gone at the millisecond it ends. */
 class SubtitleCues(cues: List<SubtitleCue>) {
-    private val cues = cues.sortedBy { it.startMs }
+    val cues: List<SubtitleCue> = cues.sortedBy { it.startMs }
 
     /** The last end of all lines up to each one. Lines overlap, and a long one can start well before the ones after it. */
     private val lastEnds = LongArray(this.cues.size).also { ends ->
