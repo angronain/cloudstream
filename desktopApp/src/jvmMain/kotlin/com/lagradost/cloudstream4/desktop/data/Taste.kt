@@ -18,13 +18,23 @@ data class TasteLibrary(
     /** How shows were watched, by url, for what was watched since the app keeps it */
     val habits: Map<String, WatchHabit> = emptyMap(),
 ) {
-    /** Changes when an opinion or a title does, not with the playback position. The same after a restart, unlike the hash of an enum */
+    /**
+     * Changes when an opinion does, not with every second that is played: a movie counts once it is finished, a show after a few more
+     * episodes. The same after a restart, unlike the hash of an enum.
+     */
     fun fingerprint(): Int = listOf(
-        ratings.map { listOf(it.media.url, it.media.name, it.stars, it.liked).hashCode() }.sorted(),
-        history.map { it.media.url.hashCode() }.sorted(),
+        ratings.map { listOf(it.media.url, it.media.name, it.stars, it.opinion?.name).hashCode() }.sorted(),
+        history.map { progress ->
+            val watched = Taste.episodesWatched(progress, habits[progress.media.url])
+            listOf(progress.media.url, if (progress.episode == null) watched >= 0.85 else STEPS.count { watched >= it }).hashCode()
+        }.sorted(),
         imported.map { listOf(it.key, it.stars, it.liked).hashCode() }.sorted(),
         bookmarks.map { listOf(it.url, watchLists[it.url]?.name).hashCode() }.sorted(),
     ).hashCode()
+
+    private companion object {
+        val STEPS = listOf(0.8, 2.8, 5.8, 11.8)
+    }
 }
 
 /** What the user thinks of one title */
@@ -232,7 +242,12 @@ object Taste {
     }
 
     /** Null for a rating that says nothing */
-    private fun thumbValue(rating: Rating): Double? = if (rating.liked) UP else null
+    private fun thumbValue(rating: Rating): Double? = when (rating.opinion) {
+        Thumb.Down -> DOWN
+        Thumb.Up -> UP
+        Thumb.Love -> LOVE
+        null -> null
+    }
 
     /**
      * Makes what is watched and rated here count, however much was imported: after n titles it is at least 0.7 * n / (n + 5) of the
@@ -266,4 +281,42 @@ object Taste {
         val both = watched.any { it.movie == true } && watched.any { it.movie == false }
         return if (both) share.coerceIn(if (here.any { it.movie == false }) 0.25 else 0.1, 0.75) else share
     }
+
+    /** Stands for all the languages that are not worth a place of their own */
+    const val OTHER = ""
+
+    /** Mandarin and Cantonese on TMDB. Who watches one is likely to like the other, but they are not the same */
+    private val related = mapOf("zh" to "cn", "cn" to "zh")
+
+    /**
+     * The part each original language should have of what is suggested, together 1. Learned from what was liked and never from the
+     * language of the app. With few titles it stays near what TMDB has the most of. [chosen] languages get most of it.
+     */
+    fun languages(rated: List<Pair<Opinion, CatalogTitle>>, chosen: Set<String> = emptySet()): Map<String, Double> {
+        val sums = HashMap<String, Double>()
+        rated.forEach { (opinion, title) ->
+            if (opinion.value > 0 && opinion.watched) sums.merge(title.language ?: return@forEach, opinion.value.coerceAtMost(1.0) * opinion.mass, Double::plus)
+        }
+        val all = sums.values.sum() + USUAL_TITLES
+        sums.merge("en", USUAL_TITLES * 0.75, Double::plus)
+        sums.merge(OTHER, USUAL_TITLES * 0.25, Double::plus)
+        val shares = HashMap(sums.mapValues { it.value / all })
+        related.forEach { (language, other) -> sums[language]?.let { sum ->
+            val part = 0.12 * sum / all
+            shares.merge(language, -part, Double::plus)
+            shares.merge(other, part, Double::plus)
+        } }
+        if (chosen.isNotEmpty()) {
+            val learned = chosen.associateWith { (shares[it] ?: 0.0) + 0.3 / chosen.size }
+            val rest = shares.filterKeys { it !in chosen }
+            shares.clear()
+            learned.forEach { (language, share) -> shares[language] = 0.85 * share / learned.values.sum() }
+            rest.forEach { (language, share) -> shares[language] = 0.15 * share / rest.values.sum() }
+        }
+        val small = shares.filter { it.key != OTHER && it.value < 0.05 }
+        return shares - small.keys + (OTHER to (shares[OTHER] ?: 0.0) + small.values.sum())
+    }
+
+    /** How many titles it takes to trust their languages as much as what is usual */
+    private const val USUAL_TITLES = 1.5
 }

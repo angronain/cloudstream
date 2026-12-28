@@ -1,14 +1,11 @@
 package com.lagradost.cloudstream4.desktop.data
 
-import com.lagradost.cloudstream3.mvvm.logError
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** A title to suggest, [because] is the title the user knows that led to it the most, empty if none did */
 data class Recommendation(
@@ -20,25 +17,6 @@ data class Recommendation(
     /** The youngest age it is for, null when it was not asked or is not known */
     val age: Int? = null,
 )
-
-/** Titles like one that was watched, a row of its own */
-data class RecommendationRow(val because: String, val items: List<Recommendation>)
-
-/** What TMDB answered, kept so that a new list needs few requests */
-data class CatalogMemory(
-    /** By [Opinion.key], null if TMDB does not have it */
-    val found: Map<String, CatalogTitle?> = emptyMap(),
-    /** The titles of [lists], each is in many of them */
-    val titles: Map<String, CatalogTitle> = emptyMap(),
-    val lists: Map<String, CatalogList> = emptyMap(),
-    /** English names by TMDB key, only for an app in another language */
-    val english: Map<String, String> = emptyMap(),
-    /** Ages by TMDB key, only the ones that are known */
-    val ages: Map<String, Int> = emptyMap(),
-)
-
-/** Keys of the titles TMDB recommends next to one, or for a genre */
-data class CatalogList(val keys: List<String> = emptyList(), val at: Long = 0)
 
 data class RecommendationResult(
     val items: List<Recommendation>,
@@ -56,211 +34,127 @@ class RecommendationEngine(
     /** The youngest age a title is for, null when that is not known. Only asked for profiles with an age limit */
     private val ageOf: suspend (TmdbTitle) -> Int?,
 ) {
-    private val limit = Semaphore(PARALLEL)
+    fun session(profile: Profile, memory: CatalogMemory, now: Long, today: LocalDate) = CatalogSession(catalog, profile, memory, now, today, ageOf)
 
-    suspend fun build(library: TasteLibrary, profile: Profile, memory: CatalogMemory, now: Long, day: Long): RecommendationResult =
-        Build(library, profile, memory, now, day).run()
+    /** An exception when TMDB cannot be reached. Another [turn] on the same day gives another list */
+    suspend fun build(library: TasteLibrary, profile: Profile, memory: CatalogMemory, now: Long, today: LocalDate, turn: Int = 0): RecommendationResult =
+        Build(library, profile, session(profile, memory, now, today), now, today.toEpochDay() + turn * 5L).run()
 
-    private inner class Build(val library: TasteLibrary, val profile: Profile, val memory: CatalogMemory, val now: Long, val day: Long) {
-        private val calls = AtomicInteger()
-        private val failed = AtomicInteger()
-        private val found = HashMap(memory.found)
-        private val titles = HashMap(memory.titles)
-        private val lists = HashMap(memory.lists.filterValues { now - it.at in 0..LIST_AGE_MS })
-        private val english = ConcurrentHashMap(memory.english)
-        private val ages = ConcurrentHashMap(memory.ages)
-        private val today = java.time.LocalDate.ofEpochDay(day).toString()
-
-        /** Null when the request failed, which is not the same as an empty answer */
-        private suspend fun <T : Any> ask(request: suspend () -> T?): Result<T?>? = limit.withPermit {
-            calls.incrementAndGet()
-            try {
-                Result.success(request())
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                failed.incrementAndGet()
-                logError(t)
-                null
-            }
-        }
+    private inner class Build(library: TasteLibrary, val profile: Profile, val session: CatalogSession, now: Long, val day: Long) {
+        val opinions = Taste.opinions(library, now)
+        val library = library
 
         suspend fun run(): RecommendationResult {
-            val opinions = Taste.opinions(library, now)
-            val showShare = Taste.showShare(opinions)
+            // One movie more or less is no reason to only show those, or to leave the other out
+            val showShare = if (opinions.isEmpty()) 0.4 else Taste.showShare(opinions)
             val liked = RecommendationRules.pickSeeds(opinions, day, SEEDS, showShare)
             val disliked = RecommendationRules.pickDislikes(opinions, day, DISLIKES)
-            val byStrength = opinions.sortedByDescending { kotlin.math.abs(it.value) }
-            // A few more each time, until the genres and names of the whole library are known
-            val more = (opinions.filter { it.own } + byStrength).filter { it.key !in found && it !in liked && it !in disliked }.distinct().take(MORE_LOOKUPS)
-            lookUp((liked + disliked + more).distinctBy { it.key })
+            session.lookUp(liked + disliked + moreToLearn(opinions, session, liked + disliked))
+            val taste = learned(library, profile, opinions, session, showShare)
+            val accept = { title: CatalogTitle -> session.accepts(title, taste.known) }
 
-            val known = KnownLibrary(library, opinions.mapNotNull { found[it.key] })
-            val seeds = (liked + disliked).mapNotNull { opinion -> found[opinion.key]?.let { opinion to it } }.distinctBy { it.second.key }
-            coroutineScope { seeds.map { (_, title) -> async { list(title.key) { catalog.recommendations(title.title) } } }.awaitAll() }
-            val rated = opinions.mapNotNull { opinion -> found[opinion.key]?.let { opinion to it } }
-            val taste = RecommendationRules.genreTaste(rated.filter { it.first.watched })
-
-            val accept = { title: CatalogTitle ->
-                title.title.posterPath != null && title.date != null && title.date <= today &&
-                    RecommendationRules.genresFit(profile.hiddenGenres, title.genres) && !known.has(title)
-            }
-            val neighbours = RecommendationRules.Neighbours(rated)
+            val seeds = (liked + disliked).mapNotNull { opinion -> session.found(opinion)?.let { opinion to it } }.distinctBy { it.second.key }
+            coroutineScope { seeds.map { (_, title) -> async { session.list(title.key) { catalog.recommendations(title.title) } } }.awaitAll() }
+            val short = shortMovies(taste)
             val byTaste = RecommendationRules.score(
-                seeds.map { (opinion, title) -> Seed(opinion, title, titlesOf(title.key)) }, bestRated(rated, showShare, accept),
-                neighbours, taste, profile.likedGenres, day, weights, accept,
+                seeds.map { (opinion, title) -> Seed(opinion, title, session.titlesOf(title.key)) }, bestRated(taste, accept) + inLanguages(taste, accept) + listOf(short),
+                taste.neighbours, taste.genres, profile.likedGenres, day, weights, profile.likedLanguages, accept,
             )
+
             val confidence = Taste.confidence(opinions)
             val personalShare = if (confidence >= SURE && byTaste.size >= ITEMS * 2) 1.0 else confidence
-            val beginners = if (personalShare == 1.0 && profile.likedGenres.isEmpty()) emptyList() else {
-                RecommendationRules.beginners(discover(showShare, opinions.isEmpty()), neighbours, taste, profile.likedGenres, day, accept)
+            val beginners = if (personalShare == 1.0 && profile.likedGenres.isEmpty() && profile.likedLanguages.isEmpty()) emptyList() else {
+                RecommendationRules.beginners(wellKnown(taste), taste.neighbours, taste.genres, profile.likedGenres, day, accept)
             }
             val candidates = byTaste + beginners.filter { beginner -> byTaste.none { it.title.key == beginner.title.key } }
-            // With nothing watched yet there is no share to follow, some of both
-            val share = if (opinions.isEmpty()) 0.4 else showShare
-            val allowed = check(candidates, share, known)
+            val count = if (profile.maxAge != null) CHECKED else CHECKED_NAMES
+            val (movies, shows) = mixed(candidates, personalShare).partition { it.title.title.movie }
+            val allowed = session.check(movies, ((1 - showShare) * count).toInt(), taste.known) + session.check(shows, (showShare * count).toInt(), taste.known)
 
-            val items = RecommendationRules.arrange(allowed, ITEMS, share, minOf(personalShare, if (profile.likedGenres.isEmpty()) 1.0 else 0.85))
-            return RecommendationResult(items.map(::recommendation), rows(allowed, items), remembered(opinions), calls.get(), failed.get())
+            // What the profile chose itself always has a place
+            val asked = profile.likedGenres.isNotEmpty() || profile.likedLanguages.isNotEmpty()
+            val items = RecommendationRules.arrange(allowed, ITEMS, showShare, if (asked) minOf(personalShare, 0.85) else personalShare, taste.languages)
+            val rows = RecommendationRows.pick(
+                allowed, items, short.map { it.key }.toSet(), taste.rated, profile.likedGenres, taste.languages, showShare, day,
+            )
+            return RecommendationResult(
+                items.map(::recommendation),
+                rows.map { RecommendationRow(it.kind, it.items.map(::recommendation), it.name, it.genre, it.language) },
+                session.remembered(opinions), session.calls, session.failed,
+            )
         }
 
         private fun recommendation(candidate: Candidate) = Recommendation(
-            candidate.title.title, candidate.score, candidate.seeds.firstOrNull()?.first?.name ?: "", candidate.title.genres, ages[candidate.title.key],
+            candidate.title.title, candidate.score, candidate.seeds.firstOrNull()?.first?.name ?: "", candidate.title.genres, session.age(candidate.title),
         )
 
-        private suspend fun lookUp(opinions: List<Opinion>) {
-            coroutineScope {
-                opinions.filter { it.key !in found }.map { opinion -> async { opinion.key to ask { Lookup(find(opinion)) } } }.awaitAll()
-            }.forEach { (key, answer) -> answer?.getOrNull()?.let { found[key] = it.title } }
+        /** Both kinds in turn, so the ones that are well known are checked too when not many are */
+        private fun mixed(candidates: List<Candidate>, personalShare: Double): List<Candidate> {
+            val (personal, known) = candidates.partition { it.personal }
+            if (known.isEmpty()) return personal
+            val every = (known.size * personalShare / (1 - personalShare).coerceAtLeast(0.05)).coerceAtLeast(1.0)
+            return (personal.mapIndexed { i, it -> i / every to it } + known.mapIndexed { i, it -> i.toDouble() / known.size to it }).sortedBy { it.first }.map { it.second }
         }
 
-        private suspend fun find(opinion: Opinion): CatalogTitle? {
-            val results = catalog.search(opinion.name, opinion.year, opinion.movie)
-            pickFound(results, opinion, catalog.isTranslated)?.let { return it }
-            // The year can be off by one between sites, and TMDB only looks for the exact one
-            if (results.isNotEmpty() || opinion.year == null || opinion.movie != true) return null
-            calls.incrementAndGet()
-            return pickFound(catalog.search(opinion.name, null, true), opinion, catalog.isTranslated)
-        }
-
-        private suspend fun list(key: String, request: suspend () -> List<CatalogTitle>) {
-            if (synchronized(lists) { key in lists }) return
-            val answer = ask(request)?.getOrNull() ?: return
-            synchronized(lists) {
-                answer.forEach { titles[it.key] = it }
-                lists[key] = CatalogList(answer.map { it.key }, now)
-            }
-        }
-
-        private fun titlesOf(key: String): List<CatalogTitle> = lists[key]?.keys.orEmpty().mapNotNull(titles::get)
+        private fun kinds(showShare: Double) = listOfNotNull(true.takeIf { showShare < 0.93 }, false.takeIf { showShare > 0.07 })
 
         /** The best rated titles of the kinds the profile likes. Of a list of which most is known already, also what comes after */
-        private suspend fun bestRated(rated: List<Pair<Opinion, CatalogTitle>>, showShare: Double, accept: (CatalogTitle) -> Boolean): List<List<CatalogTitle>> {
-            val ofShows = if (showShare == 0.0) 0 else (LISTS * showShare).toInt().coerceAtLeast(2)
-            val wanted = RecommendationRules.pickLists(rated, true, LISTS - ofShows, day) + RecommendationRules.pickLists(rated, false, ofShows, day)
+        private suspend fun bestRated(taste: ProfileTaste, accept: (CatalogTitle) -> Boolean): List<List<CatalogTitle>> {
+            val ofShows = if (taste.showShare < 0.07) 0 else (LISTS * taste.showShare).roundToInt().coerceIn(1, LISTS)
+            val wanted = RecommendationRules.pickLists(taste.rated, true, LISTS - ofShows, day) + RecommendationRules.pickLists(taste.rated, false, ofShows, day)
             val hidden = RecommendationRules.related(profile.hiddenGenres)
             return coroutineScope {
-                wanted.filter { it.genres.none(hidden::contains) }.map { list ->
-                    async {
-                        val titles = ArrayList<CatalogTitle>()
-                        for (page in 1..MAX_PAGES) {
-                            val discovery = list.copy(withoutGenres = hidden, maxAge = profile.maxAge, page = page)
-                            list(discovery.key) { catalog.discover(discovery) }
-                            val more = synchronized(lists) { titlesOf(discovery.key) }
-                            titles += more
-                            if (more.size < 20 || titles.count(accept) >= NEW_PER_LIST) break
-                        }
-                        titles
-                    }
-                }.awaitAll()
+                wanted.filter { it.genres.none(hidden::contains) }.map { async { session.discover(it, NEW_PER_LIST, MAX_PAGES, accept) } }.awaitAll()
             }
         }
 
-        /** Well known titles of the genres the profile likes, or of all when it chose none */
-        private suspend fun discover(showShare: Double, nothingYet: Boolean): List<List<CatalogTitle>> {
+        /** Titles in the languages the profile watches a lot: TMDB recommends mostly English ones, whatever they are next to */
+        private suspend fun inLanguages(taste: ProfileTaste, accept: (CatalogTitle) -> Boolean): List<List<CatalogTitle>> {
+            val wanted = taste.languages.filter { it.key != "en" && it.key != Taste.OTHER && it.value >= 0.1 }.flatMap { (language, share) ->
+                kinds(taste.showShare).flatMap { movie ->
+                    // Twice as many as it takes, to have something to choose from
+                    val need = (share * ITEMS * 2 * if (movie) 1 - taste.showShare else taste.showShare).roundToInt()
+                    listOf(true, false).map { best -> Discovery(movie, language = language, best = best) to need }
+                }
+            }
+            return coroutineScope { wanted.map { (list, need) -> async { session.discover(list, need, MAX_PAGES, accept) } }.awaitAll() }
+        }
+
+        /** For an evening without much time, only for who watches movies */
+        private suspend fun shortMovies(taste: ProfileTaste): List<CatalogTitle> {
+            if (taste.showShare > 0.8 || taste.rated.count { it.second.title.movie && it.first.value > 0.3 } < 3) return emptyList()
+            val language = taste.languages.maxBy { it.value }.key.takeIf { it != Taste.OTHER && it != "en" }
+            val genre = RecommendationRows.strongGenres(taste.rated, profile.likedGenres, day).firstOrNull()
+            return session.discover(Discovery(true, listOfNotNull(genre.takeIf { language == null }), language, best = true, maxMinutes = SHORT_MINUTES))
+        }
+
+        /** Well known titles of the genres and languages the profile likes, and of all */
+        private suspend fun wellKnown(taste: ProfileTaste): List<List<CatalogTitle>> {
             // Children's shows and movies have genres of their own, without those most of what is popular is not for them
             val young = if (profile.maxAge != null && profile.maxAge < 13) listOf(10751, 16, 10762) else emptyList()
-            val genres = profile.likedGenres.sorted().ifEmpty { young }
-            fun wanted(movie: Boolean): List<List<Int>> = RecommendationRules.related(genres.toSet()).filter { it in if (movie) MOVIE_GENRES else SHOW_GENRES }
-                .sortedBy { RecommendationRules.chance("$it@${day / 7}") }.take(GENRES).map { listOf(it) }.ifEmpty { listOf(emptyList()) }
-
-            val hidden = RecommendationRules.related(profile.hiddenGenres)
-            val kinds = if (nothingYet) listOf(true, false) else listOfNotNull(true.takeIf { showShare < 1 }, false.takeIf { showShare > 0 })
-            val wanted = kinds.flatMap { movie -> wanted(movie).map { Discovery(movie, it, withoutGenres = hidden, maxAge = profile.maxAge) } }
-            coroutineScope { wanted.map { async { list(it.key) { catalog.discover(it) } } }.awaitAll() }
-            return wanted.map { titlesOf(it.key) }
-        }
-
-        /** The best of [candidates] that are certainly right for the profile, asking TMDB where its lists do not say */
-        private suspend fun check(candidates: List<Candidate>, showShare: Double, known: KnownLibrary): List<Candidate> {
-            if (profile.maxAge == null && !catalog.isTranslated) return candidates
-            suspend fun fits(title: CatalogTitle): Boolean {
-                if (profile.maxAge != null) {
-                    val age = ages[title.key] ?: ask { ageOf(title.title) }?.getOrNull()?.also { ages[title.key] = it }
-                    if (!RecommendationRules.ageFits(profile.maxAge, age)) return false
-                }
-                // The library mostly has English names. TMDB gives the translated and the original one, for a movie in English that is it
-                if (catalog.isTranslated && title.language != "en" && known.mayHave(title.title)) {
-                    val name = english[title.key] ?: ask { catalog.englishName(title.title) }?.getOrNull()?.also { english[title.key] = it }
-                    if (name != null && known.has(name, title.title)) return false
-                }
-                return true
+            val chosen = profile.likedGenres.sorted().ifEmpty { young }
+            fun genres(movie: Boolean): List<Int> {
+                val ids = if (movie) MOVIE_GENRES else SHOW_GENRES
+                if (chosen.isNotEmpty()) return RecommendationRules.related(chosen.toSet()).filter { it in ids }.sortedBy { RecommendationRules.draw("genre:$it", day) }.take(GENRES)
+                // The first titles already say something
+                return taste.rated.filter { it.first.value > 0.3 }.flatMap { it.second.genres }.filter { it in ids && it != 18 }
+                    .groupingBy { it }.eachCount().entries.sortedByDescending { it.value + RecommendationRules.draw("genre:${it.key}", day) }.take(2).map { it.key }
             }
-            val (movies, shows) = candidates.sortedBy { !it.personal }.partition { it.title.title.movie }
-            // In small groups, and no more than needed: with an age limit each one is a request
-            suspend fun some(from: List<Candidate>, need: Int): List<Candidate> {
-                val good = ArrayList<Candidate>()
-                for (group in from.take(need * 2).chunked(12)) {
-                    if (good.size >= need) break
-                    good += coroutineScope { group.map { async { it.takeIf { fits(it.title) } } }.awaitAll() }.filterNotNull()
-                }
-                return good
+            val languages = taste.languages.filter { it.key != "en" && it.key != Taste.OTHER && it.value >= 0.2 }.keys
+            val wanted = kinds(taste.showShare).flatMap { movie ->
+                languages.map { Discovery(movie, language = it) } + genres(movie).map { Discovery(movie, listOf(it)) } +
+                    if (chosen.isEmpty()) listOf(Discovery(movie)) else emptyList()
             }
-            val count = if (profile.maxAge != null) CHECKED else CHECKED_NAMES
-            return (some(movies, ((1 - showShare) * count).toInt()) + some(shows, (showShare * count).toInt())).sortedByDescending { it.score }
-        }
-
-        /** Rows for single titles, of what is not in the list already */
-        private fun rows(candidates: List<Candidate>, items: List<Candidate>): List<RecommendationRow> {
-            val taken = items.map { it.title.key }.toMutableSet()
-            val bySeed = LinkedHashMap<Opinion, MutableList<Candidate>>()
-            candidates.forEach { candidate -> candidate.seeds.filter { it.first.watched }.forEach { bySeed.getOrPut(it.first) { ArrayList() } += candidate } }
-            // The latest that was watched here, then another liked one that changes from day to day
-            val latest = bySeed.keys.filter { it.own && it.at != null }.sortedByDescending { it.at }.take(3)
-            val others = (bySeed.keys - latest.toSet()).filter { it.value >= 0.75 }.sortedByDescending { RecommendationRules.chance("${it.key}@$day") }
-            val rows = ArrayList<RecommendationRow>()
-            for (group in listOf(latest, others + latest.drop(1))) {
-                for (seed in group) {
-                    if (rows.any { it.because == seed.name }) continue
-                    val row = RecommendationRules.arrange(bySeed.getValue(seed).filter { it.title.key !in taken }, ROW_ITEMS, if (seed.movie == false) 1.0 else 0.0)
-                    if (row.size < MIN_ROW) continue
-                    taken += row.map { it.title.key }
-                    rows += RecommendationRow(seed.name, row.map { recommendation(it).copy(because = seed.name) })
-                    break
-                }
-            }
-            return rows
-        }
-
-        /** What is worth keeping: titles still in the library, and the lists used last */
-        private fun remembered(opinions: List<Opinion>): CatalogMemory {
-            val names = opinions.map { it.key }.toSet()
-            val kept = lists.entries.sortedByDescending { it.value.at }.take(MAX_LISTS).associate { it.key to it.value }
-            val used = kept.values.flatMap { it.keys }.toSet()
-            return CatalogMemory(
-                found.filterKeys { it in names }, titles.filterKeys { it in used }, kept, english.filterKeys { it in used }, ages.filterKeys { it in used },
-            )
+            return coroutineScope { wanted.map { async { session.discover(it) } }.awaitAll() }
         }
     }
 
-    /** So that "not on TMDB" can be told from no answer */
-    private class Lookup(val title: CatalogTitle?)
-
     companion object {
-        const val PARALLEL = 4
         const val ITEMS = 40
         const val SEEDS = 36
         const val DISLIKES = 6
-        const val MORE_LOOKUPS = 20
+        private const val MORE_LOOKUPS = 20
+        private const val MORE_OWN_LOOKUPS = 60
         /** Lists of best rated titles, and how far to go into one until there is enough new in it */
         private const val LISTS = 8
         private const val MAX_PAGES = 3
@@ -269,27 +163,24 @@ class RecommendationEngine(
         private const val SURE = 0.9
         private const val GENRES = 4
         /** Titles checked before choosing, more than are shown so there is something to choose from */
-        private const val CHECKED = 60
+        private const val CHECKED = 90
         /** The same for names, where only the few that are not in English are a request */
-        private const val CHECKED_NAMES = 240
-        private const val ROW_ITEMS = 15
-        private const val MIN_ROW = 6
-        private const val MAX_LISTS = 300
-        private const val LIST_AGE_MS = 21L * 24 * 60 * 60 * 1000
+        private const val CHECKED_NAMES = 300
+        private const val SHORT_MINUTES = 95
 
         val MOVIE_GENRES = setOf(28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 10770, 53, 10752, 37)
         val SHOW_GENRES = setOf(10759, 16, 35, 80, 99, 18, 10751, 10762, 9648, 10763, 10764, 10765, 10766, 10767, 10768, 37)
 
-        /** Which of the [results] of a search the user means, null when none clearly is */
-        internal fun pickFound(results: List<CatalogTitle>, opinion: Opinion, translated: Boolean): CatalogTitle? {
-            opinion.tmdbId?.let { id -> results.firstOrNull { it.title.id == id && (opinion.movie == null || it.title.movie == opinion.movie) }?.let { return it } }
-            val candidates = results.map { TitleCandidate(it.title.id, it.title.movie, it.names, it.title.year) }
-            TitleMatch.pick(candidates, opinion.name, opinion.year)?.let { match ->
-                return results.first { it.title.id == match.id && it.title.movie == match.movie }
-            }
-            // TMDB also searches names it does not show, like the English one of a French movie. The year says if that is it
-            val first = results.firstOrNull() ?: return null
-            return first.takeIf { if (opinion.year == null) translated else first.title.year != null && TitleMatch.yearFits(opinion.year, first.title.year) }
+        /** Some more titles each time, until the genres and names of the whole library are known. What was watched here comes first */
+        fun moreToLearn(opinions: List<Opinion>, session: CatalogSession, already: List<Opinion>): List<Opinion> {
+            val left = opinions.filter { !session.isLookedUp(it) } - already.toSet()
+            return left.filter { it.own }.sortedByDescending { it.at ?: 0 }.take(MORE_OWN_LOOKUPS) +
+                left.filter { !it.own }.sortedByDescending { abs(it.value) }.take(MORE_LOOKUPS)
+        }
+
+        fun learned(library: TasteLibrary, profile: Profile, opinions: List<Opinion>, session: CatalogSession, showShare: Double): ProfileTaste {
+            val rated = opinions.mapNotNull { opinion -> session.found(opinion)?.let { opinion to it } }
+            return ProfileTaste(opinions, rated, KnownLibrary(library, rated.map { it.second }), showShare, profile.likedLanguages)
         }
     }
 }

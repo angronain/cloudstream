@@ -1,19 +1,16 @@
 package com.lagradost.cloudstream4.desktop.ui
 
-import com.fasterxml.jackson.module.kotlin.readValue
-import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.CatalogMemory
 import com.lagradost.cloudstream4.desktop.data.I18n
-import com.lagradost.cloudstream4.desktop.data.KnownLibrary
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.Recommendation
+import com.lagradost.cloudstream4.desktop.data.RecommendationCache
 import com.lagradost.cloudstream4.desktop.data.RecommendationEngine
-import com.lagradost.cloudstream4.desktop.data.RecommendationRow
-import com.lagradost.cloudstream4.desktop.data.RecommendationRules
+import com.lagradost.cloudstream4.desktop.data.RecommendationFeed
 import com.lagradost.cloudstream4.desktop.data.TasteLibrary
 import com.lagradost.cloudstream4.desktop.data.TmdbCatalog
 import com.lagradost.cloudstream4.desktop.data.TmdbTitle
@@ -21,6 +18,7 @@ import com.lagradost.cloudstream4.desktop.data.WatchHabits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -29,210 +27,193 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.LocalDate
-
-/** What Home shows for the profile [profileId]. Home compares it with the active one, so a list is never shown to someone else */
-data class RecommendationFeed(
-    val profileId: String,
-    val items: List<Recommendation> = emptyList(),
-    val rows: List<RecommendationRow> = emptyList(),
-)
-
-/** The saved list of one profile. Older files only have [items], without genres */
-data class RecommendationCache(
-    val version: Int = 0,
-    /** Hash of the library and preferences it was made from */
-    val made: Int = 0,
-    val language: String = "",
-    /** The day it was made, as days since 1970 */
-    val day: Long = 0,
-    val items: List<Recommendation> = emptyList(),
-    val rows: List<RecommendationRow> = emptyList(),
-    val memory: CatalogMemory = CatalogMemory(),
-    /** Requests the last list took, to keep an eye on them */
-    val calls: Int = 0,
-) {
-    fun isDue(made: Int, language: String, day: Long): Boolean = version != VERSION || made != this.made || language != this.language || day != this.day
-
-    /** What of it can be shown to [profile] now: its preferences or library can have changed since */
-    fun feed(profile: Profile, library: TasteLibrary): RecommendationFeed {
-        val strict = profile.maxAge != null || profile.hiddenGenres.isNotEmpty()
-        if (version != VERSION && strict) return RecommendationFeed(profile.id)
-        val known = KnownLibrary(library)
-        fun fits(item: Recommendation) = RecommendationRules.ageFits(profile.maxAge, item.age) &&
-            RecommendationRules.genresFit(profile.hiddenGenres, item.genres) && !known.has(item.title)
-        return RecommendationFeed(
-            profile.id, items.filter(::fits), rows.map { it.copy(items = it.items.filter(::fits)) }.filter { it.items.isNotEmpty() },
-        )
-    }
-
-    companion object {
-        const val VERSION = 2
-    }
-}
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Suggests titles like the ones the active profile rated well, liked or watched, from TMDB's recommendations.
- * Ratings imported from Letterboxd or Trakt count too, that is what they are imported for.
+ * Suggests titles like the ones the active profile watched, liked or rated well, from TMDB. The lists are made in the background: soon
+ * after the taste changed, once a day, and again later when TMDB could not be reached.
  */
 object Recommendations {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * The youngest age a title is for, null when it is not known. Titles are asked for only when the profile has an age limit,
-     * and one without a known age is then left out. Set before the first list is made.
-     */
+    /** The youngest age a title is for, null when that is not known. Only asked for profiles with an age limit */
     @Volatile
     var ageOf: suspend (TmdbTitle) -> Int? = { null }
 
-    private val lock = Any()
-    private var cacheOf: String = Profiles.active.value.id
-    private var cache: RecommendationCache = read(cacheFile(cacheOf))
-    private var job: Job? = null
+    internal val engine = RecommendationEngine(TmdbCatalog, ageOf = { ageOf(it) })
 
-    private val _feed = MutableStateFlow(cache.feed(Profiles.active.value, library()))
+    private val lock = Any()
+    private var shownFor: Profile = Profiles.active.value
+    private var cache: RecommendationCache = RecommendationCache.read(file(shownFor.id))
+    private var job: Job? = null
+    private var failures = 0
+    private var failedAt = 0L
+
+    private val _feed = MutableStateFlow(cache.feed(shownFor, library()))
+
+    /** The newest list. Home does not change what is on screen when there is a new one, see [rememberSuggestions] */
     val feed: StateFlow<RecommendationFeed> = _feed.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
+    private val started = AtomicBoolean(false)
+
+    private fun file(profileId: String) = RecommendationCache.file(AppDirs.cacheDir, profileId)
+
+    internal fun library() = TasteLibrary(
+        AppData.ratings.value.values.toList(), AppData.history.value, AppData.importedRatings.value.values.toList(),
+        AppData.bookmarks.value, AppData.watchLists.value, AppData.dismissedRecommendations.value,
+        AppData.episodeChecks.value.mapValues { it.value.count }, WatchHabits.of(Profiles.active.value.id),
+    )
+
     init {
         scope.launch {
             Profiles.active.collectLatest { profile ->
-                val switched = show(profile)
-                if (!switched) return@collectLatest
+                if (!show(profile)) return@collectLatest
                 // Its library may still be loading, and someone looking for their profile passes others
                 delay(SETTLE_MS)
-                refreshIfDue()
+                if (started.get()) refreshIfDue()
             }
         }
         scope.launch { WatchHabits.follow() }
         // What is watched, rated or saved is not suggested any more from that moment. A playback position is no change
         scope.launch {
             val history = AppData.history.map { list -> list.map { it.media.url }.toSet() }.distinctUntilChanged()
-            combine(AppData.ratings, history, AppData.importedRatings, AppData.bookmarks, AppData.dismissedRecommendations) { _, _, _, _, _ -> }.drop(1).collectLatest {
-                delay(300)
-                synchronized(lock) { if (cacheOf == Profiles.active.value.id) _feed.value = cache.feed(Profiles.active.value, library()) }
+            combine(AppData.ratings, history, AppData.importedRatings, AppData.bookmarks, AppData.dismissedRecommendations) { _, _, _, _, _ -> }
+                .drop(1).collectLatest {
+                    delay(300)
+                    synchronized(lock) { if (shownFor.id == Profiles.active.value.id) _feed.value = cache.feed(shownFor, library()) }
+                }
+        }
+    }
+
+    /** Keeps the lists fresh for as long as the app runs */
+    @OptIn(FlowPreview::class)
+    private fun start() {
+        if (!started.compareAndSet(false, true)) return
+        scope.launch {
+            // Several titles rated in a row are one change
+            combine(AppData.ratings, AppData.history, AppData.importedRatings, AppData.bookmarks, AppData.watchLists) { _, _, _, _, _ -> }
+                .conflate().map { library().fingerprint() }.distinctUntilChanged().drop(1).debounce(CHANGED_MS).collect { refreshIfDue() }
+        }
+        scope.launch {
+            // Looks at the clock instead of waiting for a day, which would not count the time the computer sleeps
+            while (true) {
+                delay(LOOK_EVERY_MS)
+                refreshIfDue()
             }
         }
     }
 
-    /** Shows the saved list of [profile], false if it is the one that was already there with the same preferences */
+    /** Shows the saved list of [profile], false if that is what was shown already */
     private fun show(profile: Profile): Boolean = synchronized(lock) {
-        val switched = profile.id != cacheOf
-        if (switched) {
-            job?.cancel()
-            cacheOf = profile.id
-            cache = read(cacheFile(profile.id))
-        }
         val before = shownFor
         shownFor = profile
+        if (profile.id != before.id) {
+            job?.cancel()
+            cache = RecommendationCache.read(file(profile.id))
+            failures = 0
+        }
         _feed.value = cache.feed(profile, library())
-        switched || before.taste() != profile.taste()
-    }
-
-    private var shownFor: Profile = Profiles.active.value
-
-    private fun Profile.taste() = listOf(likedGenres.sorted(), hiddenGenres.sorted(), maxAge)
-
-    internal fun cacheFile(profileId: String): File = File(
-        AppDirs.cacheDir,
-        if (profileId == Profile.MAIN) "recommendations.json" else "recommendations-${profileId.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json",
-    )
-
-    internal fun read(file: File): RecommendationCache =
-        if (!file.exists()) RecommendationCache()
-        else runCatching { mapper.readValue<RecommendationCache>(file) }.onFailure { logError(it) }.getOrDefault(RecommendationCache())
-
-    private fun write(file: File, cache: RecommendationCache) {
-        runCatching {
-            val temp = File(file.path + ".tmp")
-            mapper.writeValue(temp, cache)
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }.onFailure { logError(it) }
+        profile.id != before.id || RecommendationCache.preferences(before) != RecommendationCache.preferences(profile)
     }
 
     /** Deletes what is saved for a profile that was removed */
     fun forget(profileId: String) {
-        cacheFile(profileId).delete()
+        file(profileId).delete()
         WatchHabits.forget(profileId)
     }
 
-    private fun library() = TasteLibrary(
-        AppData.ratings.value.values.toList(), AppData.history.value, AppData.importedRatings.value.values.toList(),
-        AppData.bookmarks.value, AppData.watchLists.value, AppData.dismissedRecommendations.value,
-        AppData.episodeChecks.value.mapValues { it.value.count }, WatchHabits.of(Profiles.active.value.id),
-    )
-
-    private fun made(profile: Profile, library: TasteLibrary) = listOf(library.fingerprint(), profile.taste()).hashCode()
-
     private fun today() = LocalDate.now().toEpochDay()
 
-    /** Makes a new list if what the profile rated or prefers changed, the language changed or another day began */
+    /** After a failure, longer each time up to a quarter of an hour. Without internet it is four requests that end at once */
+    internal fun waitsAfter(failures: Int): Long = if (failures == 0) 0 else minOf(60_000L shl minOf(failures - 1, 10), 15 * 60_000L)
+
+    /** Makes a new list if the taste, the preferences or the language changed or another day began */
     fun refreshIfDue() {
+        start()
         if (!AppData.settings.value.recommendations) return
         val profile = Profiles.active.value
-        val due = synchronized(lock) { cacheOf != profile.id || cache.isDue(made(profile, library()), I18n.current, today()) }
+        val library = library()
+        val due = synchronized(lock) {
+            System.currentTimeMillis() - failedAt !in 0 until waitsAfter(failures) &&
+                (shownFor.id != profile.id || cache.isDue(library.fingerprint(), RecommendationCache.preferences(profile), I18n.current, today()))
+        }
         if (due) refresh()
     }
 
-    fun refresh() {
+    /** Makes a new list now, [another] one when the user asks and nothing changed */
+    fun refresh(another: Boolean = false) {
         synchronized(lock) {
             if (job?.isActive == true) return
             _loading.value = true
             job = scope.launch {
                 try {
                     // Once more if something was rated in the meantime, or the library of the profile only now came in
-                    if (!build()) build()
+                    if (!build(another)) build(false)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
                     logError(t)
+                    failed()
                 }
             }.also { started -> started.invokeOnCompletion { synchronized(lock) { if (job === started) _loading.value = false } } }
         }
     }
 
+    private fun failed() = synchronized(lock) {
+        failures++
+        failedAt = System.currentTimeMillis()
+    }
+
     /** False if the library changed while the list was made */
-    private suspend fun build(): Boolean {
+    private suspend fun build(another: Boolean): Boolean {
         val profile = Profiles.active.value
         val library = library()
-        val made = made(profile, library)
         val language = I18n.current
-        val saved = synchronized(lock) { cache.takeIf { cacheOf == profile.id && it.version == RecommendationCache.VERSION && it.language == language } }
-        val result = RecommendationEngine(TmdbCatalog, ageOf = { ageOf(it) }).build(library, profile, saved?.memory ?: CatalogMemory(), System.currentTimeMillis(), today())
+        val today = LocalDate.now()
+        val saved = synchronized(lock) { cache.takeIf { shownFor.id == profile.id && it.version == RecommendationCache.VERSION } }
+        val turn = (saved?.turn ?: 0) + if (another) 1 else 0
+        // TMDB answers in the language of the app
+        val memory = saved?.memory?.takeIf { saved.language == language } ?: CatalogMemory()
+        val result = engine.build(library, profile, memory, System.currentTimeMillis(), today, turn)
         synchronized(lock) {
-            // Another profile is in use by now, what was found belongs to neither if its library came in halfway
-            if (Profiles.active.value.id != profile.id || cacheOf != profile.id) return true
-            val latest = library()
-            val changed = made(Profiles.active.value, latest) != made
-            // Without internet the last list is still better than none
-            val offline = result.failed > result.calls / 2
-            // With requests that failed the next start tries again
-            val day = if (result.failed > 0) 0 else today()
-            cache = if (offline) cache.copy(memory = saved?.memory ?: cache.memory) else RecommendationCache(
-                RecommendationCache.VERSION, made, language, day, result.items, result.rows, result.memory, result.calls,
+            // Another profile is in use by now
+            if (Profiles.active.value.id != profile.id || shownFor.id != profile.id) return true
+            val preferences = RecommendationCache.preferences(profile)
+            if (!cache.isReplacedBy(result, preferences)) {
+                failed()
+                return true
+            }
+            failures = 0
+            cache = RecommendationCache(
+                RecommendationCache.VERSION, library.fingerprint(), preferences, language, today.toEpochDay(), turn, result.items, result.rows, result.memory, result.calls,
             )
+            val latest = library()
             _feed.value = cache.feed(Profiles.active.value, latest)
-            if (!offline) write(cacheFile(profile.id), cache)
-            return !changed
+            cache.write(file(profile.id))
+            return latest.fingerprint() == library.fingerprint() && RecommendationCache.preferences(Profiles.active.value) == preferences
         }
     }
+
+    /** What TMDB answered so far for [profile], to use in the wish search */
+    internal fun memory(profile: Profile): CatalogMemory =
+        synchronized(lock) { cache.takeIf { shownFor.id == profile.id && it.version == RecommendationCache.VERSION && it.language == I18n.current }?.memory } ?: CatalogMemory()
 
     fun dismiss(item: Recommendation) {
         AppData.dismissRecommendation(item.title.key)
-        _feed.value = _feed.value.let { feed ->
-            fun List<Recommendation>.without() = filterNot { it.title.key == item.title.key }
-            feed.copy(items = feed.items.without(), rows = feed.rows.map { it.copy(items = it.items.without()) }.filter { it.items.isNotEmpty() })
-        }
+        _feed.value = _feed.value.filter { it.title.key != item.title.key }
     }
 
     private const val SETTLE_MS = 1_500L
+    private const val CHANGED_MS = 20_000L
+    private const val LOOK_EVERY_MS = 60_000L
 }

@@ -38,10 +38,22 @@ data class Discovery(
     val maxAge: Int? = null,
     val best: Boolean = false,
     val page: Int = 1,
+    /** Only movies of at most this many minutes */
+    val maxMinutes: Int? = null,
 ) {
     val key: String
-        get() = listOf("discover", movie, genres.sorted().joinToString("-"), language ?: "", withoutGenres.sorted().joinToString("-"), maxAge ?: "", best, page)
-            .joinToString(":")
+        get() = listOf(
+            "discover", movie, genres.sorted().joinToString("-"), language ?: "", withoutGenres.sorted().joinToString("-"), maxAge ?: "", best, page, maxMinutes ?: "",
+        ).joinToString(":")
+
+    /** How many votes a title needs. TMDB is mostly used in English: 100 votes are many for a Chinese movie, and 15 for a Chinese show */
+    val leastVotes: Int
+        get() = when (language) {
+            null, "en" -> if (movie) (if (best) 1000 else 400) else (if (best) 300 else 150)
+            "ja", "ko" -> if (movie) (if (best) 100 else 40) else (if (best) 60 else 30)
+            "fr", "es", "it", "de" -> if (movie) (if (best) 200 else 80) else (if (best) 30 else 15)
+            else -> if (movie) (if (best) 60 else 25) else (if (best) 12 else 8)
+        }
 }
 
 /** TMDB as the recommendations need it, so they can be tested without the network. Every function is one request, a failed one throws */
@@ -53,6 +65,9 @@ interface Catalog {
     suspend fun recommendations(title: TmdbTitle): List<CatalogTitle>
 
     suspend fun discover(discovery: Discovery): List<CatalogTitle>
+
+    /** Other names of [title], like its romanised one */
+    suspend fun otherNames(title: CatalogTitle): List<String>
 
     /** The English name of [title], for when the app is in another language */
     suspend fun englishName(title: TmdbTitle): String?
@@ -127,19 +142,24 @@ object TmdbCatalog : Catalog {
     /** The age only narrows it down here, and only for movies, each title is still checked */
     internal fun discoverParams(discovery: Discovery): Map<String, String> = buildMap {
         put("sort_by", if (discovery.best) "vote_average.desc" else "popularity.desc")
-        // Few people vote on titles in other languages. The best rated ones need more votes to mean something
-        val votes = if (discovery.movie) (if (discovery.best) 1000 else 400) else (if (discovery.best) 300 else 150)
-        put("vote_count.gte", "${if (discovery.language != null && discovery.language != "en") votes / 4 else votes}")
+        put("vote_count.gte", "${discovery.leastVotes}")
         put("include_adult", "false")
         if (discovery.page > 1) put("page", "${discovery.page}")
         if (discovery.genres.isNotEmpty()) put("with_genres", discovery.genres.sorted().joinToString(","))
         discovery.language?.let { put("with_original_language", it) }
+        discovery.maxMinutes?.let {
+            put("with_runtime.lte", "$it")
+            // Not the shorts of ten minutes
+            put("with_runtime.gte", "60")
+        }
         if (discovery.withoutGenres.isNotEmpty()) put("without_genres", discovery.withoutGenres.sorted().joinToString(","))
         if (discovery.maxAge != null && discovery.movie && discovery.maxAge < 17) {
             put("certification_country", "US")
             put("certification.lte", if (discovery.maxAge < 8) "G" else if (discovery.maxAge < 13) "PG" else "PG-13")
         }
     }
+
+    override suspend fun otherNames(title: CatalogTitle): List<String> = Tmdb.otherNames(TitleCandidate(title.title.id, title.title.movie, title.names))
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class Named(val title: String? = null, val name: String? = null)

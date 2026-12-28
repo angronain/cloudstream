@@ -21,14 +21,14 @@ data class ScoreWeights(
     /** How much less the last title TMDB lists counts than the first */
     val rank: Double = 0.5,
     /** How much each further seed that leads to the same title adds, compared to the one before it */
-    val more: Double = 0.9,
+    val more: Double = 0.8,
     val dislikes: Double = 1.0,
     /** How much what the user thinks of similar titles counts next to what TMDB recommends */
-    val fit: Double = 1.5,
-    val genre: Double = 0.6,
-    val quality: Double = 0.2,
+    val fit: Double = 3.0,
+    val genre: Double = 0.5,
+    val quality: Double = 0.35,
     /** Against the titles that are recommended next to everything */
-    val popularity: Double = 0.1,
+    val popularity: Double = 0.05,
     /** How much of the score changes from one day to the next */
     val rotation: Double = 0.15,
 )
@@ -79,7 +79,7 @@ object RecommendationRules {
     }
 
     /** The titles that get a new draw today, a fifth of them each day, so most of what was asked from TMDB can be used again */
-    private fun draw(key: String, day: Long): Double = chance("$key@${(day + (chance(key) * 5).toInt()) / 5}")
+    internal fun draw(key: String, day: Long): Double = chance("$key@${(day + (chance(key) * 5).toInt()) / 5}")
 
     /** [count] of [opinions] by chance, the stronger ones more often */
     private fun sample(opinions: List<Opinion>, count: Int, day: Long): List<Opinion> =
@@ -189,7 +189,10 @@ object RecommendationRules {
     // Scores
 
     /** Out of 10. A few votes are not worth much, so a title without many is taken to be about average */
-    fun rating(title: CatalogTitle): Double = (title.rating * title.votes + 6.3 * 200) / (title.votes + 200)
+    fun rating(title: CatalogTitle): Double {
+        val usual = if (title.language == "en") 200 else 60
+        return (title.rating * title.votes + 6.3 * usual) / (title.votes + usual)
+    }
 
     /** What a title is worth on its own, 1 for an average one */
     fun ownWorth(title: CatalogTitle, genreTaste: Map<Int, Double>, likedGenres: Set<Int>, weights: ScoreWeights = ScoreWeights()): Double {
@@ -199,7 +202,7 @@ object RecommendationRules {
         return (1 + weights.genre * taste * 2).coerceIn(0.3, 1.8) *
             (1 + weights.quality * (rating(title) - 6.3)).coerceIn(0.4, 1.6) *
             // What nobody knows is rarely worth suggesting, and what everybody knows needs no suggestion
-            (title.votes + 10.0) / (title.votes + if (title.language == "en") 200.0 else 80.0) *
+            (title.votes + 10.0) / (title.votes + if (title.language == "en") 200.0 else 30.0) *
             (1 + title.votes / 5000.0).pow(-weights.popularity) * wanted
     }
 
@@ -214,6 +217,7 @@ object RecommendationRules {
         likedGenres: Set<Int>,
         day: Long,
         weights: ScoreWeights = ScoreWeights(),
+        likedLanguages: Set<String> = emptySet(),
         accept: (CatalogTitle) -> Boolean,
     ): List<Candidate> {
         val titles = LinkedHashMap<String, CatalogTitle>()
@@ -231,12 +235,16 @@ object RecommendationRules {
             val best = good.sortedByDescending { it.second }
             var share = 1.0
             val sum = best.sumOf { (_, points) -> (points * share).also { share *= weights.more } } +
-                weights.dislikes * bad.sumOf { it.second } + weights.fit * neighbours.fit(title)
+                weights.dislikes * bad.sumOf { it.second } + weights.fit * neighbours.fit(title) +
+                // A chosen language is a reason of its own, there can be nothing like it in the library yet
+                if (title.language in likedLanguages) CHOSEN else 0.0
             if (sum <= 0) return@mapNotNull null
             val reasons = best.ifEmpty { listOfNotNull(neighbours.closest(title)?.let { it to sum }) }
             Candidate(title, sum * ownWorth(title, genreTaste, likedGenres, weights) * dailyChange(title, day, weights), reasons)
         }.sortedByDescending { it.score }
     }
+
+    private const val CHOSEN = 0.3
 
     /** The same titles are not always first, each moves up or down a little every day */
     fun dailyChange(title: CatalogTitle, day: Long, weights: ScoreWeights = ScoreWeights()): Double =
@@ -262,16 +270,30 @@ object RecommendationRules {
     }
 
     const val PER_SERIES = 2
+    /** How much more a title counts for each one its language is behind */
+    private const val LANGUAGE_PULL = 2.0
 
     /**
      * [count] of [candidates], the best first but never many alike: a title counts less for each one already picked that has the same
      * genres or came from the same seed. [showShare] of them are shows and [personalShare] found by taste, spread over the whole list.
+     * [languages] get about their part when there are titles for it, a much better one in another language can still come first.
      */
-    fun arrange(candidates: List<Candidate>, count: Int, showShare: Double, personalShare: Double = 1.0): List<Candidate> {
+    fun arrange(
+        candidates: List<Candidate>, count: Int, showShare: Double, personalShare: Double = 1.0, languages: Map<String, Double> = emptyMap(),
+    ): List<Candidate> {
         val left = LinkedHashSet(candidates)
         val picked = ArrayList<Candidate>()
         val fromSeed = HashMap<String, Int>()
         val ofGenre = HashMap<Int, Int>()
+        val ofLanguage = HashMap<String, Int>()
+        fun language(candidate: Candidate) = candidate.title.language?.takeIf(languages::containsKey) ?: Taste.OTHER
+        // How far a language is behind its part, in titles
+        fun inPlace(candidate: Candidate): Double {
+            if (languages.isEmpty()) return 1.0
+            val language = language(candidate)
+            val behind = (languages[language] ?: 0.0) * (picked.size + 1) - (ofLanguage[language] ?: 0)
+            return LANGUAGE_PULL.pow(behind.coerceIn(-4.0, 4.0))
+        }
         var shows = 0
         var personal = 0
         while (picked.size < count && left.isNotEmpty()) {
@@ -282,13 +304,14 @@ object RecommendationRules {
                 val repeated = candidate.seeds.firstOrNull()?.let { fromSeed[it.first.key] } ?: 0
                 val genres = movieGenres(candidate.title.genres)
                 val crowd = if (genres.isEmpty() || picked.isEmpty()) 0.0 else genres.sumOf { ofGenre[it] ?: 0 }.toDouble() / genres.size / picked.size
-                candidate.score * 0.8.pow(repeated) * (1 - 0.5 * crowd)
+                candidate.score * 0.8.pow(repeated) * (1 - 0.5 * crowd) * inPlace(candidate)
             }
             left -= best
             if (picked.count { sameSeries(it.title.title.name, best.title.title.name) } >= PER_SERIES) continue
             picked += best
             if (!best.title.title.movie) shows++
             if (best.personal) personal++
+            ofLanguage.merge(language(best), 1, Int::plus)
             best.seeds.firstOrNull()?.let { fromSeed.merge(it.first.key, 1, Int::plus) }
             movieGenres(best.title.genres).forEach { ofGenre.merge(it, 1, Int::plus) }
         }
