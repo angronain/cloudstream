@@ -247,6 +247,11 @@ fun SettingsScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SwitchRow(
+                tr("Load faster with several connections"),
+                tr("Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help."),
+                settings.severalConnections,
+            ) { on -> AppData.updateSettings { it.copy(severalConnections = on) } }
+            SwitchRow(
                 tr("Skip intros automatically"),
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
                 settings.autoSkipIntros,
@@ -332,6 +337,8 @@ fun SettingsScreen() {
                 }
             }
         }
+
+        Section(tr("Privacy")) { PrivacySettings() }
 
         Section(tr("Library")) {
             val checking by NewEpisodes.checking.collectAsState()

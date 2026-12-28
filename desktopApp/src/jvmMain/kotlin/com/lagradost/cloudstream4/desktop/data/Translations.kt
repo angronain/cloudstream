@@ -549,6 +549,19 @@ object Translations {
         "This source cannot be sent to a TV, try another one" to "Cette source ne peut pas être envoyée à une TV, essayez-en une autre",
         "{0} could not reach this computer. Check that a firewall does not block CloudStream." to "{0} n'a pas pu joindre cet ordinateur. Vérifiez qu'un pare-feu ne bloque pas CloudStream.",
         "{0} cannot play this video, its picture or sound format may not be supported. It plays here instead." to "{0} ne peut pas lire cette vidéo, son format d'image ou de son n'est peut-être pas pris en charge. La lecture continue ici.",
+        "Load faster with several connections" to "Charger plus vite avec plusieurs connexions",
+        "Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help." to "Certains sites limitent la vitesse de chaque connexion. Les vidéos et les téléchargements en utilisent alors jusqu'à six à la fois, et seulement autant que cela aide vraiment.",
+        "Privacy" to "Confidentialité",
+        "Only stream with a VPN on" to "Lire seulement avec un VPN actif",
+        "Videos and downloads wait while the internet is not reached through a VPN, and go on once it is. Searching and extensions still work without one." to "Les vidéos et les téléchargements attendent tant qu'Internet ne passe pas par un VPN, et reprennent ensuite. La recherche et les extensions fonctionnent toujours sans VPN.",
+        "No VPN is on" to "Aucun VPN n'est actif",
+        "The video waits and goes on by itself once a VPN is on, as set in Settings." to "La vidéo attend et reprend d'elle-même dès qu'un VPN est actif, comme choisi dans les réglages.",
+        "Play without a VPN" to "Lire sans VPN",
+        "Downloads wait until a VPN is on, as set in Settings." to "Les téléchargements attendent qu'un VPN soit actif, comme choisi dans les réglages.",
+        "Download without a VPN" to "Télécharger sans VPN",
+        "Clear cookies" to "Effacer les cookies",
+        "Cookies cleared" to "Cookies effacés",
+        "Each extension only sees the cookies of its own web pages, and they are gone when CloudStream closes. This clears all of them now. Accounts that extensions keep in their own settings stay." to "Chaque extension ne voit que les cookies de ses propres pages web, et ils disparaissent à la fermeture de CloudStream. Ceci les efface tous maintenant. Les comptes que les extensions gardent dans leurs propres réglages restent.",
     )
 
     private val chinese = mapOf(
@@ -1095,6 +1108,19 @@ object Translations {
         "This source cannot be sent to a TV, try another one" to "此来源无法投放到电视，请尝试其他来源",
         "{0} could not reach this computer. Check that a firewall does not block CloudStream." to "{0} 无法访问此电脑。请检查防火墙是否阻止了 CloudStream。",
         "{0} cannot play this video, its picture or sound format may not be supported. It plays here instead." to "{0} 无法播放此视频，可能不支持其画面或声音格式。视频将在此处播放。",
+        "Load faster with several connections" to "使用多个连接加快加载",
+        "Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help." to "有些网站会限制每个连接的速度。视频和下载这时最多同时使用六个连接，并且只使用真正有帮助的数量。",
+        "Privacy" to "隐私",
+        "Only stream with a VPN on" to "仅在 VPN 开启时播放",
+        "Videos and downloads wait while the internet is not reached through a VPN, and go on once it is. Searching and extensions still work without one." to "当网络未经过 VPN 时，视频和下载会等待，VPN 开启后继续。搜索和扩展在没有 VPN 时仍可使用。",
+        "No VPN is on" to "没有开启 VPN",
+        "The video waits and goes on by itself once a VPN is on, as set in Settings." to "按照设置，视频会等待，VPN 开启后自动继续。",
+        "Play without a VPN" to "不使用 VPN 播放",
+        "Downloads wait until a VPN is on, as set in Settings." to "按照设置，下载会等到 VPN 开启。",
+        "Download without a VPN" to "不使用 VPN 下载",
+        "Clear cookies" to "清除 Cookie",
+        "Cookies cleared" to "Cookie 已清除",
+        "Each extension only sees the cookies of its own web pages, and they are gone when CloudStream closes. This clears all of them now. Accounts that extensions keep in their own settings stay." to "每个扩展只能看到自己网页的 Cookie，并且 CloudStream 关闭后它们就会消失。此操作会立即清除全部 Cookie。扩展保存在自己设置中的账号会保留。",
     )
 
     val byLanguage: Map<String, Map<String, String>> = mapOf("fr" to french, "zh" to chinese)

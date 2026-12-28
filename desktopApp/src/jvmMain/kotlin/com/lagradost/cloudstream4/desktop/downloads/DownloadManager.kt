@@ -18,6 +18,13 @@ import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.SavedSource
 import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.net.ConnectionBudget
+import com.lagradost.cloudstream4.desktop.net.StreamClients
+import com.lagradost.cloudstream4.desktop.net.Use
+import com.lagradost.cloudstream4.desktop.net.VpnGuard
+import com.lagradost.cloudstream4.desktop.net.VpnOffException
+import com.lagradost.cloudstream4.desktop.net.connections
+import com.lagradost.cloudstream4.desktop.net.finish
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
 import com.lagradost.cloudstream4.desktop.ui.Playable
@@ -29,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +119,10 @@ object DownloadManager {
     private val _notice = MutableStateFlow<String?>(null)
     /** Why downloads stopped or were not queued, until the next one starts */
     val notice: StateFlow<String?> = _notice.asStateFlow()
+
+    private val _waitsForVpn = MutableStateFlow(false)
+    /** Downloads are held back until a VPN is on, as the user set it */
+    val waitsForVpn: StateFlow<Boolean> = _waitsForVpn.asStateFlow()
 
     val defaultDirectory: File
         get() = File(System.getProperty("user.home"), "Downloads/CloudStream")
@@ -293,13 +305,17 @@ object DownloadManager {
             job.join()
             if (_downloads.value.any { it.basePath == item.basePath }) return@launch
             deleteFiles(item)
-            videoExtensions.forEach { File("${item.basePath}.$it.part").delete() }
+            videoExtensions.map { File("${item.basePath}.$it") }.forEach {
+                PartsFile.partOf(it).delete()
+                PartsFile.delete(it)
+            }
         }
     }
 
     private fun deleteFiles(item: DownloadItem) {
         item.file.delete()
-        File(item.filePath + ".part").delete()
+        PartsFile.partOf(item.file).delete()
+        PartsFile.delete(item.file)
         item.subtitlePaths.forEach { File(it).delete() }
         item.file.parentFile?.takeIf { it.listFiles()?.isEmpty() == true }?.delete()
     }
@@ -403,6 +419,8 @@ object DownloadManager {
         // Not if it was paused this very moment
         update(id) { if (it.status == DownloadStatus.Queued) it.copy(status = DownloadStatus.Downloading) else it }
         val item = forEpisode(id) ?: return
+        // Links may have run out by the time the VPN is on
+        awaitVpn()
         val (found, subtitles) = if (preferred != null) listOf(preferred) to emptyList() else loadLinks(item)
         if (found.isEmpty()) throw IllegalStateException(tr("No downloadable links found"))
         val expected = expectedLength(item)
@@ -429,6 +447,17 @@ object DownloadManager {
         throw lastError ?: IllegalStateException("Download failed")
     }
 
+    /** Waits until downloads may run if they are only to with a VPN on */
+    private suspend fun awaitVpn() {
+        if (!VpnGuard.blocks(Use.Download)) return
+        _waitsForVpn.value = true
+        try {
+            VpnGuard.awaitAllowed(Use.Download)
+        } finally {
+            _waitsForVpn.value = false
+        }
+    }
+
     private fun headersFor(link: ExtractorLink): Map<String, String> = buildMap {
         put("User-Agent", USER_AGENT)
         if (link.referer.isNotBlank()) put("Referer", link.referer)
@@ -446,7 +475,10 @@ object DownloadManager {
     private suspend fun begin(id: String, link: ExtractorLink, target: File, bytes: Long = 0, segments: Int = 0) {
         coroutineContext.ensureActive()
         val old = forEpisode(id)?.filePath
-        if (old != null && old != target.path) File("$old.part").delete()
+        if (old != null && old != target.path) {
+            File("$old.part").delete()
+            PartsFile.delete(File(old))
+        }
         update(id, persist = true) {
             it.copy(
                 filePath = target.path, downloadedBytes = 0, totalBytes = bytes, segmentsDone = 0, segmentsTotal = segments,
@@ -478,15 +510,18 @@ object DownloadManager {
         var failed = 0
         var drops = 0
         while (true) {
-            val before = part.length()
+            val before = PartsFile.bytesOf(target)
             try {
+                awaitVpn()
                 if (fetch(id, link, target, part)) break
             } catch (e: IOException) {
                 coroutineContext.ensureActive()
+                if (e is VpnOffException && VpnGuard.blocks(Use.Download)) continue
+                val have = PartsFile.bytesOf(target)
                 // A connection that drops is picked up where it was, as long as the download gets anywhere
-                failed = if (part.length() > before) 1 else failed + 1
+                failed = if (have > before) 1 else failed + 1
                 val item = forEpisode(id)
-                val goesOn = item != null && item.totalBytes > 0 && part.length() > 0 && item.goesOnWith(link, target)
+                val goesOn = item != null && item.totalBytes > 0 && have > 0 && item.goesOnWith(link, target)
                 if (!goesOn || failed > RECONNECTS || ++drops > MOST_DROPS) throw e
                 delay(reconnectDelayMs * failed)
             }
@@ -496,68 +531,137 @@ object DownloadManager {
     }
 
     /** Downloads the rest of [part]. False when it turned out to be another file's and was deleted, to start over. */
-    private suspend fun fetch(id: String, link: ExtractorLink, target: File, part: File): Boolean {
+    private suspend fun fetch(id: String, link: ExtractorLink, target: File, part: File): Boolean =
+        connections.transfer(link.url, Use.Download).use { transfer ->
+            // The host only takes one connection at the moment and what is watched has it
+            while (transfer.allowed == 0) delay(1_000)
+            fetch(id, link, target, part, transfer)
+        }
+
+    private suspend fun fetch(id: String, link: ExtractorLink, target: File, part: File, transfer: ConnectionBudget.Transfer): Boolean {
         val item = forEpisode(id) ?: throw CancellationException("deleted")
         val known = item.totalBytes
-        val offset = part.length().takeIf { item.goesOnWith(link, target) && known > 0 && it in 1..known } ?: 0L
-        // The app closed right before the file got its name
-        if (offset > 0 && offset == known) return true
-        val request = Request.Builder().url(link.url).apply {
-            headersFor(link).forEach { (k, v) -> header(k, v) }
-            if (offset > 0) header("Range", "bytes=$offset-")
-        }.build()
-
-        app.baseClient.newCall(request).execute().use { response ->
-            val resumed = offset > 0 && response.code == 206
-            if (offset > 0) {
-                // "bytes 100-199/200", the same size is what tells it is the same file
-                val range = response.header("Content-Range").orEmpty().substringAfter("bytes ")
-                val from = range.substringBefore('-').toLongOrNull() ?: offset
-                val size = range.substringAfter('/', "").toLongOrNull() ?: (offset + response.body.contentLength())
-                if (response.code == 416 || resumed && (from != offset || size != known)) {
-                    part.delete()
-                    return false
-                }
+        var parts = if (item.goesOnWith(link, target) && known > 0) PartsFile.open(target, known) else null
+        try {
+            val offset = when {
+                parts != null -> parts.gaps.firstOrNull()?.first ?: return true
+                else -> part.length().takeIf { item.goesOnWith(link, target) && known > 0 && it in 1..known } ?: 0L
             }
-            if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
-            val length = response.body.contentLength().coerceAtLeast(0)
-            needSpace(coming = length)
-            if (!resumed) begin(id, link, target, bytes = length)
-            val total = if (resumed) known else length
-            var written = if (resumed) offset else 0L
-            update(id) { it.copy(downloadedBytes = written) }
+            // The app closed right before the file got its name
+            if (offset > 0 && offset == known) return true
+            val goesOn = parts != null || offset > 0
+            val request = Request.Builder().url(link.url).apply {
+                headersFor(link).forEach { (k, v) -> header(k, v) }
+                if (goesOn) header("Range", "bytes=$offset-")
+            }.build()
 
-            FileOutputStream(part, resumed).use { out ->
-                response.body.byteStream().use { input ->
+            val call = StreamClients.usual(Use.Download).newCall(request)
+            // Only what can be picked up again is hung up on for the player
+            val slot = transfer.first { if ((forEpisode(id)?.totalBytes ?: 0) > 0) call.cancel() }
+            val response = call.execute()
+            var isFinished = false
+            try {
+                transfer.movedTo(response.request.url.toString())
+                val resumed = goesOn && response.code == 206
+                if (goesOn) {
+                    // "bytes 100-199/200", the same size is what tells it is the same file
+                    val range = response.header("Content-Range").orEmpty().substringAfter("bytes ")
+                    val from = range.substringBefore('-').toLongOrNull() ?: offset
+                    val size = range.substringAfter('/', "").toLongOrNull() ?: (offset + response.body.contentLength())
+                    if (response.code == 416 || resumed && (from != offset || size != known)) {
+                        part.delete()
+                        parts?.close()
+                        parts = null
+                        PartsFile.partOf(target).delete()
+                        PartsFile.delete(target)
+                        return false
+                    }
+                }
+                if (!response.isSuccessful) {
+                    // The app's own other connections may have been too many
+                    if (ConnectionBudget.isRefusal(response.code) && transfer.hasCompany) {
+                        transfer.refused("HTTP ${response.code}", ConnectionBudget.retryAfterMs(response))
+                        delay(transfer.quietMs.coerceAtMost(PartsDownload.LONGEST_WAIT_MS))
+                        throw IOException("HTTP ${response.code}")
+                    }
+                    throw IllegalStateException("HTTP ${response.code}")
+                }
+                val length = response.body.contentLength().coerceAtLeast(0)
+                needSpace(coming = parts?.let { known - it.bytes } ?: length)
+                if (!resumed) {
+                    parts?.close()
+                    parts = null
+                    PartsFile.delete(target)
+                    begin(id, link, target, bytes = length)
+                }
+                val total = if (resumed) known else length
+                if (parts == null && AppData.settings.value.severalConnections && total - offset >= PartsDownload.LEAST_BYTES) {
+                    parts = PartsFile.create(target, total, have = if (resumed) offset else 0L)
+                }
+                val shared = parts
+                if (shared != null) {
+                    slot.close()
+                    loadParts(id, shared, PartsDownload(shared, call, response, if (resumed) offset else 0L, transfer, connections, progressOf(id, shared.bytes)))
+                    return true
+                }
+                var written = if (resumed) offset else 0L
+                update(id) { it.copy(downloadedBytes = written) }
+
+                FileOutputStream(part, resumed).use { out ->
+                    val input = response.body.byteStream()
                     val buffer = ByteArray(256 * 1024)
-                    var lastUpdate = 0L
-                    var spaceCheckedAt = written
+                    val progress = progressOf(id, written)
                     while (true) {
                         coroutineContext.ensureActive()
+                        if (VpnGuard.blocks(Use.Download)) throw VpnOffException()
                         val read = input.read(buffer)
                         if (read == -1) break
                         out.write(buffer, 0, read)
                         written += read
-                        if (written - spaceCheckedAt > SPACE_CHECK_BYTES) {
-                            spaceCheckedAt = written
-                            needSpace()
-                        }
-                        val now = System.currentTimeMillis()
-                        if (now - lastUpdate > 300) {
-                            lastUpdate = now
-                            update(id) { it.copy(downloadedBytes = written) }
-                        }
+                        progress(written)
+                        // Just enough that the host does not hang up, until the player has what it needs
+                        if (connections.isStarving) delay(1_000)
                     }
                 }
+                isFinished = true
+                if (written < total) throw IOException("The connection ended early")
+                update(id) { it.copy(downloadedBytes = written, totalBytes = written) }
+            } finally {
+                call.finish(response, isFinished)
             }
-            if (written < total) throw IOException("The connection ended early")
-            update(id) { it.copy(downloadedBytes = written, totalBytes = written) }
+            return true
+        } finally {
+            // Without holes in it, it becomes the usual unfinished file
+            parts?.close()
         }
-        return true
+    }
+
+    private suspend fun loadParts(id: String, parts: PartsFile, download: PartsDownload) {
+        update(id) { it.copy(downloadedBytes = parts.bytes) }
+        download.load()
+        update(id) { it.copy(downloadedBytes = parts.size, totalBytes = parts.size) }
+    }
+
+    /** Shows how much is there and looks after the disk, for a download that had [start] bytes */
+    private fun progressOf(id: String, start: Long): (Long) -> Unit {
+        var lastUpdate = 0L
+        var spaceCheckedAt = start
+        return { bytes ->
+            if (bytes - spaceCheckedAt > SPACE_CHECK_BYTES) {
+                spaceCheckedAt = bytes
+                needSpace()
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastUpdate > 300) {
+                lastUpdate = now
+                update(id) { it.copy(downloadedBytes = bytes) }
+            }
+        }
     }
 
     private suspend fun downloadHls(id: String, link: ExtractorLink, base: String, expected: ExpectedLength): File {
         val headers = headersFor(link)
+        awaitVpn()
         val source = HlsSource.find(link.url, headers, AppData.settings.value.maxQuality)
         // Known before anything is downloaded
         VideoCheck.checkLength(source.durationMs, expected)
@@ -585,23 +689,40 @@ object DownloadManager {
             java.io.RandomAccessFile(part, "rw").use { it.setLength(written) }
         }
         FileOutputStream(part, true).use { out ->
-            for (index in start.coerceAtLeast(1) until data.size) {
-                coroutineContext.ensureActive()
-                if (index % 25 == 0) needSpace()
-                val bytes = segment(data, index, source)
-                out.write(bytes)
-                out.flush()
-                written += bytes.size
-                update(id, persist = index % 25 == 0) { it.copy(segmentsDone = index + 1, downloadedBytes = written) }
+            segmentsAhead(data, source, headers) { ahead ->
+                for (index in start.coerceAtLeast(1) until data.size) {
+                    coroutineContext.ensureActive()
+                    if (index % 25 == 0) needSpace()
+                    awaitVpn()
+                    val bytes = ahead?.take(index)?.let { if (source.initUrl != null) HlsSource.withoutIndex(it) else it } ?: segment(data, index, source)
+                    out.write(bytes)
+                    out.flush()
+                    written += bytes.size
+                    update(id, persist = index % 25 == 0) { it.copy(segmentsDone = index + 1, downloadedBytes = written) }
+                }
             }
         }
         finish(id, part, target, expected, source.durationMs)
         return target
     }
 
+    /** Runs [block] with what loads several segments at once, null where that does not work and they are loaded one by one */
+    private suspend fun segmentsAhead(
+        data: M3u8Helper2.LazyHlsDownloadData, source: HlsSource, headers: Map<String, String>, block: suspend (SegmentsAhead?) -> Unit,
+    ) {
+        if (!AppData.settings.value.severalConnections || data.isEncrypted || source.hasByteRanges || data.size < 3) return block(null)
+        val urls = data.allTsLinks.map { it.url }
+        connections.transfer(urls.first(), Use.Download).use { transfer ->
+            coroutineScope {
+                SegmentsAhead(this, urls, headers, transfer, connections).use { block(it) }
+            }
+        }
+    }
+
     private suspend fun segment(data: M3u8Helper2.LazyHlsDownloadData, index: Int, source: HlsSource): ByteArray {
         repeat(SEGMENT_TRIES) { attempt ->
             coroutineContext.ensureActive()
+            awaitVpn()
             val bytes = data.resolveLinkSafe(index) ?: throw IllegalStateException("Failed to download segment $index")
             // Hosts that are asked too often answer with a page, which would end up in the video
             if (!VideoCheck.isText(bytes)) return if (source.initUrl != null) HlsSource.withoutIndex(bytes) else bytes

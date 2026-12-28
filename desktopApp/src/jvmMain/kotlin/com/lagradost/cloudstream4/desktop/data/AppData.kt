@@ -177,6 +177,8 @@ data class Settings(
     val jsdelivrProxy: Boolean = false,
     /** Where the app looks up site names, a DNS over HTTPS service gets around sites blocked by the internet provider */
     val dns: DnsProvider = DnsProvider.System,
+    /** Holds videos and downloads back while the internet is not reached through a VPN */
+    val vpnOnly: Boolean = false,
     /** The provider shown on the home page */
     val homeProvider: String? = null,
     val seekSeconds: Int = 10,
@@ -184,6 +186,8 @@ data class Settings(
     val seekPreviews: SeekPreviewMode = SeekPreviewMode.Always,
     /** Sources above this height are only played when nothing else works, 0 is no limit */
     val maxQuality: Int = 0,
+    /** Loads videos and downloads over a few connections at once, for hosts that give each one only so much speed */
+    val severalConnections: Boolean = true,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     /** How many of the next episodes are kept downloaded, for the shows where that is turned on */

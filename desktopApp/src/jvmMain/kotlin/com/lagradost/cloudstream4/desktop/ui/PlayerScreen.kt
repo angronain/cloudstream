@@ -148,12 +148,15 @@ import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
 import com.lagradost.cloudstream4.desktop.player.SleepMode
 import com.lagradost.cloudstream4.desktop.player.SleepPlayer
 import com.lagradost.cloudstream4.desktop.player.SleepTimer
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.net.Use
+import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import java.awt.Cursor
 import java.awt.Point
@@ -236,10 +239,12 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val windowState = LocalWindowState.current
     DisposableEffect(engine) {
         onDispose {
+            StreamProxy.endPlayback()
             engine.release()
             if (windowState?.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
         }
     }
+    val waitsForVpn = rememberVpnHold(engine, isLocal = state.selectedLink?.url?.startsWith("file:") != false)
     val cast = remember(engine) { CastController(engine, scope) }
     DisposableEffect(cast) { onDispose { cast.release() } }
 
@@ -297,7 +302,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var linkHere by remember { mutableStateOf<ExtractorLink?>(null) }
     fun playHere(link: ExtractorLink, startMs: Long) {
         linkHere = link
-        engine.play(link.playbackUrl(), startMs)
+        StreamProxy.endPlayback()
+        engine.play(link.playbackUrl(ahead = true), startMs)
         link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
     }
     fun castMedia(link: ExtractorLink) = CastMedia(
@@ -306,6 +312,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
         val link = state.selectedLink ?: return@LaunchedEffect
+        if (!link.url.startsWith("file:")) VpnGuard.awaitAllowed(Use.Playback)
         engineEpisode = playable.data
         playing = link
         startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
@@ -381,7 +388,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         while (true) {
             delay(1_000)
             // Paused by the user, not stuck. A TV that cannot play the video says so itself.
-            if (engine.remote != null || !engine.isPlaying && !engine.isBuffering) {
+            if (engine.remote != null || VpnGuard.blocks(Use.Playback) || !engine.isPlaying && !engine.isBuffering) {
                 stalledSeconds = 0
                 continue
             }
@@ -1013,7 +1020,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
-        if (state.selectedLink == null || engine.isBuffering && engine.remote == null) {
+        if (waitsForVpn) VpnHoldCard(Modifier.align(Alignment.Center))
+        else if (state.selectedLink == null || engine.isBuffering && engine.remote == null) {
             Column(Modifier.align(Alignment.Center).widthIn(max = 520.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.error == null) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 Spacer(Modifier.height(16.dp))
@@ -1290,7 +1298,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                             text = { Text(link.label()) },
                                             onClick = {
                                                 close()
-                                                engine.addAudioSource(link.playbackUrl(), select = true)
+                                                engine.addAudioSource(link.playbackUrl(ahead = true), select = true)
                                             },
                                         )
                                     }
@@ -1503,6 +1511,7 @@ private fun ExternalPlayerScreen(
 
     fun launch(link: ExtractorLink) {
         scope.launch {
+            VpnGuard.awaitAllowed(Use.Playback)
             val subtitle: File? = state.subtitles.firstOrNull { it.langTag?.startsWith("en") == true }
                 ?.let { viewModel.downloadSubtitle(it) }
             launched = if (ExternalPlayer.launch(link.playbackUrl(), playable.title, listOfNotNull(subtitle))) {
