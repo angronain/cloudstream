@@ -13,6 +13,8 @@ import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.ui.settings.Globals.TV
+import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.compose.Avatar
 import com.lagradost.cloudstream4.sync.PinCheck
@@ -75,8 +77,10 @@ object AccountProfiles {
         val result = DesktopSync.pins.check(pin, openers, here.flatMap { listOfNotNull(it.pin) + it.guardians }.distinct(), here.mapTo(HashSet()) { it.id }) { typed ->
             DesktopSync.askAboutPin(typed, openers, listOfNotNull(DataStoreHelper.selectedKeyIndex, account).distinct())
         }
-        // Nobody is locked out of the account that is open anyway because the computer is off
-        return if (result == PinCheck.Unreachable && account == DataStoreHelper.selectedKeyIndex && of(account)?.maxAge == null) PinCheck.Right else result
+        // Nobody is locked out of the account on their own phone because they are on a journey. A TV is shared and stands
+        // near the computer, there any PIN would let a child into the account that was used last.
+        val isOwn = account == DataStoreHelper.selectedKeyIndex && of(account)?.maxAge == null && !isLayout(TV)
+        return if (result == PinCheck.Unreachable && isOwn) PinCheck.Right else result
     }
 
     // Names and pictures
