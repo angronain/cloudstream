@@ -11,6 +11,7 @@ import com.lagradost.cloudstream4.desktop.data.SecretStore
 import com.lagradost.cloudstream4.desktop.data.SyncSnapshot
 import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.sync.DesktopPairings
+import com.lagradost.cloudstream4.sync.DesktopRemote
 import com.lagradost.cloudstream4.sync.OfferedProfile
 import com.lagradost.cloudstream4.sync.PairingCode
 import com.lagradost.cloudstream4.sync.PairingKey
@@ -72,6 +73,8 @@ class PhonePairings(
     private val suggested: ((String) -> SuggestedRows?)? = null,
     /** Called after a device of the profile synced */
     private val onSynced: (String) -> Unit = {},
+    /** What a device can steer here, null without it or while it is turned off */
+    private val steered: ((String) -> DesktopRemote?)? = null,
 ) : DesktopPairings {
     /** Told about the phones, so that they also sync away from home and stop when they are removed */
     interface PhonesAway {
@@ -204,6 +207,8 @@ class PhonePairings(
     )
 
     private fun pinOf(profile: Profile) = profile.pin?.let { SyncPin(profile.id, profile.title, SyncPin.markOf(it)) }
+
+    override fun remote(id: String): DesktopRemote? = steered?.invoke(id)
 
     override val hasSuggestions get() = suggested != null
     override fun suggestions(id: String): SuggestedRows? = phone(id).takeIf { profileOf(it) != null }?.let { suggested?.invoke(it.profileId) }

@@ -116,6 +116,7 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Sync", "Sync", "folder computers icloud dropbox google drive onedrive cloud dossier ordinateurs nuage 云 文件夹 电脑"),
     QuickSetting("Sync away from home", "Sync away from home", "webdav nextcloud koofr cloud internet encrypted nuage chiffré 云 加密 远程"),
     QuickSetting("Sync with phones and TVs", "Phones and TVs", "android mobile tablet pair code téléphone tablette télé associer 手机 电视 平板 配对"),
+    QuickSetting("Remote control from phones", "Phones and TVs", "android mobile steer play télécommande téléphone contrôler 手机 遥控 控制", under = "Sync with phones and TVs"),
 
     QuickSetting("Subtitle sites", "Subtitle sites", "opensubtitles subdl account sign in captions login compte connexion 帐号 账号 登录"),
     QuickSetting("Trakt", "Trakt", "account sign in scrobble login compte connexion 帐号 账号 登录"),

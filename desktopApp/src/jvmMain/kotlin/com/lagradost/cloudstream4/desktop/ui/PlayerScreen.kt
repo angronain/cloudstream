@@ -658,6 +658,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
         onDispose { NowPlaying.clear() }
     }
+    // Phones and others who are not at the computer
+    val steered = rememberSteeredPlayer(engine)
+    val steeredNow = SteeredPlayer.Shown(route, playable, engineEpisode == playable.data, skipStamps, autoSkip, asksStillWatching, currentPlayNext, ::goOn)
+    SideEffect { steered.shown = steeredNow }
 
     // Trakt marks the episode or movie as watched when playback stops past 80%
     fun traktProgress() = if (engine.lengthMs > 0) engine.timeMs.toFloat() / engine.lengthMs else 0f
@@ -699,6 +703,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     val mainWindow = LocalMainWindow.current
     if (inPip) {
+        SideEffect { steered.subtitles = null }
         PipWindow(
             engine = engine,
             second = second,
@@ -887,6 +892,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         val language = if (id < 0) SUBTITLES_OFF else SubtitleLanguage.codeOf(engine.subtitleTracks.firstOrNull { it.id == id }?.name, null)
         language?.let { library.setSubtitlePreference(route.media.url, it) }
     }
+
+    SideEffect { steered.subtitles = SteeredSubtitles(state.subtitles, first, { selectNativeSubtitle(it) }) { applySubtitle(first, it) } }
 
     /** The best subtitle in [language] on the subtitle sites, added to the menu */
     suspend fun findOnline(language: String): SubtitleFile? {
