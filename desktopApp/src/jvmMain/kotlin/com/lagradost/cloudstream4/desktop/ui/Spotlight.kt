@@ -406,6 +406,7 @@ private fun SpotlightDetails(item: SpotlightItem, info: TmdbDetails?) {
             }
             var rating by remember(item.key) { mutableStateOf(false) }
             val stars = ratings[media.url]?.stars
+            Thumbs(ratings[media.url]?.opinion) { AppData.setThumb(media, it, info?.title?.year) }
             if (rating) {
                 RatingBar(stars, { AppData.rate(media, it, info?.title?.year); rating = false }, starSize = 22.dp)
             } else {
