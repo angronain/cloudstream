@@ -92,7 +92,7 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Text size", "Subtitles", "subtitles captions bigger smaller font sous-titres taille police grand petit 字幕 字体 大小"),
     QuickSetting("Dark background", "Subtitles", "subtitles captions box readable sous-titres fond boîte lisible 字幕 背景"),
 
-    QuickSetting("Look up words", "Words", "dictionary vocabulary learn language anki cedict dictionnaire vocabulaire apprendre langue 词典 字典 生词 学习", at = "Words"),
+    QuickSetting("Look up words", "Words", "dictionary vocabulary learn anki cedict dictionnaire vocabulaire apprendre 词典 字典 生词 学习", at = "Words"),
 
     QuickSetting("Download folder", "Downloads", "directory location path save files dossier emplacement fichiers 目录 位置 保存"),
     QuickSetting("Next episodes to keep downloaded", "Downloads", "automatic auto download offline automatiques hors ligne 自动 离线"),
