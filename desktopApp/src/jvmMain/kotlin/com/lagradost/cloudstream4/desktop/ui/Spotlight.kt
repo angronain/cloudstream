@@ -71,6 +71,7 @@ import com.lagradost.cloudstream4.desktop.data.ContentLimit
 import com.lagradost.cloudstream4.desktop.data.ALL_SOURCES
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.Tmdb
 import com.lagradost.cloudstream4.desktop.data.TmdbDetails
 import com.lagradost.cloudstream4.desktop.data.TmdbEpisode
@@ -359,11 +360,16 @@ private fun SpotlightDetails(item: SpotlightItem, info: TmdbDetails?) {
     )
     val meta = listOfNotNull(
         (info?.title?.year ?: item.year)?.toString(),
-        info?.genres?.take(2)?.joinToString(", ")?.ifEmpty { null },
         info?.runtime?.let { if (it >= 60) "${it / 60} h ${it % 60} min" else "$it min" },
         info?.rating?.let { "★ " + String.format("%.1f", it) },
+        // Last, long ones are cut off
+        info?.genres?.take(2)?.joinToString(", ")?.ifEmpty { null },
     )
-    if (meta.isNotEmpty()) Text(meta.joinToString("  ·  "), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+    // Only of the title that is shown, the others are looked up when they are
+    val rated = remember(item.key) {
+        item.recommendation?.title?.let { RatedTitle.of(it) } ?: item.media?.let { RatedTitle.of(it.copy(year = it.year ?: item.year)) }
+    }
+    TitleMeta(meta, item.name, rememberTrailers(rated))
 
     // Where the user is: one segment per episode of the season, or one bar for a movie
     val fraction = progress?.episodeData?.let { positions[it]?.fraction } ?: 0f

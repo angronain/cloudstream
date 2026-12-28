@@ -106,7 +106,11 @@ object Vlc {
  * Wraps a LibVLC media player that renders frames into a Compose [ImageBitmap], so the video
  * can be drawn with regular Compose UI layered on top, on every desktop platform.
  */
-class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
+class VlcEngine(
+    factory: MediaPlayerFactory,
+    /** Off for a trailer: it starts at normal speed and never louder than recorded, and what is changed is not kept */
+    private val keepsSettings: Boolean = true,
+) : RemoteHost {
     init {
         AppLog.log("Player: opening")
     }
@@ -121,9 +125,9 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         private set
     var lengthMs by mutableStateOf(0L)
         private set
-    var volume by mutableStateOf(AppData.settings.value.playerVolume)
+    var volume by mutableStateOf(AppData.settings.value.playerVolume.let { if (keepsSettings) it else it.coerceIn(0, 100) })
         private set
-    var rate by mutableStateOf(AppData.settings.value.playerRate)
+    var rate by mutableStateOf(if (keepsSettings) AppData.settings.value.playerRate else 1f)
         private set
     var audioTracks by mutableStateOf(emptyList<Track>())
         private set
@@ -476,7 +480,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         val volume = volume
         vlc { player.audio().setVolume(volume) }
         // Muting is for now, the next launch starts with sound
-        if (volume > 0) AppData.updateSettings { it.copy(playerVolume = volume) }
+        if (volume > 0 && keepsSettings) AppData.updateSettings { it.copy(playerVolume = volume) }
     }
 
     /** Plays at a [fraction] of the volume for now, the volume itself and the saved one stay */

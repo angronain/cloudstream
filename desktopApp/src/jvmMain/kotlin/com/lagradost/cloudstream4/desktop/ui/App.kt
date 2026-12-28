@@ -190,6 +190,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
         if (loadingPlugins) {
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
+        navigator.trailer?.let { TrailerPlayer(it) { navigator.trailer = null } }
     }
     // The player takes over the whole window, or plays in its own window in picture-in-picture.
     // It stays at this one call site so moving between the two keeps the same playback going.

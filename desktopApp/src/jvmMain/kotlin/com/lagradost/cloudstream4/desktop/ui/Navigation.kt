@@ -51,6 +51,7 @@ class Navigator {
 
     fun select(tab: Tab) {
         this.tab = tab
+        trailer = null
         stack.clear()
     }
 
@@ -70,7 +71,11 @@ class Navigator {
     var pip by mutableStateOf<Route.Player?>(null)
         private set
 
+    /** The trailer that plays over the screen it was opened on, null for none */
+    var trailer by mutableStateOf<TrailerRequest?>(null)
+
     fun push(route: Route) {
+        trailer = null
         // Playing something else replaces the picture-in-picture playback
         if (route is Route.Player) pip = null
         stack.add(route)
@@ -92,6 +97,7 @@ class Navigator {
     /** Brings the picture-in-picture playback back into the main window */
     fun expandPip() {
         val route = pip ?: return
+        trailer = null
         stack.add(route)
         pip = null
     }
@@ -134,6 +140,10 @@ class Navigator {
         }
         profilePage?.let {
             profilePage = if (it is ProfilePage.Edit) ProfilePage.Manage else null
+            return true
+        }
+        if (trailer != null) {
+            trailer = null
             return true
         }
         if (stack.isEmpty()) return false

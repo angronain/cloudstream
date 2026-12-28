@@ -122,6 +122,10 @@ object Tmdb {
             else -> "en-US"
         }
 
+    /** The answer to a request of another file, [path] like "movie/1" */
+    internal suspend fun text(path: String, params: Map<String, String> = emptyMap()): String =
+        app.get("$HOST/$path", params = mapOf("api_key" to API_KEY) + params).text
+
     private suspend fun page(path: String, params: Map<String, String> = emptyMap()): List<Result> {
         val text = app.get("$HOST/$path", params = mapOf("api_key" to API_KEY, "language" to language) + params).text
         return mapper.readValue<Page>(text).results
