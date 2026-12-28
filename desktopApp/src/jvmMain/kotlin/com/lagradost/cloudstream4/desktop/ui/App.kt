@@ -65,11 +65,13 @@ import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordsScreen
+import com.lagradost.cloudstream4.desktop.sync.PhoneRemotes
 import com.lagradost.cloudstream4.desktop.sync.PhoneSync
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -141,6 +143,8 @@ fun App(navigator: Navigator) {
 
     val mainWindow = LocalMainWindow.current
     LaunchedEffect(mainWindow) { Notifier.clicks.collect { openNotification(it, navigator, mainWindow) } }
+    // Not before the extensions are there, one of them has to find it
+    LaunchedEffect(mainWindow, loadingPlugins) { if (!loadingPlugins) PhoneRemotes.requests.collectLatest { openFromPhone(it, navigator, mainWindow, notify) } }
 
     CompositionLocalProvider(LocalNavigator provides navigator, LocalSnackbar provides snackbar) {
         Scaffold(

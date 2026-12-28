@@ -1045,6 +1045,10 @@ object Translations {
         "Licence" to "Licence",
         "Made from Wiktionary by WikDict." to "Créé par WikDict à partir du Wiktionnaire.",
         "Look up a word of the subtitles" to "Chercher un mot des sous-titres",
+        "Remote control from phones" to "Télécommande depuis les téléphones",
+        "At home, the phones added here can show and control what plays on this computer, and open titles on it. Never past the PIN of a profile." to "À la maison, les téléphones ajoutés ici peuvent afficher et commander ce qui est lu sur cet ordinateur, et y ouvrir des titres. Jamais au-delà du code PIN d'un profil.",
+        "{0} opens {1}" to "{0} ouvre {1}",
+        "{0} is not for the profile of this phone" to "{0} n'est pas pour le profil de ce téléphone",
     )
 
     private val chinese = mapOf(
@@ -2087,6 +2091,10 @@ object Translations {
         "Licence" to "许可证",
         "Made from Wiktionary by WikDict." to "由 WikDict 根据维基词典制作。",
         "Look up a word of the subtitles" to "查询字幕中的词",
+        "Remote control from phones" to "手机遥控",
+        "At home, the phones added here can show and control what plays on this computer, and open titles on it. Never past the PIN of a profile." to "在家中，此处添加的手机可以显示和控制本电脑上播放的内容，并在本电脑上打开作品，但不能绕过个人资料的 PIN 码。",
+        "{0} opens {1}" to "{0} 打开了 {1}",
+        "{0} is not for the profile of this phone" to "{0} 不适合此手机的个人资料",
     )
 
     val byLanguage: Map<String, Map<String, String>> = mapOf("fr" to french, "zh" to chinese)

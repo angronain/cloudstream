@@ -10,10 +10,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.ComputerRemote
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.PairedDesktop
+import com.lagradost.cloudstream3.ui.remote.ComputerRemoteFragment
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream4.compose.ActionDialog
 import com.lagradost.cloudstream4.sync.StorageFailure
 import com.lagradost.cloudstream4.sync.SyncFailure
@@ -106,6 +110,17 @@ object SettingsDesktopSyncScreen : SearchableSettings {
             )
         }
 
+        val remotes = ComputerRemote.computers().map { computer ->
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(R.string.computer_remote) + ", " + computer.name,
+                subtitle = stringResource(R.string.computer_remote_des),
+                icon = painterResource(R.drawable.ic_baseline_computer_24),
+                onClick = {
+                    activity?.navigate(R.id.action_navigation_global_to_navigation_computer_remote, ComputerRemoteFragment.arguments(computer.id))
+                }
+            )
+        }
+
         val paired = Preference.PreferenceGroup(
             title = stringResource(R.string.desktop_sync_computers),
             enabled = computers.isNotEmpty(),
@@ -119,7 +134,7 @@ object SettingsDesktopSyncScreen : SearchableSettings {
                     icon = painterResource(R.drawable.baseline_sync_24),
                     onClick = { removing = computer }
                 )
-            } + profiles + Preference.PreferenceItem.TextPreference(
+            } + remotes + profiles + Preference.PreferenceItem.TextPreference(
                 title = stringResource(R.string.desktop_sync_now),
                 enabled = !syncing,
                 icon = painterResource(R.drawable.baseline_sync_24),

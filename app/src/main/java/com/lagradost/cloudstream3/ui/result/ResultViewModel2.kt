@@ -53,6 +53,7 @@ import com.lagradost.cloudstream3.VPNStatus
 import com.lagradost.cloudstream3.actions.AlwaysAskAction
 import com.lagradost.cloudstream3.actions.VideoClickActionHolder
 import com.lagradost.cloudstream3.amap
+import com.lagradost.cloudstream3.desktopsync.ComputerRemote
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.isLiveStream
 import com.lagradost.cloudstream3.metaproviders.SyncRedirector
@@ -82,6 +83,7 @@ import com.lagradost.cloudstream3.ui.player.LOADTYPE_INAPP
 import com.lagradost.cloudstream3.ui.player.LOADTYPE_INAPP_DOWNLOAD
 import com.lagradost.cloudstream3.ui.player.RepoLinkGenerator
 import com.lagradost.cloudstream3.ui.player.SubtitleData
+import com.lagradost.cloudstream3.ui.remote.PlayOnComputer
 import com.lagradost.cloudstream3.ui.result.EpisodeAdapter.Companion.getPlayerAction
 import com.lagradost.cloudstream3.utils.AppContextUtils.getNameFull
 import com.lagradost.cloudstream3.utils.AppContextUtils.isConnectedToChromecast
@@ -125,6 +127,7 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper.setResultSeason
 import com.lagradost.cloudstream3.utils.DataStoreHelper.setResultWatchState
 import com.lagradost.cloudstream3.utils.DataStoreHelper.setSubscribedData
 import com.lagradost.cloudstream3.utils.DataStoreHelper.setVideoWatchState
+import com.lagradost.cloudstream3.utils.DataStoreHelper.setViewPos
 import com.lagradost.cloudstream3.utils.DataStoreHelper.updateSubscribedData
 import com.lagradost.cloudstream3.utils.Editor
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -1390,6 +1393,7 @@ class ResultViewModel2 : ViewModel() {
                 }
 
                 options.add(txt(R.string.episode_action_play_in_app) to ACTION_PLAY_EPISODE_IN_PLAYER)
+                if (ComputerRemote.computers().isNotEmpty()) options.add(txt(R.string.computer_remote_play) to ACTION_PLAY_ON_COMPUTER)
                 options.addAll(
                     listOf(
                         txt(R.string.episode_action_auto_download) to ACTION_DOWNLOAD_EPISODE,
@@ -1587,6 +1591,12 @@ class ResultViewModel2 : ViewModel() {
                         )
                     )
                 }
+            }
+
+            ACTION_PLAY_ON_COMPUTER -> {
+                val response = currentResponse ?: return
+                val request = ComputerRemote.request(response.url, click.data, response.posterUrl, response.year)
+                activity?.let { PlayOnComputer.send(it, request) }
             }
 
             ACTION_MARK_AS_WATCHED -> {
@@ -2532,6 +2542,25 @@ class ResultViewModel2 : ViewModel() {
 
     fun hasLoaded() = currentResponse != null
 
+    /** The episode to go on with, else the first one of the season that is shown. Opens it on a paired computer. */
+    fun playOnComputer() {
+        val movie = (movie.value as? Resource.Success)?.value?.second
+        val episode = movie ?: resumeWatching.value?.result ?: currentEpisodes[currentIndex]?.minByOrNull { it.index } ?: return
+        handleAction(EpisodeClickEvent(ACTION_PLAY_ON_COMPUTER, episode))
+    }
+
+    /** Plays what a paired computer played until now from the same place */
+    private fun goOnHere(value: ComputerRemote.HandOver) {
+        val dub = currentIndex?.dubStatus
+        // The language that is shown comes first, both can have the same episodes
+        val all = currentEpisodes.entries.sortedBy { it.key.dubStatus != dub }.flatMap { entry -> entry.value.map { entry.key to it } }
+        val (index, episode) = ComputerRemote.pick(value, all, { it.second.data }, { it.second.seasonIndex ?: it.second.season }, { it.second.episode }) ?: return
+        // The player only gets the episodes of the language that is shown
+        if (index.dubStatus != dub) changeDubStatus(index.dubStatus)
+        if (value.positionMs > 0) setViewPos(episode.id, value.positionMs, value.durationMs)
+        handleAction(EpisodeClickEvent(ACTION_PLAY_EPISODE_IN_PLAYER, episode))
+    }
+
     private fun handleAutoStart(activity: Activity?, autostart: AutoResume?) =
         viewModelScope.launchSafe {
             if (autostart == null || activity == null) return@launchSafe
@@ -2551,6 +2580,8 @@ class ResultViewModel2 : ViewModel() {
                         }
                     }
                 }
+
+                START_ACTION_HAND_OVER -> ComputerRemote.takeHandOver()?.let(::goOnHere)
 
                 START_ACTION_LOAD_EP -> {
                     val all = currentEpisodes.values.flatten()

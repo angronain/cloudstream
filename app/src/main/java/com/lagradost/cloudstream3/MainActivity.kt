@@ -526,6 +526,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             R.id.navigation_settings_ui,
             R.id.navigation_settings_account,
             R.id.navigation_settings_desktop_sync,
+            R.id.navigation_computer_remote,
             R.id.navigation_settings_providers,
             R.id.navigation_settings_general,
             R.id.navigation_settings_extensions,

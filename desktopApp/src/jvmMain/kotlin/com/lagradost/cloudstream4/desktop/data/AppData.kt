@@ -266,6 +266,8 @@ data class Settings(
     val syncFolder: String = "",
     /** Listens on the home network for the phones and TVs that were paired, to sync the library with their CloudStream app */
     val phoneSync: Boolean = false,
+    /** Those phones can see and steer what plays here, and open titles, while they are at home. Only with [phoneSync] */
+    val phoneRemote: Boolean = true,
     /** Shows what is playing on the Discord profile */
     val discordPresence: Boolean = false,
     /** Another Discord application to show instead of CloudStream's, from discord.com/developers/applications */

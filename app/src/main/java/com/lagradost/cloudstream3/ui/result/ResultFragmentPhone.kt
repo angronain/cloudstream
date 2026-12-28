@@ -24,6 +24,7 @@ import androidx.core.view.isVisible
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doOnTextChanged
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.discord.panels.OverlappingPanelsLayout
 import com.discord.panels.PanelState
@@ -46,6 +47,7 @@ import com.lagradost.cloudstream3.databinding.FragmentResultSwipeBinding
 import com.lagradost.cloudstream3.databinding.ResultRecommendationsBinding
 import com.lagradost.cloudstream3.databinding.ResultSyncBinding
 import com.lagradost.cloudstream3.databinding.TrailerCustomLayoutBinding
+import com.lagradost.cloudstream3.desktopsync.ComputerRemote
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.launchSafe
@@ -808,6 +810,14 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
         }
 
         resultBinding?.apply {
+            resultPlayOnComputer.setOnClickListener { viewModel.playOnComputer() }
+            fun showPlayOnComputer() {
+                val hasEpisodes = (viewModel.episodes.value as? Resource.Success)?.value?.isNotEmpty() == true
+                resultPlayOnComputer.isVisible = (hasEpisodes || viewModel.movie.value is Resource.Success) && ComputerRemote.computers().isNotEmpty()
+            }
+            observeNullable(viewModel.movie) { showPlayOnComputer() }
+            observeNullable(viewModel.episodes) { showPlayOnComputer() }
+            observe(DesktopSync.computers.asLiveData()) { showPlayOnComputer() }
             resultThumbs.isVisible = DesktopSync.isAvailable
             val thumbs = mapOf(
                 SyncThumb.Down to resultThumbDown,
