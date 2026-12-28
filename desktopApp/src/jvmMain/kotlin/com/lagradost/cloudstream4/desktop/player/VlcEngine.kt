@@ -172,6 +172,7 @@ class VlcEngine(
         private set
     var isPlaying by mutableStateOf(false)
         private set
+
     /** Stopped by the user or the app to go on later. Not while it opens, after it ended or while a TV plays */
     var isHeld by mutableStateOf(false)
         private set

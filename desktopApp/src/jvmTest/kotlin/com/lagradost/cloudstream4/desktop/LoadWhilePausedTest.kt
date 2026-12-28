@@ -84,6 +84,22 @@ class LoadWhilePausedTest {
     }
 
     @Test
+    fun oneConnectionIsEnough() {
+        AppData.updateSettings { it.copy(severalConnections = false, loadedDiskGb = 0) }
+        val server = server(CappedServer(perConnection = 60 shl 20))
+        val url = open(server)
+        val input = get(url).inputStream
+        input.readNBytes(1 shl 20)
+        StreamProxy.playerIs(paused = true, lengthMs = 60_000)
+        until("quiet") { server.active.get() == 0 }
+        assertEquals(1, server.peak.get())
+        assertEquals(1, server.asked.size)
+        assertEquals(1f, loaded())
+        assertEquals(0, StreamProxy.onDiskBytes)
+        assertContentEquals(video.copyOfRange(1 shl 20, video.size), input.readBytes())
+    }
+
+    @Test
     fun withTheSettingOffNothingIsKept() {
         AppData.updateSettings { it.copy(loadWhilePaused = false) }
         val server = server()

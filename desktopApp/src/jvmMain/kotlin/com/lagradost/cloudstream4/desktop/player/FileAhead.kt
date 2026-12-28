@@ -38,8 +38,11 @@ internal class FileAhead(
     private val budget: ConnectionBudget,
     private val isOver: () -> Boolean = { false },
 ) : AutoCloseable {
-    /** One that comes in, [filled] from the byte [from] on. A complete one goes to the parts of the file */
-    private class Block(val bytes: ByteArray, val from: Int) {
+    /** One of [length] bytes that comes in, [filled] from the byte [from] on. A complete one goes to the parts of the file */
+    private class Block(length: Int, val from: Int) {
+        /** Only once something comes, a request may be for many */
+        val bytes by lazy { ByteArray(length) }
+
         @Volatile
         var filled = from
         var owner: Run? = null
@@ -230,8 +233,9 @@ internal class FileAhead(
         return next
     }
 
-    private fun mayLoad(index: Int) = index < near ||
-        index < blockCount && goesFurther && file.parts.hasRoom(index, BLOCK.toLong(), blocks.size.toLong() * BLOCK)
+    /** With [more] blocks before it that are about to be loaded too */
+    private fun mayLoad(index: Int, more: Int = 0) = index < near ||
+        index < blockCount && goesFurther && file.parts.hasRoom(index, BLOCK.toLong(), (blocks.size + more).toLong() * BLOCK)
 
     /** The next block to load, null while enough is here */
     private fun missing(): Int? = nextFree(readIndex).takeIf(::mayLoad)
@@ -270,7 +274,7 @@ internal class FileAhead(
             // A single connection goes on to the end instead of asking again and again
             val alone = wanted == 1
             var end = start + 1
-            if (!alone) while (end < start + runLength() && (end < near || start >= near) && isFree(end) && blocks[end] == null) end++
+            if (!alone) while (end < start + runLength(isLater = start >= near) && (end < near || start >= near && mayLoad(end, end - start)) && isFree(end) && blocks[end] == null) end++
             val run = Run(start, end, goesOn = alone)
             if (runs.isNotEmpty()) {
                 run.slot = transfer.oneMore { run.stop() } ?: return
@@ -280,7 +284,10 @@ internal class FileAhead(
         }
     }
 
-    private fun runLength() = (perConnection * SECONDS_PER_RUN / BLOCK).toInt().coerceIn(FIRST_RUN, LONGEST_RUN)
+    /** What is not needed soon is asked for in larger pieces, the host gets fewer requests that way */
+    private fun runLength(isLater: Boolean) =
+        if (isLater) (perConnection * SECONDS_PER_LATER_RUN / BLOCK).toInt().coerceIn(FIRST_RUN, LONGEST_LATER_RUN)
+        else (perConnection * SECONDS_PER_RUN / BLOCK).toInt().coerceIn(FIRST_RUN, LONGEST_RUN)
 
     private fun start(run: Run, answer: Response?) {
         if (run.slot == null) run.slot = transfer.first { run.stop() }
@@ -289,7 +296,7 @@ internal class FileAhead(
         workers.execute { load(run, answer) }
     }
 
-    private fun newBlock(index: Int) = Block(ByteArray(lengthOf(index)), startOf(index))
+    private fun newBlock(index: Int) = Block(lengthOf(index), startOf(index))
 
     /** Takes the next block for a connection that goes on, false if another one has it or nothing is left */
     private fun next(run: Run): Boolean {
@@ -452,6 +459,8 @@ internal class FileAhead(
         private const val FIRST_RUN = 2
         private const val LONGEST_RUN = 24
         private const val SECONDS_PER_RUN = 3.0
+        private const val LONGEST_LATER_RUN = 128
+        private const val SECONDS_PER_LATER_RUN = 20.0
         private const val MOST_FAILURES = 5
         private const val STARVED_AFTER_MS = 150L
         private const val SILENT_MS = 5_000L

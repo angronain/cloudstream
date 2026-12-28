@@ -73,12 +73,13 @@ internal class LoadedParts(
             this.count = count
         }
 
-        /** Takes over [bytes]. [isExtra] ones were loaded in a pause and are worth writing down, others are only kept while there is memory */
+        /** Takes over [bytes]. [isExtra] ones were loaded in a pause and are worth a file, without one the others are only kept while there is memory */
         fun put(index: Int, bytes: ByteArray, from: Int, until: Int, isExtra: Boolean, contentType: String? = null): Unit = synchronized(lock) {
             if (isClosed || this@LoadedParts.isClosed || until <= from) return
             parts[index]?.let { if (it.from <= from) return else drop(it) }
             val part = Part(this, index, from, until, bytes, isExtra, contentType)
             parts[index] = part
+            if (isExtra) hadExtra = true
             if (from == 0) whole.set(index)
             inMemory += part
             memoryBytes += bytes.size
@@ -171,6 +172,9 @@ internal class LoadedParts(
 
     private var channel: FileChannel? = null
     private var diskSlots = 0
+
+    /** Something was loaded in a pause */
+    private var hadExtra = false
     private val freeSlots = BitSet()
     private var diskLimit = 0L
     private var diskIsOver = folder == null || chosenDisk <= 0
@@ -213,6 +217,9 @@ internal class LoadedParts(
 
     private fun costOf(part: Part) = part.reel.costOf(part.index)
 
+    /** Without a longer pause the disk is never used, after one everything that was there stays for going back */
+    private val Part.isWorthWriting: Boolean get() = diskLimit > 0 && (isExtra || hadExtra)
+
     private fun drop(part: Part) {
         part.isGone = true
         part.reel.remove(part.index)
@@ -240,7 +247,7 @@ internal class LoadedParts(
             val part = lastNeeded(inMemory) ?: return
             when {
                 part.slots != null -> forget(part)
-                part.isExtra && diskLimit > 0 -> return
+                part.isWorthWriting -> return
                 else -> drop(part)
             }
         }
@@ -335,7 +342,7 @@ internal class LoadedParts(
             trim()
             if (memoryBytes <= memoryLimit) return false
             val part = lastNeeded(inMemory) ?: return false
-            val slots = if (diskLimit > 0) slotsFor(part) else null
+            val slots = if (part.isWorthWriting) slotsFor(part) else null
             if (slots == null) {
                 drop(part)
                 return true
@@ -424,7 +431,7 @@ internal class LoadedParts(
         private const val LOOK_MS = 2_000L
         private const val TELL_MS = 1_000L
 
-        /** What a crash left, only Windows can have any. One that is in use by another CloudStream cannot be deleted there. */
+        /** What is left when the computer itself went off, everything else the system deletes */
         fun deleteLeftovers(folder: File) {
             folder.listFiles { file -> file.name.startsWith(PREFIX) }?.forEach { it.delete() }
         }

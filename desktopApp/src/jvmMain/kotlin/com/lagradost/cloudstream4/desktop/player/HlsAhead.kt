@@ -104,16 +104,17 @@ internal class HlsAhead(
     private var qualities = emptyMap<String, Double>()
     private val extras = LinkedHashMap<String, Extra>()
 
+    /** The ones that were loaded ahead or could not be, each is only tried once */
+    private val askedExtras = HashSet<String>()
+
     /** Where the player was last, other playlists may be of sound it no longer plays */
     private var current: Playlist? = null
 
     /** To know what a second of the video takes */
     private var seenBytes = 0L
     private var seenSeconds = 0.0
-    private var rests = 0
-    private val askedExtras = HashSet<String>()
-
     private val tuner = SpeedTuner(transfer.startWith)
+
     /** Bytes of what comes in now */
     private var held = 0L
     private var loaded = 0L
@@ -122,6 +123,9 @@ internal class HlsAhead(
     private var failures = 0
     private var wasted = 0
     private var notBefore = 0L
+
+    /** How often in a row the host was left alone for a while because nothing came of it, see [AheadRules.restMs] */
+    private var rests = 0
     private var largest = 0
     private var isLearned = false
     private var isClosed = false
