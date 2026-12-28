@@ -576,13 +576,14 @@ object AppData {
         store.get<String>("deviceId") ?: java.util.UUID.randomUUID().toString().also { store.set("deviceId", it) }
     }
 
-    fun syncSnapshot(deviceName: String) = SyncSnapshot(
+    /** The library of the profile [profileId], to send to another device */
+    fun syncSnapshot(deviceName: String, profileId: String = Profiles.active.value.id) = SyncSnapshot(
         deviceId, deviceName, System.currentTimeMillis(), _bookmarks.value, _watchLists.value, _ratings.value, _history.value,
         _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value,
     )
 
     /** Takes what changed on another computer: for each title, whichever side changed it last wins */
-    fun mergeSync(remote: SyncSnapshot) {
+    fun mergeSync(remote: SyncSnapshot, profileId: String = Profiles.active.value.id) {
         val changes = HashMap(_changes.value)
         val remoteChanges = remote.changes
         fun time(key: String) = changes[key] ?: 0L
