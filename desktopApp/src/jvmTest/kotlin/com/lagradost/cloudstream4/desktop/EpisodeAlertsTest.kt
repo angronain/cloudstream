@@ -89,9 +89,9 @@ class EpisodeAlertsTest {
     @Test
     fun theSavedCheckKeepsHomesCountAsItWas() {
         val url = "https://example.com/alerts-test"
-        AppData.recordEpisodeCount(url, SeenEpisodes(10, "None"))
-        AppData.recordEpisodeCount(url, SeenEpisodes(12, "None"))
-        AppData.recordEpisodeCount(url, SeenEpisodes(11, "None"))
+        AppData.library.recordEpisodeCount(url, SeenEpisodes(10, "None"))
+        AppData.library.recordEpisodeCount(url, SeenEpisodes(12, "None"))
+        AppData.library.recordEpisodeCount(url, SeenEpisodes(11, "None"))
         val saved = AppData.episodeChecks.value.getValue(url)
         assertEquals(listOf(11, 2, 12), listOf(saved.count, saved.newCount, saved.alertedCount))
         AppData.clearNewEpisodes(url)

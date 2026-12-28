@@ -111,7 +111,31 @@ class Navigator {
         stack.add(route)
     }
 
+    /** The screen about profiles that is open over everything else, null for none */
+    var profilePage by mutableStateOf<ProfilePage?>(null)
+
+    /** The PIN that is being asked for, over that */
+    var pinRequest by mutableStateOf<PinRequest?>(null)
+
+    /** Back to how the app starts, when someone else is watching */
+    fun reset() {
+        select(Tab.Home)
+        pip = null
+        pendingSearch = null
+        heroScrolled = false
+        profilePage = null
+        pinRequest = null
+    }
+
     fun back(): Boolean {
+        if (pinRequest != null) {
+            pinRequest = null
+            return true
+        }
+        profilePage?.let {
+            profilePage = if (it is ProfilePage.Edit) ProfilePage.Manage else null
+            return true
+        }
         if (stack.isEmpty()) return false
         stack.removeAt(stack.lastIndex)
         return true

@@ -11,6 +11,8 @@ import com.lagradost.cloudstream3.newAnimeLoadResponse
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.Profile
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
@@ -166,6 +168,27 @@ class AutoDownloadsTest {
             APIHolder.removePluginMapping(withLinks)
             server.stop(0)
         }
+    }
+
+    @Test
+    fun eachProfileFollowsItsOwnShows() = runBlocking {
+        AutoDownloads.setFollowed(media, true)
+        val main = AppData.library
+        val other = Profiles.create(Profile("", "Other"))
+        try {
+            Profiles.switchTo(other.id)
+            assertFalse(url in AutoDownloads.followed.value)
+            AutoDownloads.lookUp(media, "$url/sub/s1e1")
+            assertEquals(emptyList(), queued(), "it is only on for the other one")
+            // A lookup that was started before the profile changed
+            AutoDownloads.lookUp(media, "$url/sub/s1e1", main)
+            assertEquals(listOf("sub/s1e2", "sub/s1e3"), queued())
+            assertTrue(DownloadManager.downloads.value.all { it.profile == Profile.MAIN })
+        } finally {
+            Profiles.switchTo(Profile.MAIN)
+            assertTrue(Profiles.delete(other.id))
+        }
+        assertTrue(url in AutoDownloads.followed.value)
     }
 
     private companion object {

@@ -42,18 +42,25 @@ sealed interface TraktState {
  * there and takes Trakt's ratings for the recommendations. Titles are matched by their TMDB id, which Trakt knows.
  */
 object Trakt {
-    private const val HOST = "https://api.trakt.tv"
+    /** Of the active profile, each is signed in on its own */
+    val state: StateFlow<TraktState> = ActiveFlow(AppData.store) { it.trakt.state }
+    val message: StateFlow<String?> = ActiveFlow(AppData.store) { it.trakt.message }
+
+    fun signIn(openUrl: (String) -> Unit) = AppData.library.trakt.signIn(openUrl)
+    fun signOut() = AppData.library.trakt.signOut()
+    fun syncLibrary() = AppData.library.trakt.syncLibrary()
+}
+
+/** The Trakt account of one profile. What it still sends when the profile changes goes to that same account */
+class TraktSession internal constructor(private val data: ProfileData) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var signInJob: Job? = null
 
-    private val _state = MutableStateFlow<TraktState>(AppData.traktAccount?.let { TraktState.SignedIn(it.username) } ?: TraktState.SignedOut)
+    private val _state = MutableStateFlow<TraktState>(data.traktAccount?.let { TraktState.SignedIn(it.username) } ?: TraktState.SignedOut)
     val state: StateFlow<TraktState> = _state.asStateFlow()
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
-
-    /** The CloudStream application on Trakt, a public app: signing in with a code needs no client secret */
-    private const val clientId = "4klvCmTI3-ROTN_d7_a5Mhsmx0vZgeh0NTI_mLdYK-o"
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class DeviceCode(
@@ -94,7 +101,7 @@ object Trakt {
                     val username = runCatching {
                         mapper.readTree(get("users/settings")).path("user").path("username").asText(null)
                     }.getOrNull()
-                    AppData.traktAccount = AppData.traktAccount?.copy(username = username)
+                    data.traktAccount = data.traktAccount?.copy(username = username)
                     _state.value = TraktState.SignedIn(username)
                     syncLibrary()
                     return@launch
@@ -110,20 +117,20 @@ object Trakt {
 
     fun signOut() {
         signInJob?.cancel()
-        AppData.traktAccount = null
+        data.traktAccount = null
         _state.value = TraktState.SignedOut
     }
 
     private fun save(token: Token) {
-        AppData.traktAccount = TraktAccount(
+        data.traktAccount = TraktAccount(
             token.accessToken, token.refreshToken, System.currentTimeMillis() + token.expiresIn * 1000,
-            AppData.traktAccount?.username,
+            data.traktAccount?.username,
         )
     }
 
     private suspend fun accessToken(): String? {
-        AppData.accountsReady()
-        val account = AppData.traktAccount
+        data.accountsReady()
+        val account = data.traktAccount
         // The system's store did not give the tokens, Settings then offers to sign in again
         if (account == null && _state.value is TraktState.SignedIn) _state.value = TraktState.SignedOut
         if (account == null || account.refreshToken.isEmpty()) return null
@@ -141,7 +148,7 @@ object Trakt {
             return null
         }
         save(mapper.readValue<Token>(response.text))
-        return AppData.traktAccount?.accessToken
+        return data.traktAccount?.accessToken
     }
 
     private suspend fun headers(): Map<String, String>? {
@@ -184,7 +191,7 @@ object Trakt {
 
     /** Tells Trakt what the player is doing, [action] is start, pause or stop */
     fun scrobble(action: String, media: MediaEntry, season: Int?, episode: Int?, progress: Float) {
-        if (AppData.traktAccount == null || !AppData.settings.value.traktScrobble) return
+        if (data.traktAccount == null || !data.settings.value.traktScrobble) return
         val key = "${media.url}|$season|$episode"
         // The same state twice in a row says nothing new
         if (scrobbling == key to action && action != "stop") return
@@ -228,7 +235,7 @@ object Trakt {
                 _message.value = tr("Syncing with Trakt…")
                 val date = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").apply { timeZone = TimeZone.getTimeZone("UTC") }
 
-                val ratings = AppData.ratings.value.values.filter { it.stars != null }.mapNotNull { rating ->
+                val ratings = data.ratings.value.values.filter { it.stars != null }.mapNotNull { rating ->
                     tmdb(rating.media, rating.year)?.let { title ->
                         title to ids(title) + mapOf("rating" to (rating.stars!! * 2).toInt().coerceIn(1, 10), "rated_at" to date.format(Date(rating.updatedAt)))
                     }
@@ -238,7 +245,7 @@ object Trakt {
                     mapOf("movies" to ratings.filter { it.first.movie }.map { it.second }, "shows" to ratings.filter { !it.first.movie }.map { it.second }),
                 )
 
-                val planned = AppData.bookmarks.value.filter { AppData.watchList(it.url) == WatchList.PlanToWatch }.mapNotNull { tmdb(it) }
+                val planned = data.bookmarks.value.filter { data.watchList(it.url) == WatchList.PlanToWatch }.mapNotNull { tmdb(it) }
                 val sentList = planned.isEmpty() || post(
                     "sync/watchlist",
                     mapOf("movies" to planned.filter { it.movie }.map(::ids), "shows" to planned.filter { !it.movie }.map(::ids)),
@@ -252,8 +259,8 @@ object Trakt {
                         date = rating.ratedAt?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() },
                     )
                 }
-                AppData.clearImportedRatings("Trakt")
-                AppData.importRatings(theirs)
+                data.clearImportedRatings("Trakt")
+                data.importRatings(theirs)
 
                 _message.value = if (sentRatings && sentList) {
                     tr("Sent {0} ratings and {1} titles to watch, got {2} ratings from Trakt", ratings.size, planned.size, theirs.size)
@@ -265,5 +272,12 @@ object Trakt {
                 _message.value = tr("Could not sync with Trakt: {0}", t.message)
             }
         }
+    }
+
+    private companion object {
+        const val HOST = "https://api.trakt.tv"
+
+        /** The CloudStream application on Trakt, a public app: signing in with a code needs no client secret */
+        const val clientId = "4klvCmTI3-ROTN_d7_a5Mhsmx0vZgeh0NTI_mLdYK-o"
     }
 }

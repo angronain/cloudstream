@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.ContentLimit
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -260,7 +262,12 @@ fun ResultScreen(media: MediaEntry) {
                 )
             }
 
-            is ResultState.Loaded -> ResultContent(media, current.response)
+            // Checked with what the page says about the title, that is more than its card did
+            is ResultState.Loaded -> when (isAllowed(remember(current) { media.copy(name = current.response.name, type = current.response.type).withDetails(current.response) }, current.response.contentRating)) {
+                true -> ResultContent(media, current.response)
+                false -> LockedTitle(media)
+                null -> LoadingBox(tr("Checking…"), Modifier.fillMaxSize().padding(top = 64.dp))
+            }
         }
     }
 }
@@ -305,7 +312,8 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
     // Providers often only have a poster, TMDB has wide artwork for most titles
     val tmdb by produceState<TmdbTitle?>(null, response) {
         if (response.backgroundPosterUrl == null) {
-            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie()) }.getOrNull()
+            // Can be another title, whose artwork is not for everybody
+            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie())?.takeIf { ContentLimit.allows(it) } }.getOrNull()
         }
     }
     var ambient by remember(media) { mutableStateOf(DefaultAmbient) }
@@ -433,7 +441,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                 GhostPill(rating?.stars?.let { formatStars(it) } ?: tr("Rate"), Res.drawable.star_border) { rate = true }
                             }
                             Thumbs(rating?.opinion) { AppData.setThumb(entry, it, response.year) }
-                            GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
+                            if (Profiles.active.collectAsState().value.maxAge == null) GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
                         }
                     }
                 }
