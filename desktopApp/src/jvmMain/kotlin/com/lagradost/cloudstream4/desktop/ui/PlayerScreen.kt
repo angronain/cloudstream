@@ -404,7 +404,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (prefetched?.data != next.data) {
             // Saved first, so the next episode prefers the source playing now
             saveProgress()
-            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce() }
+            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
         }
     }
 

@@ -28,10 +28,13 @@ import com.lagradost.cloudstream4.desktop.player.LinkPicker
 import com.lagradost.cloudstream4.desktop.player.LinkProbes
 import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.Track
+import com.lagradost.cloudstream4.desktop.web.SiteChecks
+import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +42,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class PlayerState(
@@ -141,10 +143,15 @@ class PlayerViewModel(
 
     private var started = false
 
+    @Volatile
+    private var isByPerson = true
+
     /** Loads the links unless that already started, the next episode's links are loaded ahead of time */
-    fun loadLinksOnce() {
+    /** [byPerson] if someone waits for them, not when the next episode is prepared */
+    fun loadLinksOnce(byPerson: Boolean = true) {
         if (started) return
         started = true
+        isByPerson = byPerson
         loadLinks()
     }
 
@@ -264,7 +271,7 @@ class PlayerViewModel(
         }
         val job = scope.launch(Dispatchers.IO) {
             try {
-                api.loadLinks(
+                UserActions.during(api, byPerson = isByPerson) { api.loadLinks(
                     data,
                     false,
                     subtitleCallback = { subtitle ->
@@ -289,7 +296,7 @@ class PlayerViewModel(
                             advance()
                         }
                     },
-                )
+                ) }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 logError(t)
@@ -298,7 +305,10 @@ class PlayerViewModel(
         loading = job
         scope.launch {
             // An extension stuck in a blocking call never notices it was cancelled, so it is not waited for
-            withTimeoutOrNull(api.loadLinksTimeoutMs ?: 120_000L) { job.join() }
+            try {
+                UserActions.withPatience(api.loadLinksTimeoutMs ?: 120_000L, SiteChecks::openMs) { job.join() }
+            } catch (_: TimeoutCancellationException) {
+            }
             if (loading === job) skipLoading()
         }
     }

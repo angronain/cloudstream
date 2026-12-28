@@ -50,6 +50,7 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
+import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +61,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
 import org.jetbrains.compose.resources.painterResource
 
 data class ProviderResults(val provider: String, val items: List<SearchResponse>, val error: String? = null)
@@ -113,7 +113,9 @@ class SearchViewModel(private val scope: CoroutineScope) {
             providers.forEach { api ->
                 launch(Dispatchers.IO) {
                     val result = try {
-                        val items = withTimeout(api.searchTimeoutMs ?: 30_000L) { api.search(query, 1) }?.items.orEmpty()
+                        val items = UserActions.during(api, api.searchTimeoutMs ?: 30_000L, byPerson = providers.size == 1) {
+                            api.search(query, 1)
+                        }?.items.orEmpty()
                         ProviderResults(api.name, items.filter { item ->
                             filter.types == null || item.type == null || item.type in filter.types
                         })

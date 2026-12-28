@@ -185,11 +185,17 @@ compose.desktop {
                 bundleID = "com.lagradost.cloudstream4"
                 iconFile.set(iconsRoot.resolve("icon-mac.icns"))
                 appCategory = "public.app-category.entertainment"
-                // Said when macOS asks to allow the app on the local network, the first time the cast menu opens
+                // The first is said when macOS asks to allow the app on the local network, the first time the cast menu opens.
+                // NSAppTransportSecurity is for the web pages opened for extensions, macOS refuses http ones otherwise
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
                         <string>CloudStream looks for TVs on your network to play videos on them.</string>
+                        <key>NSAppTransportSecurity</key>
+                        <dict>
+                            <key>NSAllowsArbitraryLoadsInWebContent</key>
+                            <true/>
+                        </dict>
                         <key>NSBonjourServices</key>
                         <array>
                             <string>_googlecast._tcp</string>
