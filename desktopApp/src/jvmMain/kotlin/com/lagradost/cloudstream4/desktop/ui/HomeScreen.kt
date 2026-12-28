@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.start.StartStep
+import com.lagradost.cloudstream4.desktop.start.marksStart
 import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.ContextMenuItem
@@ -229,7 +231,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
         val listState = rememberLazyListState()
         val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 40 } }
         LaunchedEffect(scrolled) { navigator.heroScrolled = scrolled }
-        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().marksStart(StartStep.Home), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             if (spotlight.isNotEmpty()) {
                 item(key = "spotlight") { Spotlight(spotlight, spotlightHeight) }
             } else {

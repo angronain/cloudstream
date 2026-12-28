@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.io.PrintStream
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlin.concurrent.thread
 
 /**
  * Writes everything the app prints (errors, extension output, VLC warnings) to a log file, so a problem on
@@ -41,7 +42,8 @@ object AppLog {
                 "CloudStream ${Updater.currentVersion} on ${System.getProperty("os.name")} ${System.getProperty("os.version")} " +
                     "(${System.getProperty("os.arch")}), Java ${System.getProperty("java.version")} ${System.getProperty("java.vm.name")}"
             )
-            collectCrashReports()
+            // Looks through folders that can hold thousands of files, nothing waits for it
+            thread(name = "Crash reports", isDaemon = true) { runCatching { collectCrashReports() }.onFailure { it.printStackTrace() } }
         } catch (t: Throwable) {
             t.printStackTrace()
         }
