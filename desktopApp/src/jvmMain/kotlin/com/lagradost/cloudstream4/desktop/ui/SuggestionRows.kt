@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +41,7 @@ import org.jetbrains.compose.resources.painterResource
 import java.util.Locale
 
 /** What Home shows of the recommendations, and whether the user is waiting for others */
-class Suggestions(val feed: RecommendationFeed, val isRefreshing: Boolean, val refresh: () -> Unit)
+class Suggestions(val feed: RecommendationFeed, val isRefreshing: Boolean, val refresh: () -> Unit, /** Another one for each new list */ val list: Any = feed)
 
 /**
  * The list Home opened with. A newer one waits for the next time Home opens, so nothing moves while someone looks at it, unless there
@@ -67,10 +68,10 @@ fun rememberSuggestions(atTop: Boolean): Suggestions {
     // They were checked when the list was made, so this mostly knows already
     val allowed = rememberAllowed(remember(feed) { feed.items + feed.rows.flatMap { it.items } }, all = true) { RatedTitle.of(it.title) }.items
     val seen = remember(feed, allowed) { allowed.mapTo(HashSet()) { it.title.key }.let { keys -> feed.filter { it.title.key in keys } } }
-    return Suggestions(seen, asked && loading) {
+    return Suggestions(seen, asked && loading, refresh = {
         Recommendations.refresh(another = true)
         asked = true
-    }
+    }, list = shown)
 }
 
 /** The general row, with a button for another list, and then the ones by category */
@@ -85,17 +86,19 @@ fun LazyListScope.suggestionRows(suggestions: Suggestions) {
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        SuggestionRow(feed.items, showReason = true)
+        SuggestionRow(feed.items, suggestions.list, showReason = true)
     }
     items(feed.rows, key = { "suggested " + it.key }) { row ->
         SectionTitle(row.title())
-        SuggestionRow(row.items, showReason = row.kind == RowKind.Genre || row.kind == RowKind.Short)
+        SuggestionRow(row.items, suggestions.list, showReason = row.kind == RowKind.Genre || row.kind == RowKind.Short)
     }
 }
 
 @Composable
-private fun SuggestionRow(items: List<Recommendation>, showReason: Boolean) {
-    LazyRow(contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun SuggestionRow(items: List<Recommendation>, list: Any, showReason: Boolean) {
+    // A new list starts at its first title, not where the last one was
+    val state = remember(list) { LazyListState() }
+    LazyRow(state = state, contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(items, key = { it.title.key }) { RecommendationCard(it, showReason) }
     }
 }

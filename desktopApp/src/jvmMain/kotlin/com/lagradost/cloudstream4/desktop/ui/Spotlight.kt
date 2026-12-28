@@ -147,9 +147,9 @@ fun spotlightFromProgress(progress: WatchProgress, newEpisodes: Int): SpotlightI
 fun spotlightFromRecommendation(item: Recommendation): SpotlightItem = SpotlightItem(
     key = "tmdb:" + item.title.key,
     name = item.title.name,
-    reason = item.because.takeIf { it.isNotEmpty() }?.let { tr("Because you liked {0}", it) } ?: tr("Recommended for you"),
+    reason = item.because.takeIf { it.isNotEmpty() }?.let { tr("Because you watched {0}", it) } ?: tr("Recommended for you"),
     why = item.because.takeIf { it.isNotEmpty() }?.let {
-        tr("People who liked {0} often like this too. The better you rate what you watch, the better these get.", it)
+        tr("It is often liked by the same people as {0}, or close to it in genre, language and time. The more you watch and rate, the better these get.", it)
     },
     movie = item.title.movie,
     year = item.title.year,

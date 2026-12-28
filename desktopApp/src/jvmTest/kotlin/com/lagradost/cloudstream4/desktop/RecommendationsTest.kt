@@ -124,7 +124,9 @@ class RecommendationsTest {
         assertTrue(share in 0.55..0.9, "$share")
         assertTrue(chinese.rows.any { it.language == "zh" }, "${chinese.rows.map { it.key to it.items.size }}")
         val chosen = build(library(*comedies), me.copy(likedLanguages = setOf("zh")))
-        assertTrue(chosen.items.count { titles.getValue(it.title.key).language == "zh" } > 15)
+        assertTrue(chosen.items.count { titles.getValue(it.title.key).language == "zh" } > 15, "${chosen.items.map { it.title.name }}")
+        // Also before anything was watched
+        assertTrue(build(TasteLibrary(), me.copy(likedLanguages = setOf("zh"))).items.count { titles.getValue(it.title.key).language == "zh" } > 15)
         // Chinese titles never get a thousand votes
         assertTrue(Discovery(true, language = "zh", best = true).leastVotes < 100)
         assertTrue(TmdbCatalog.discoverParams(Discovery(true, language = "zh", best = true)).getValue("vote_count.gte").toInt() < 100)

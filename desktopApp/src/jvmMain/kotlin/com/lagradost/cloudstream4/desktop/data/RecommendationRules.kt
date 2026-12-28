@@ -14,6 +14,8 @@ data class Candidate(
     val seeds: List<Pair<Opinion, Double>>,
     /** Found by taste, not because it is well known */
     val personal: Boolean = true,
+    /** In a language the profile asked for, which is as good a reason as either */
+    val chosen: Boolean = false,
 )
 
 /** How the parts of a score weigh. The values come from hiding liked titles of made up profiles and counting how many come back */
@@ -234,13 +236,14 @@ object RecommendationRules {
             val (good, bad) = signals[title.key].orEmpty().partition { it.second > 0 }
             val best = good.sortedByDescending { it.second }
             var share = 1.0
+            val fit = weights.fit * neighbours.fit(title)
             val sum = best.sumOf { (_, points) -> (points * share).also { share *= weights.more } } +
-                weights.dislikes * bad.sumOf { it.second } + weights.fit * neighbours.fit(title) +
+                weights.dislikes * bad.sumOf { it.second } + fit +
                 // A chosen language is a reason of its own, there can be nothing like it in the library yet
                 if (title.language in likedLanguages) CHOSEN else 0.0
             if (sum <= 0) return@mapNotNull null
             val reasons = best.ifEmpty { listOfNotNull(neighbours.closest(title)?.let { it to sum }) }
-            Candidate(title, sum * ownWorth(title, genreTaste, likedGenres, weights) * dailyChange(title, day, weights), reasons)
+            Candidate(title, sum * ownWorth(title, genreTaste, likedGenres, weights) * dailyChange(title, day, weights), reasons, personal = best.isNotEmpty() || fit > 0, chosen = title.language in likedLanguages)
         }.sortedByDescending { it.score }
     }
 
@@ -300,7 +303,7 @@ object RecommendationRules {
             val wantsShow = shows < showShare * (picked.size + 1) - 0.5
             val wantsPersonal = personal < personalShare * (picked.size + 1)
             val ofKind = left.filter { it.title.title.movie != wantsShow }.ifEmpty { left }
-            val best = ofKind.filter { it.personal == wantsPersonal }.ifEmpty { ofKind }.maxBy { candidate ->
+            val best = ofKind.filter { it.chosen || it.personal == wantsPersonal }.ifEmpty { ofKind }.maxBy { candidate ->
                 val repeated = candidate.seeds.firstOrNull()?.let { fromSeed[it.first.key] } ?: 0
                 val genres = movieGenres(candidate.title.genres)
                 val crowd = if (genres.isEmpty() || picked.isEmpty()) 0.0 else genres.sumOf { ofGenre[it] ?: 0 }.toDouble() / genres.size / picked.size
@@ -318,6 +321,9 @@ object RecommendationRules {
         return picked
     }
 
+    /** News, talk shows, reality and soap operas are well known, but nobody starts with them unless they asked */
+    private val everyday = setOf(10763, 10767, 10764, 10766)
+
     /**
      * Well known titles to begin with when little is known, from TMDB's lists by genre in turn. What little there is already decides
      * which of them come first.
@@ -330,7 +336,7 @@ object RecommendationRules {
         day: Long,
         accept: (CatalogTitle) -> Boolean,
     ): List<Candidate> =
-        lists.flatMap { list -> list.filter(accept).mapIndexed { rank, title -> title to 1 - rank / 40.0 } }
+        lists.flatMap { list -> list.filter { title -> accept(title) && title.genres.none { it in everyday && it !in likedGenres } }.mapIndexed { rank, title -> title to 1 - rank / 40.0 } }
             .distinctBy { it.first.key }
             // Being known is all there is to go by here, so it does not count against them
             .map { (title, place) ->
