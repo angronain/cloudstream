@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
+import com.lagradost.cloudstream3.MovieLoadResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.result.VideoWatchState
@@ -15,10 +16,12 @@ import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
 import com.lagradost.cloudstream4.sync.PhoneEpisode
 import com.lagradost.cloudstream4.sync.PhoneLibrary
 import com.lagradost.cloudstream4.sync.PhonePosition
+import com.lagradost.cloudstream4.sync.PhoneThumb
 import com.lagradost.cloudstream4.sync.PhoneTitle
 import com.lagradost.cloudstream4.sync.SyncList
 import com.lagradost.cloudstream4.sync.SyncPlace
 import com.lagradost.cloudstream4.sync.SyncRecord
+import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -91,6 +94,29 @@ class AccountLibraryTest {
         assertEquals(WatchType.NONE, DataStoreHelper.getResultWatchState(5))
         assertNull(DataStoreHelper.getBookmarkedData(5))
         assertEquals(200L, library.bookmarkRemoval(5)?.time)
+    }
+
+    @Suppress("DEPRECATION_ERROR")
+    @Test
+    fun thumbs() {
+        library.setThumb(5, title, SyncThumb.Love, 100)
+        assertEquals(SyncThumb.Love, TitleThumbs.get(5))
+        assertEquals(PhoneThumb(5, title, SyncThumb.Love, 100), library.thumbs().single())
+        library.moveTitle(5, 6)
+        assertNull(library.thumb(5))
+        assertEquals(SyncThumb.Love, library.thumb(6)?.thumb)
+        library.removeThumb(6, 200)
+        assertNull(TitleThumbs.get(6))
+        assertEquals(200L, library.thumbRemoval(6)?.time)
+
+        val page = MovieLoadResponse("Title", title.url, "Test", TvType.Movie, "data")
+        val start = System.currentTimeMillis()
+        TitleThumbs.set(5, page, SyncThumb.Down)
+        assertTrue(library.thumb(5)!!.let { it.thumb == SyncThumb.Down && it.time >= start && it.title.url == title.url })
+        TitleThumbs.set(5, page, null)
+        assertNull(library.thumb(5))
+        assumeTrue(DesktopSync.isAvailable)
+        assertTrue(library.thumbRemoval(5)!!.time >= start)
     }
 
     @Test

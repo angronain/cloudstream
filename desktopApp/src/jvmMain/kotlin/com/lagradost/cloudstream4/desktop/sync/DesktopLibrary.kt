@@ -3,7 +3,10 @@ package com.lagradost.cloudstream4.desktop.sync
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.Position
+import com.lagradost.cloudstream4.desktop.data.Rating
 import com.lagradost.cloudstream4.desktop.data.SyncSnapshot
+import com.lagradost.cloudstream4.desktop.data.Thumb
+import com.lagradost.cloudstream4.desktop.data.ThumbMerge
 import com.lagradost.cloudstream4.desktop.data.WatchList
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
 import com.lagradost.cloudstream4.desktop.data.tr
@@ -12,6 +15,7 @@ import com.lagradost.cloudstream4.sync.SyncList
 import com.lagradost.cloudstream4.sync.SyncPlace
 import com.lagradost.cloudstream4.sync.SyncPosition
 import com.lagradost.cloudstream4.sync.SyncRecord
+import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
 
 /**
@@ -38,6 +42,7 @@ class DesktopLibrary(private val snapshot: () -> SyncSnapshot, private val merge
         val newLists = HashMap<String, WatchList>()
         val newHistory = ArrayList<WatchProgress>()
         val newPositions = LinkedHashMap<String, Position>()
+        val newRatings = HashMap<String, Rating>()
         val changes = HashMap<String, Long>()
         for (record in newestThatFit(records, history.keys, local.history, dataByHash.keys, local.positions.size)) {
             val url = record.key.substring(2)
@@ -51,6 +56,16 @@ class DesktopLibrary(private val snapshot: () -> SyncSnapshot, private val merge
                         newBookmarks += bookmarks[url] ?: record.title!!.toMedia()
                         newLists[url] = WatchList.valueOf(list.name)
                     }
+                }
+                record.key.startsWith(SyncRecord.THUMB) -> {
+                    changes[ThumbMerge.key(url)] = record.time
+                    val before = local.ratings[url]
+                    // The time of the rating stays, it is that of the stars
+                    val rating = before ?: record.title?.let { Rating(bookmarks[url] ?: it.toMedia(), year = it.year, updatedAt = record.time) }
+                    val next = rating?.with(record.thumb?.let { Thumb.valueOf(it.name) })
+                    if (next != null && (next.stars != null || next.opinion != null)) newRatings[url] = next
+                    // Nothing is left of it, for computers with an older version that do not know thumbs
+                    else if (before != null) changes["rating:$url"] = record.time
                 }
                 record.key.startsWith(SyncRecord.HISTORY) && place == null -> changes["history:$url"] = record.time
                 place != null -> {
@@ -90,7 +105,7 @@ class DesktopLibrary(private val snapshot: () -> SyncSnapshot, private val merge
         if (newBookmarks.isEmpty() && newHistory.isEmpty() && newPositions.isEmpty() && changes.isEmpty()) return
         merge(
             SyncSnapshot(
-                device = "phone", deviceName = "", savedAt = 0, bookmarks = newBookmarks, watchLists = newLists,
+                device = "phone", deviceName = "", savedAt = 0, bookmarks = newBookmarks, watchLists = newLists, ratings = newRatings,
                 history = newHistory, positions = newPositions, changes = changes,
             )
         )
@@ -176,11 +191,17 @@ class DesktopLibrary(private val snapshot: () -> SyncSnapshot, private val merge
                     ),
                 )
             }
+            snapshot.ratings.forEach { (url, rating) ->
+                val thumb = rating.opinion ?: return@forEach
+                val media = rating.media.copy(year = rating.media.year ?: rating.year)
+                records += SyncRecord(SyncRecord.THUMB + url, ThumbMerge.time(rating, changes, url), media.toTitle().copy(url = url), thumb = SyncThumb.valueOf(thumb.name))
+            }
             changes.forEach { (key, time) ->
                 val url = key.substringAfter(':')
                 when {
                     key.startsWith("bookmark:") && url !in bookmarked -> records += SyncRecord(SyncRecord.BOOKMARK + url, time)
                     key.startsWith("history:") && url !in watched -> records += SyncRecord(SyncRecord.HISTORY + url, time)
+                    key.startsWith("thumb:") && snapshot.ratings[url]?.opinion == null -> records += SyncRecord(SyncRecord.THUMB + url, time)
                 }
             }
             return records.filter { it.isValid() }

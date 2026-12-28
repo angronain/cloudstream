@@ -51,6 +51,19 @@ class PhoneLibraryTest {
     }
 
     @Test
+    fun anEpisodeCanBeMarkedAsNotWatched() {
+        val page = show(url, 1 to 1, 1 to 2)
+        library.titleLoaded(page)
+        val key = SyncRecord.POSITION + SyncRecord.dataHash(dataOf(url, 1, 1))
+        take(SyncRecord(key, 10, position = SyncPosition(1_000_000, 1_000_000, true, url = url)))
+        take(SyncRecord(key, 20, position = SyncPosition(0, 0, false, url = url)))
+        assertEquals(PhonePosition(0, 0, false, 20), store.positions[page.episodes[0].id])
+        // But an episode nobody watched does not become one
+        take(SyncRecord(SyncRecord.POSITION + SyncRecord.dataHash(dataOf(url, 1, 2)), 20, position = SyncPosition(0, 0, false, url = url)))
+        assertNull(store.positions[page.episodes[1].id])
+    }
+
+    @Test
     fun orByTheirNumbersIfOnlyOneHasThem() {
         take(place(1, 2, 10, "changed since"), position("changed since", 10, 1, 2))
         val page = show(url, 1 to 1, 1 to 2)

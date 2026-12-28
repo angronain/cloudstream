@@ -7,6 +7,7 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.SecretStore
+import com.lagradost.cloudstream4.desktop.data.Thumb
 import com.lagradost.cloudstream4.desktop.data.WatchList
 import com.lagradost.cloudstream4.desktop.data.WatchProgress
 import com.lagradost.cloudstream4.desktop.sync.FakePhoneStore.Companion.dataOf
@@ -18,6 +19,7 @@ import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncException
 import com.lagradost.cloudstream4.sync.SyncFailure
 import com.lagradost.cloudstream4.sync.SyncList
+import com.lagradost.cloudstream4.sync.SyncThumb
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -569,6 +571,91 @@ class PhoneSyncTest {
         assertNull(phone.list(url))
         assertTrue(phone.library.records().values.none { "hunter2" in it.toString() || "abc" in it.toString() })
         assertNull(AppData.watchList("https://test/n3/?password=x"))
+    }
+
+    private fun rating(url: String) = AppData.ratings.value[url]
+
+    @Test
+    fun thumbsGoBothWaysAndCanBeTakenBack() {
+        val here = "https://test/q1"
+        val there = "https://test/q2"
+        AppData.setThumb(media(here), Thumb.Love)
+        val phone = pairedPhone { rate(there, SyncThumb.Down) }
+        assertEquals(SyncThumb.Love, phone.thumb(here))
+        assertEquals(Thumb.Down, rating(there)?.opinion)
+        val writes = phone.store.writes
+        phone.sync(address)
+        assertEquals(writes, phone.store.writes)
+        later()
+        AppData.setThumb(media(here), null)
+        phone.rate(there, null)
+        later()
+        phone.sync(address)
+        assertNull(phone.thumb(here))
+        assertNull(rating(there))
+        later()
+        // And given again
+        phone.rate(here, SyncThumb.Up)
+        AppData.setThumb(media(there), Thumb.Up)
+        phone.sync(address)
+        assertEquals(Thumb.Up, rating(here)?.opinion)
+        assertEquals(SyncThumb.Up, phone.thumb(there))
+        // Not a favourite, a bookmark or a place in the history
+        assertNull(AppData.watchList(there))
+        assertNull(history(there))
+        assertNull(phone.list(here))
+    }
+
+    @Test
+    fun aThumbLeavesTheStarsAlone() {
+        val url = "https://test/r1"
+        AppData.rate(media(url), 3.5f)
+        val phone = pairedPhone()
+        assertNull(phone.thumb(url), "Stars alone are no thumb")
+        phone.rate(url, SyncThumb.Love)
+        later()
+        // Newer than the thumb, and no reason to lose it
+        AppData.rate(media(url), 4f)
+        phone.sync(address)
+        assertEquals(4f to Thumb.Love, rating(url)?.let { it.stars to it.opinion })
+        later()
+        phone.rate(url, null)
+        phone.sync(address)
+        assertEquals(4f to null, rating(url)?.let { it.stars to it.opinion })
+        assertNull(phone.thumb(url))
+        later()
+        // Stars that are changed or removed do not bring back or take the thumb
+        phone.rate(url, SyncThumb.Down)
+        phone.sync(address)
+        later()
+        AppData.rate(media(url), null)
+        phone.sync(address)
+        assertEquals(null to Thumb.Down, rating(url)?.let { it.stars to it.opinion })
+        assertEquals(SyncThumb.Down, phone.thumb(url))
+    }
+
+    @Test
+    fun theLastThumbWins() {
+        val one = "https://test/s1"
+        val two = "https://test/s2"
+        val phone = pairedPhone {
+            rate(one, SyncThumb.Up)
+            rate(two, SyncThumb.Up)
+        }
+        later()
+        phone.rate(one, SyncThumb.Down)
+        AppData.setThumb(media(two), Thumb.Down)
+        later()
+        AppData.setThumb(media(one), Thumb.Love)
+        phone.rate(two, null)
+        later()
+        // Only the stars are newer than what the phone did
+        AppData.rate(media(two), 2f)
+        phone.sync(address)
+        assertEquals(SyncThumb.Love, phone.thumb(one))
+        assertEquals(Thumb.Love, rating(one)?.opinion)
+        assertNull(phone.thumb(two))
+        assertEquals(2f to null, rating(two)?.let { it.stars to it.opinion })
     }
 
     @Test

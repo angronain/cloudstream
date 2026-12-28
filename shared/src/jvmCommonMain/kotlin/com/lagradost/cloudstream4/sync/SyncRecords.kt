@@ -8,6 +8,10 @@ import kotlin.math.absoluteValue
 @Serializable
 enum class SyncList { Watching, PlanToWatch, Completed, OnHold, Dropped }
 
+/** What the user thinks of a title, stars are not a part of it and stay on the desktop */
+@Serializable
+enum class SyncThumb { Down, Up, Love }
+
 /** A title as both apps know it: the same extension gives it the same url on both */
 @Serializable
 data class SyncTitle(
@@ -62,8 +66,9 @@ data class SyncRecord(
     val list: SyncList? = null,
     val place: SyncPlace? = null,
     val position: SyncPosition? = null,
+    val thumb: SyncThumb? = null,
 ) {
-    val removed: Boolean get() = list == null && place == null && position == null
+    val removed: Boolean get() = list == null && place == null && position == null && thumb == null
 
     /** What the two sides compare. Names and posters are left out, they are not worth a change. */
     val valueHash: String
@@ -71,19 +76,25 @@ data class SyncRecord(
             list != null -> "b|$list"
             place != null -> "h|${place.movie}|${place.hash}|${place.positionMs}|${place.durationMs}"
             position != null -> if (position.watched) "p|watched" else "p|${position.positionMs}|${position.durationMs}"
+            thumb != null -> "t|$thumb"
             else -> "removed"
         }.let { hash(it, 8) }
 
     /** Only what a real library can hold. Everything received is checked with this before it is used. */
     fun isValid(): Boolean {
-        if (time < 0 || listOfNotNull(list, place, position).size > 1) return false
+        if (time < 0 || listOfNotNull(list, place, position, thumb).size > 1) return false
         if (key.length !in 3..MAX_URL + 2) return false
         val url = key.substring(2)
         return when (key.take(2)) {
-            BOOKMARK, HISTORY -> {
-                if (position != null || (key.startsWith(BOOKMARK) && place != null) || (key.startsWith(HISTORY) && list != null)) return false
+            BOOKMARK, HISTORY, THUMB -> {
                 if (!isClean(url)) return false
                 if (removed) return title == null
+                val value: Any? = when (key.take(2)) {
+                    BOOKMARK -> list
+                    HISTORY -> place
+                    else -> thumb
+                }
+                if (value == null) return false
                 title != null && title.url == url && title.isValid() && place?.isValid() != false
             }
             POSITION -> isHash(url) && title == null && position != null && position.isValid(url)
@@ -110,6 +121,7 @@ data class SyncRecord(
         const val BOOKMARK = "b:"
         const val HISTORY = "h:"
         const val POSITION = "p:"
+        const val THUMB = "t:"
         const val MAX_URL = 4_000
         const val MAX_NAME = 500
         const val MAX_DATA = 16_000

@@ -69,6 +69,9 @@ data class PairedDesktop(
     val address get() = SyncAddress(host, port)
 }
 
+@Serializable
+private data class PairedDesktops(@SerialName("computers") val computers: List<PairedDesktop>)
+
 /**
  * Keeps the library of an account the same as that of a profile in the desktop app, over the home network. It only runs
  * while the app is open: when it opens, a moment after the library changed, every few minutes, and once when it closes.
@@ -121,7 +124,7 @@ object DesktopSync {
         }
 
     private fun readComputers(): List<PairedDesktop> = try {
-        folder?.let { File(it, "computers.json") }?.takeIf { it.exists() }?.let { parseJson<Array<PairedDesktop>>(it.readText()).toList() }.orEmpty()
+        folder?.let { File(it, "computers.json") }?.takeIf { it.exists() }?.let { parseJson<PairedDesktops>(it.readText()).computers }.orEmpty()
     } catch (e: Exception) {
         logError(e)
         emptyList()
@@ -137,7 +140,7 @@ object DesktopSync {
 
     private fun change(transform: (List<PairedDesktop>) -> List<PairedDesktop>) {
         _computers.update(transform)
-        write("computers.json", _computers.value.toTypedArray().toJson())
+        write("computers.json", PairedDesktops(_computers.value).toJson())
     }
 
     // Libraries
@@ -291,11 +294,15 @@ object DesktopSync {
     }
 
     private fun finished(computer: PairedDesktop) {
-        val library = library(computer.account)
-        val different = library.apply()
-        // It can have been removed meanwhile
-        change { list -> list.map { if (it.id == computer.id) computer.copy(synced = true, lastSync = System.currentTimeMillis()) else it } }
+        // It can have been removed meanwhile, also because the account was deleted
         if (_computers.value.none { it.id == computer.id }) return
+        val different = library(computer.account).apply()
+        change { list ->
+            list.map {
+                // Not synced yet if a backup was put back meanwhile
+                if (it.id == computer.id) computer.copy(since = it.since, synced = it.since == computer.since, lastSync = System.currentTimeMillis()) else it
+            }
+        }
         save(computer.account)
         if (different) show(computer.account)
     }
@@ -372,12 +379,14 @@ object DesktopSync {
     }
 
     /** Also tells the computer, if it can be reached */
-    fun remove(computer: PairedDesktop) = scope.launch {
+    fun remove(computer: PairedDesktop) {
         change { list -> list.filterNot { it.id == computer.id } }
         _failures.update { it - computer.id }
         if (_computers.value.none { it.account == computer.account }) forgetLibrary(computer.account)
-        val key = computer.pairingKey() ?: return@launch
-        runCatching { computer.address.connect { PhoneSession(it.getInputStream(), it.getOutputStream()).forget(key, deviceName) } }
+        scope.launch {
+            val key = computer.pairingKey() ?: return@launch
+            runCatching { computer.address.connect { PhoneSession(it.getInputStream(), it.getOutputStream()).forget(key, deviceName) } }
+        }
     }
 
     /** The number of a deleted account can be given to a new one, which must not get its library */

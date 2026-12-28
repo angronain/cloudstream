@@ -28,6 +28,7 @@ class PhoneTitle(
 
 /** What Android has under one of its numbers, [time] is 0 for what is older than the change times */
 data class PhoneBookmark(val id: Int, val title: SyncTitle, val list: SyncList, val time: Long)
+data class PhoneThumb(val id: Int, val title: SyncTitle, val thumb: SyncThumb, val time: Long)
 data class PhoneResume(val id: Int, val title: SyncTitle?, val episodeId: Int?, val season: Int?, val episode: Int?, val time: Long)
 data class PhonePosition(val positionMs: Long, val durationMs: Long, val watched: Boolean, val time: Long)
 
@@ -39,6 +40,9 @@ interface PhoneStore {
     fun bookmarks(): List<PhoneBookmark>
     fun bookmark(id: Int): PhoneBookmark?
     fun bookmarkRemoval(id: Int): PhoneRemoval?
+    fun thumbs(): List<PhoneThumb>
+    fun thumb(id: Int): PhoneThumb?
+    fun thumbRemoval(id: Int): PhoneRemoval?
     fun resumes(): List<PhoneResume>
     fun resume(id: Int): PhoneResume?
     fun resumeRemoval(id: Int): PhoneRemoval?
@@ -46,6 +50,8 @@ interface PhoneStore {
 
     fun setBookmark(id: Int, title: SyncTitle, list: SyncList, time: Long)
     fun removeBookmark(id: Int, time: Long)
+    fun setThumb(id: Int, title: SyncTitle, thumb: SyncThumb, time: Long)
+    fun removeThumb(id: Int, time: Long)
     fun setResume(id: Int, title: SyncTitle, episodeId: Int, season: Int?, episode: Int?, time: Long)
     fun removeResume(id: Int, time: Long)
     fun setPosition(id: Int, position: PhonePosition)
@@ -186,6 +192,22 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
             if (removal.time > record.time) put(SyncRecord(record.key, removal.time))
         }
 
+        val thumbs = store.thumbs()
+        for (thumb in thumbs) {
+            val url = urlOf(thumb.id, thumb.title.url)
+            val record = records[SyncRecord.THUMB + url]
+            if (url !in titles) titles[url] = Title(thumb.id, true)
+            if (record != null && (thumb.time <= record.time || thumb.thumb == record.thumb)) continue
+            put(SyncRecord(SyncRecord.THUMB + url, thumb.time.coerceAtLeast(1), thumb.title.cleaned().copy(url = url), thumb = thumb.thumb))
+        }
+        val rated = thumbs.mapTo(HashSet()) { it.id }
+        records.values.filter { it.thumb != null }.forEach { record ->
+            val id = titles[record.title!!.url]?.id ?: return@forEach
+            if (id in rated) return@forEach
+            val removal = removal(store.thumbRemoval(id)) ?: return@forEach
+            if (removal.time > record.time) put(SyncRecord(record.key, removal.time))
+        }
+
         // Pages that were loaded before their title was in the library
         loaded.values.forEach { page ->
             val url = page.urls.firstOrNull { it in titles } ?: return@forEach
@@ -262,6 +284,7 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
             val done = when (record.key.take(2)) {
                 SyncRecord.BOOKMARK -> applyBookmark(record)
                 SyncRecord.HISTORY -> applyPlace(record)
+                SyncRecord.THUMB -> applyThumb(record)
                 else -> false
             }
             changed = changed || done
@@ -291,6 +314,23 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
         if (local != null && (local.list == list || local.time > record.time)) return false
         if (local == null && (removal(store.bookmarkRemoval(id))?.time ?: 0) > record.time) return false
         store.setBookmark(id, record.title, list, record.time)
+        return true
+    }
+
+    private fun applyThumb(record: SyncRecord): Boolean {
+        val thumb = record.thumb
+        if (thumb == null) {
+            val id = titles[record.key.substring(2)]?.id ?: return false
+            val local = store.thumb(id) ?: return false
+            if (local.time > record.time) return false
+            store.removeThumb(id, record.time)
+            return true
+        }
+        val id = titleOf(record.title!!)?.id ?: return false
+        val local = store.thumb(id)
+        if (local != null && (local.thumb == thumb || local.time > record.time)) return false
+        if (local == null && (removal(store.thumbRemoval(id))?.time ?: 0) > record.time) return false
+        store.setThumb(id, record.title, thumb, record.time)
         return true
     }
 
@@ -359,7 +399,9 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
         val candidates = byKey[hash.take(SHORT)].orEmpty()
         val url = value.url
         val id = if (url != null) {
-            titles[url]?.let { find(it, hash, value.season, value.episode) }?.id
+            // Its page can have been open before anything of it was in the library
+            val title = titles[url] ?: loaded.values.firstOrNull { url in it.urls }?.toTitle()?.also { titles[url] = it }
+            title?.let { find(it, hash, value.season, value.episode) }?.id
         } else {
             // Without a title, the same data in two titles is not certain
             candidates.map { it.second.id }.distinct().singleOrNull()
@@ -382,7 +424,7 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
         loaded.remove(page.id)
         loaded[page.id] = page
         val hashes = page.episodes.associateBy { SyncRecord.dataHash(it.data) }
-        val urls = page.urls.filter { it in titles || (SyncRecord.BOOKMARK + it) in records || (SyncRecord.HISTORY + it) in records }
+        val urls = page.urls.filter { url -> url in titles || byTitle.any { it + url in records } }
         val url = urls.firstOrNull() ?: page.urls.first()
         val positions = hashes.keys.mapNotNull { records[SyncRecord.POSITION + it] } +
             records.values.filter { it.position?.url == url && it.key.substring(2) !in hashes }
@@ -392,7 +434,7 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
         val before = titles.remove(url)
         if (before != null && !before.certain && before.id != page.id) store.moveTitle(before.id, page.id)
         titles[url] = page.toTitle()
-        return apply(listOfNotNull(records[SyncRecord.BOOKMARK + url], records[SyncRecord.HISTORY + url]) + positions)
+        return apply(byTitle.mapNotNull { records[it + url] } + positions)
     }
 
     private fun PhoneTitle.toTitle() = Title(
@@ -414,5 +456,6 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
 
         /** Bookmarks of these sync, but a place in them means nothing or Android's and the desktop's are not the same thing */
         val notWatched = setOf("Live", "Torrent")
+        val byTitle = listOf(SyncRecord.BOOKMARK, SyncRecord.HISTORY, SyncRecord.THUMB)
     }
 }

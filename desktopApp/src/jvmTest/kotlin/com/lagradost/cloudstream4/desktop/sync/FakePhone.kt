@@ -10,9 +10,11 @@ import com.lagradost.cloudstream4.sync.PhoneRemoval
 import com.lagradost.cloudstream4.sync.PhoneResume
 import com.lagradost.cloudstream4.sync.PhoneSession
 import com.lagradost.cloudstream4.sync.PhoneStore
+import com.lagradost.cloudstream4.sync.PhoneThumb
 import com.lagradost.cloudstream4.sync.PhoneTitle
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncList
+import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
 
 /** The library of an Android account, with the numbers the app would give */
@@ -22,6 +24,8 @@ class FakePhoneStore : PhoneStore {
     val positions = LinkedHashMap<Int, PhonePosition>()
     val bookmarkRemovals = HashMap<Int, PhoneRemoval>()
     val resumeRemovals = HashMap<Int, PhoneRemoval>()
+    val thumbs = LinkedHashMap<Int, PhoneThumb>()
+    val thumbRemovals = HashMap<Int, PhoneRemoval>()
 
     /** Titles whose extension is not on the phone */
     var installed = setOf("Test")
@@ -30,6 +34,9 @@ class FakePhoneStore : PhoneStore {
     override fun bookmarks() = bookmarks.values.toList()
     override fun bookmark(id: Int) = bookmarks[id]
     override fun bookmarkRemoval(id: Int) = bookmarkRemovals[id]
+    override fun thumbs() = thumbs.values.toList()
+    override fun thumb(id: Int) = thumbs[id]
+    override fun thumbRemoval(id: Int) = thumbRemovals[id]
     override fun resumes() = resumes.values.toList()
     override fun resume(id: Int) = resumes[id]
     override fun resumeRemoval(id: Int) = resumeRemovals[id]
@@ -44,6 +51,17 @@ class FakePhoneStore : PhoneStore {
         writes++
         bookmarks.remove(id)
         bookmarkRemovals[id] = PhoneRemoval(time)
+    }
+
+    override fun setThumb(id: Int, title: SyncTitle, thumb: SyncThumb, time: Long) {
+        writes++
+        thumbs[id] = PhoneThumb(id, title, thumb, time)
+    }
+
+    override fun removeThumb(id: Int, time: Long) {
+        writes++
+        thumbs.remove(id)
+        thumbRemovals[id] = PhoneRemoval(time)
     }
 
     override fun setResume(id: Int, title: SyncTitle, episodeId: Int, season: Int?, episode: Int?, time: Long) {
@@ -66,6 +84,7 @@ class FakePhoneStore : PhoneStore {
 
     override fun moveTitle(from: Int, to: Int) {
         bookmarks.remove(from)?.let { bookmarks[to] = it.copy(id = to) }
+        thumbs.remove(from)?.let { thumbs[to] = it.copy(id = to) }
         resumes.remove(from)?.let { resumes[to] = it.copy(id = to) }
     }
 
@@ -165,6 +184,16 @@ class FakePhone(private val clock: Long = 0) {
         store.resumeRemovals[id] = PhoneRemoval(time)
     }
 
+    /** Null takes it back */
+    fun rate(url: String, thumb: SyncThumb?, time: Long = now()) {
+        val id = FakePhoneStore.idOf(url)
+        if (thumb != null) store.thumbs[id] = PhoneThumb(id, SyncTitle(url, "Test", "Title", "TvSeries"), thumb, time) else {
+            store.thumbs.remove(id)
+            store.thumbRemovals[id] = PhoneRemoval(time)
+        }
+    }
+
+    fun thumb(url: String) = store.thumbs[FakePhoneStore.idOf(url)]?.thumb
     fun list(url: String) = store.bookmarks[FakePhoneStore.idOf(url)]?.list
     fun resume(url: String) = store.resumes[FakePhoneStore.idOf(url)]
 }

@@ -800,4 +800,7 @@
     <string name="desktop_sync_wrong_code">Code incorrect, réessayez</string>
     <string name="desktop_sync_unreachable">Ordinateur introuvable. Les deux appareils doivent être sur le même réseau, avec l\'application ouverte sur l\'ordinateur.</string>
     <string name="desktop_sync_broken">La connexion a été coupée, réessayez</string>
+    <string name="thumb_down">Pas pour moi</string>
+    <string name="thumb_up">J\'aime</string>
+    <string name="thumb_love">J\'adore</string>
 </resources>

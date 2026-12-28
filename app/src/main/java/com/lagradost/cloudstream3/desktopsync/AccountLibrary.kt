@@ -23,7 +23,9 @@ import com.lagradost.cloudstream4.sync.PhoneBookmark
 import com.lagradost.cloudstream4.sync.PhonePosition
 import com.lagradost.cloudstream4.sync.PhoneResume
 import com.lagradost.cloudstream4.sync.PhoneStore
+import com.lagradost.cloudstream4.sync.PhoneThumb
 import com.lagradost.cloudstream4.sync.SyncList
+import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
 
 /**
@@ -71,6 +73,25 @@ class AccountLibrary(private val account: String) : PhoneStore {
         removeKey("$account/$RESULT_WATCH_STATE", id.toString())
         removeKey("$account/$RESULT_WATCH_STATE_DATA", id.toString())
         LibraryTimes.set(account, LibraryTimes.BOOKMARK_REMOVED, id, time)
+    }
+
+    override fun thumbs() = ids(TitleThumbs.FOLDER).mapNotNull(::thumb)
+
+    override fun thumb(id: Int): PhoneThumb? {
+        val data = getKey<TitleThumb>("$account/${TitleThumbs.FOLDER}", id.toString()) ?: return null
+        return PhoneThumb(id, SyncTitle(data.url, data.apiName, data.name, data.type, data.posterUrl, data.year), data.thumb, data.time)
+    }
+
+    override fun thumbRemoval(id: Int) = LibraryTimes.get(account, LibraryTimes.THUMB_REMOVED, id)
+
+    override fun setThumb(id: Int, title: SyncTitle, thumb: SyncThumb, time: Long) = setKey(
+        "$account/${TitleThumbs.FOLDER}", id.toString(),
+        TitleThumb(id, title.url, title.api, title.name, title.type, title.poster, title.year, thumb, time)
+    )
+
+    override fun removeThumb(id: Int, time: Long) {
+        removeKey("$account/${TitleThumbs.FOLDER}", id.toString())
+        LibraryTimes.set(account, LibraryTimes.THUMB_REMOVED, id, time)
     }
 
     private fun header(id: Int) = getKey<DownloadObjects.DownloadHeaderCached>(DOWNLOAD_HEADER_CACHE, id.toString())
@@ -151,6 +172,11 @@ class AccountLibrary(private val account: String) : PhoneStore {
             }
             removeKey(data, from.toString())
             removeKey(state, from.toString())
+        }
+        val thumbs = "$account/${TitleThumbs.FOLDER}"
+        getKey<TitleThumb>(thumbs, from.toString())?.let { thumb ->
+            if (getKey<TitleThumb>(thumbs, to.toString()) == null) setKey(thumbs, to.toString(), thumb.copy(id = to))
+            removeKey(thumbs, from.toString())
         }
         // Its episode was counted from the old number, so it is written again from the page
         removeKey(resume, from.toString())

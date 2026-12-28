@@ -818,4 +818,7 @@
     <string name="desktop_sync_wrong_code">代码错误，请重试</string>
     <string name="desktop_sync_unreachable">未找到电脑。两台设备必须在同一网络，并且电脑上的应用已打开。</string>
     <string name="desktop_sync_broken">连接中断，请重试</string>
+    <string name="thumb_down">不适合我</string>
+    <string name="thumb_up">喜欢</string>
+    <string name="thumb_love">超爱</string>
 </resources>

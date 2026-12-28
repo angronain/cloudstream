@@ -16,6 +16,7 @@ object LibraryTimes {
     const val POSITION = "position"
     const val BOOKMARK_REMOVED = "bookmark_removed"
     const val RESUME_REMOVED = "resume_removed"
+    const val THUMB_REMOVED = "thumb_removed"
 
     fun path(account: String, kind: String) = "$account/$FOLDER/$kind"
 

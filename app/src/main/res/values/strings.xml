@@ -863,4 +863,7 @@
     <string name="desktop_sync_wrong_code">Wrong code, try again</string>
     <string name="desktop_sync_unreachable">The computer was not found. Both devices have to be on the same network, with the app open on the computer.</string>
     <string name="desktop_sync_broken">The connection was cut off, try again</string>
+    <string name="thumb_down">Not for me</string>
+    <string name="thumb_up">Like</string>
+    <string name="thumb_love">Love it</string>
 </resources>
