@@ -40,6 +40,12 @@ sealed interface Route {
 
     /** [index] is the item in [playlist] to start with, so next/previous episode works */
     data class Player(val media: MediaEntry, val playlist: List<Playable>, val index: Int) : Route
+
+    /** What the profile watched, in numbers */
+    data object Statistics : Route
+
+    /** The same for one year, as a picture to keep */
+    data class Recap(val year: Int) : Route
 }
 
 class Navigator {

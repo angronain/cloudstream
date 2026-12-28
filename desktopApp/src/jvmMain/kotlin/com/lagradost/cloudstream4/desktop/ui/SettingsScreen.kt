@@ -361,6 +361,11 @@ fun SettingsScreen() {
                 AppData.updateSettings { it.copy(upcomingEpisodes = value) }
                 if (value) Upcoming.refreshIfDue()
             }
+            SwitchRow(
+                tr("Yearly recap"),
+                tr("Your year in numbers, once on Home in December or January. The statistics are always in the profile menu"),
+                settings.yearlyRecap,
+            ) { value -> AppData.updateSettings { it.copy(yearlyRecap = value) } }
         }
 
         Section(tr("Recommendations")) {

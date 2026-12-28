@@ -272,6 +272,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         onDispose { engine.onSeek = null }
     }
 
+    CountWatching(library, route, playable, engine, ::followsVideo)
+
     fun saveProgress() {
         if (!isReal()) return
         library.saveProgress(

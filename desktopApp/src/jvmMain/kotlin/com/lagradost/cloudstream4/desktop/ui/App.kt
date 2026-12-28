@@ -172,6 +172,8 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             when (route) {
                 is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
+                is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
+                is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
                         Tab.Home -> HomeScreen(home)

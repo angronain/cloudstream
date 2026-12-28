@@ -190,6 +190,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val recommendations by Recommendations.items.collectAsState()
     val dismissed by AppData.dismissedRecommendations.collectAsState()
 
+    val recapOffer = rememberRecapOffer()
     val upcoming = rememberAllowed(rememberUpcoming()) { RatedTitle.of(it.media) }.items
 
     LaunchedEffect(providersVersion) { viewModel.ensureLoaded() }
@@ -238,6 +239,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 // Leaves room for the navigation bar over the top of Home
                 item { Spacer(Modifier.height(72.dp)) }
             }
+
+            recapOffer?.let { year -> item(key = "recap") { RecapOffer(year) } }
 
             if (withNew.isNotEmpty()) {
                 item {

@@ -71,6 +71,7 @@ import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.add
+import com.lagradost.cloudstream4.desktop.generated.resources.bar_chart
 import com.lagradost.cloudstream4.desktop.generated.resources.edit
 import com.lagradost.cloudstream4.desktop.generated.resources.lock
 import org.jetbrains.compose.resources.painterResource
@@ -256,6 +257,14 @@ internal fun ProfileButton(navigator: Navigator) {
                 )
             }
             HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("Statistics")) },
+                leadingIcon = { Icon(painterResource(Res.drawable.bar_chart), null, Modifier.size(20.dp)) },
+                onClick = {
+                    expanded = false
+                    navigator.open(Route.Statistics)
+                },
+            )
             // With one profile the first thing to do is to add another
             if (profiles.size == 1) DropdownMenuItem(
                 text = { Text(tr("Add profile")) },
