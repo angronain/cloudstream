@@ -70,10 +70,10 @@ fun makeStartArchive(image: File): File {
     val count = classes.useLines { all -> all.count { it.startsWith("com/lagradost/") || it.startsWith("androidx/compose/") } }
     check(count > 1000) { "the training only got to $count classes of the app" }
 
-    // Java notes when each jar was changed and refuses the archive if that is another time later. Installers for
-    // Windows and Linux do not keep the times, but Java 21 does not compare one of 0. On macOS they are kept
+    // Java notes when each jar was changed and refuses the archive if that is another time later, and no installer keeps
+    // the times. Java 21, which the releases bring, does not compare a time of 0. Later ones do, sign-dmg.sh sets it again
     val jars = app.listFiles().orEmpty().filter { it.extension == "jar" }
-    if (!isMac) jars.forEach { it.setLastModified(0) }
+    jars.forEach { it.setLastModified(0) }
     val archive = File(work, "classes.jsa")
     run("dump", 240, listOf(command.path, "-Xshare:dump") + options + listOf("-XX:SharedClassListFile=${classes.path}", "-XX:SharedArchiveFile=${archive.path}", "-cp", classPath(app)))
     // Some versions of Java make it read-only, which is in the way of the next build on Windows
@@ -81,7 +81,8 @@ fun makeStartArchive(image: File): File {
 
     // As if it was installed somewhere else. With -Xshare:on Java stops instead of going on without the archive
     val installed = File(work, "installed app").apply { mkdirs() }
-    jars.forEach { jar -> jar.copyTo(File(installed, jar.name)).also { if (isMac) it.setLastModified(jar.lastModified()) } }
+    val isTimeSetAgain = isMac && Runtime.version().feature() > 21
+    jars.forEach { jar -> jar.copyTo(File(installed, jar.name)).also { if (isTimeSetAgain) it.setLastModified(0) } }
     archive.copyTo(File(serverFolder(java), "classes.jsa"), overwrite = true)
     val about = run("check", 60, listOf(command.path, "-Xshare:on") + values("java-options", installed) + listOf("-cp", classPath(installed), "-version"))
     check("sharing" in about) { "Java does not use it: ${about.takeLast(500)}" }
@@ -90,6 +91,9 @@ fun makeStartArchive(image: File): File {
 }
 
 tasks.matching { it.name == "createDistributable" }.configureEach {
+    inputs.property("startArchive", isWanted)
+    // Tried again when it did not work the last time
+    outputs.upToDateWhen { !isWanted || runCatching { File(serverFolder(appImages), "classes.jsa").exists() }.getOrDefault(false) }
     doLast {
         // The dmg is made from the app image. The other installers are made from the jars and the runtime, both the same
         val runtimes = if (isMac) listOf(appImages) else listOf(appImages, runtimeImage)
@@ -103,7 +107,7 @@ tasks.matching { it.name == "createDistributable" }.configureEach {
         } catch (t: Throwable) {
             // A part of one is worse than none
             runCatching { runtimes.forEach { File(serverFolder(it), "classes.jsa").delete() } }
-            logger.warn("No start archive, the app starts slower: $t")
+            logger.error("No start archive, the app starts slower: $t")
             if (System.getenv("GITHUB_ACTIONS") == "true") println("::warning title=No start archive::The app starts slower. ${t.toString().replace(Regex("\\s+"), " ")}")
         }
         // Keeps the logs
