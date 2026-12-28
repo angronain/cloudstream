@@ -1552,7 +1552,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
         // Over the controls, which come up right where VLC draws the subtitles
-        if (engine.frame != null) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
+        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }
 
