@@ -141,6 +141,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
 import com.lagradost.cloudstream4.desktop.failover.OtherMatch
 import com.lagradost.cloudstream4.desktop.failover.WantedTitle
 import com.lagradost.cloudstream4.desktop.failover.endedEarly
+import com.lagradost.cloudstream4.desktop.player.picture.rememberSharpPicture
+import com.lagradost.cloudstream4.desktop.player.picture.sharpened
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
@@ -1490,7 +1492,7 @@ fun VideoFrame(frame: ImageBitmap, aspect: Float?) {
         frame,
         contentDescription = null,
         contentScale = if (aspect != null) ContentScale.FillBounds else ContentScale.Fit,
-        modifier = if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
+        modifier = if (aspect != null) Modifier.aspectRatio(aspect).sharpened(rememberSharpPicture(), frame) else Modifier.fillMaxSize(),
     )
 }
 
