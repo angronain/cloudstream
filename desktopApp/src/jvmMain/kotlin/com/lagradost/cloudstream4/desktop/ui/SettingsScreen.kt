@@ -218,6 +218,7 @@ fun SettingsScreen() {
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
                 settings.autoSyncSubtitles,
             ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
+            TranslationSettings()
             // Known once VLC runs, some builds of it lack what this needs
             if (!Vlc.isStarted || NightMode.isSupported) SwitchRow(
                 tr("Night mode for sound"),

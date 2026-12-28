@@ -41,7 +41,11 @@ import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
 
-data class Track(val id: Int, val name: String)
+/** [isPicture] is for subtitles that are images, like those of a DVD or Blu-ray, which have no text to read */
+data class Track(val id: Int, val name: String, val isPicture: Boolean = false)
+
+/** VLC's names for them: DVD, DVB and Blu-ray subtitles, and the ones of old discs */
+private val PICTURE_SUBTITLES = setOf("spu ", "dvbs", "bdpg", "XSUB", "svcd", "cvd ")
 
 object Vlc {
     private val systems = listOf(LinuxNativeDiscoveryStrategy(), OsxNativeDiscoveryStrategy(), WindowsNativeDiscoveryStrategy())
@@ -439,7 +443,8 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         player.submit {
             val audio = player.audio().trackDescriptions().map { Track(it.id(), it.description()) }
             val selectedAudio = player.audio().track()
-            val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description()) }
+            val pictures = player.media().info()?.textTracks().orEmpty().filter { it.codecName() in PICTURE_SUBTITLES }.map { it.id() }
+            val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description(), it.id() in pictures) }
             val selectedSub = player.subpictures().track()
             ui {
                 audioTracks = audio

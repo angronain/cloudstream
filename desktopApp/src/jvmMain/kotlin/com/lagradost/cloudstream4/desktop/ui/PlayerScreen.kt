@@ -149,6 +149,7 @@ import com.lagradost.cloudstream4.desktop.player.SleepPlayer
 import com.lagradost.cloudstream4.desktop.player.SleepTimer
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
+import com.lagradost.cloudstream4.desktop.player.translate.TranslationSource
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
@@ -312,6 +313,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
         if (cast.open(castMedia(link), startedAtMs)) linkHere = null else playHere(link, startedAtMs)
     }
+    // Up here because the picture-in-picture window shows a translation too, and the TV gives it back
+    val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
+    DisposableEffect(first) { onDispose { first.cancel() } }
     // Back from the TV: the video here is still open unless the TV played another one
     cast.onReturn = { positionMs, play ->
         val link = viewModel.state.value.selectedLink
@@ -330,7 +334,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (subtitle != null) scope.launch {
                 snapshotFlow { engine.lengthMs > 0 }.first { it }
                 if (linkHere === link && engine.addSubtitleFile(subtitle)) engine.changeSubtitleDelay(delayMs)
-            }
+            } else if (first.translation != null) engine.changeSubtitleDelay(delayMs)
         }
     }
 
@@ -579,6 +583,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         SideEffect { engine.renderFrames = visible }
     }
 
+    // Remembers what was translated when another source is picked
+    val translation = remember(viewModel) { PlayerTranslation(route.media, engine, scope) }
     // Kept here, the picture-in-picture window shows it too
     val second = remember(viewModel, state.selectedLink) { SecondSubtitle() }
     DisposableEffect(second) { onDispose { second.cancel() } }
@@ -588,6 +594,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         PipWindow(
             engine = engine,
             second = second,
+            first = first,
             title = playable.title,
             seekMs = settings.seekSeconds * 1000L,
             onExpand = {
@@ -637,13 +644,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Which of the two subtitles the search is for
     var searchingSecond by remember { mutableStateOf(false) }
 
-    val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
     var subtitleNotice by remember(viewModel, state.selectedLink) { mutableStateOf<String?>(null) }
     // One url for both subtitles, so the audio taken to sync one also serves the other
     val listenUrl = remember(viewModel, state.selectedLink) { lazy { state.selectedLink?.playbackUrl() } }
     // Subtitle sites that failed, one over its daily limit is not asked again for the second subtitle
     val siteFailures = remember(viewModel, state.selectedLink) { HashMap<String, Int>() }
-    DisposableEffect(first) { onDispose { first.cancel() } }
     fun showSubtitleNotice(text: String?, forMs: Long = 4_000) {
         subtitleNotice = text
         if (text != null) scope.launch {
@@ -705,8 +710,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
     }
-    /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does */
-    fun showSubtitle(slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, fetch: (suspend () -> SubtitleFile?)? = null) {
+    /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does, and goes on with [orElse] */
+    fun showSubtitle(
+        slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, orElse: () -> Unit = {}, fetch: (suspend () -> SubtitleFile?)? = null,
+    ) {
         slot.cancel()
         slot.loadJob = scope.launch {
             if (!quiet) subtitleNotice = tr("Loading subtitle…")
@@ -719,7 +726,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     AppLog.log("Subtitles: ${subtitle.lang} could not be downloaded")
                     continue
                 }
+                val translation = slot.translation
+                slot.translation = null
                 val added = slot.show(local)
+                if (!added) slot.translation = translation
                 AppLog.log("Subtitles: ${subtitle.lang} ${if (added) "shown" else "refused"}, ${SubtitleSync.cues(local).size} lines")
                 if (added) {
                     slot.active = subtitle
@@ -731,7 +741,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     return@launch
                 }
             }
-            if (quiet) return@launch
+            if (quiet) return@launch orElse()
             showSubtitleNotice(tr("Could not load this subtitle. Try another file."), 5_000)
         }.also { job -> job.invokeOnCompletion { if (it != null) AppLog.log("Subtitles: loading stopped, ${it.message}") } }
     }
@@ -755,6 +765,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         first.cancel()
         subtitleNotice = null
         first.active = null
+        first.translation = null
         first.file = null
         engine.selectSubtitle(id)
         if (!byUser) return
@@ -765,6 +776,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     /** The best subtitle in [language] on the subtitle sites, added to the menu */
     suspend fun findOnline(language: String): SubtitleFile? {
         val query = TitleLookup.find(route.media).query(language, playable.season, playable.episode)
+        translation.searchedOnline += language
         val found = SubtitleRanking.sort(SubtitleProviders.search(query), state.selectedLink?.let(SubtitleRanking::release))
         AppLog.log("Subtitles: ${found.size} found on subtitle sites (${found.groupingBy { it.provider }.eachCount()})")
         return SubtitleRanking.worthTrying(found, 5, siteFailures).firstNotNullOfOrNull { subtitle ->
@@ -780,11 +792,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
 
+    val isLocal = state.selectedLink?.url?.startsWith("file:") == true
+    fun translator(byUser: Boolean) = PlayerTranslation.Player(
+        state.subtitles, viewModel::downloadSubtitle, if (isLocal && !byUser) null else ::findOnline,
+        show = { slot, subtitle -> showSubtitle(slot, listOf(subtitle)) }, sync = { syncSubtitle(it, manual = false) },
+        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) },
+    )
+    PlayerTranslationEffects(translation, engine, first, second, translator(byUser = true))
+    /** A real subtitle in [language] is better than a translation */
+    fun hasSubtitle(language: String) = state.subtitles.any { SubtitleLanguage.matches(language, it.lang, it.langTag) } ||
+        engine.subtitleTracks.any { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }
+
     // Subtitles in the user's language once the video plays: the video's own, else the extension's, else the subtitle sites
     var subtitlesChosen by remember(viewModel, state.selectedLink) { mutableStateOf(false) }
     LaunchedEffect(viewModel, state.selectedLink, state.subtitles, engine.subtitleTracks, accepted, state.isLoadingLinks) {
         if (subtitlesChosen || state.selectedLink == null || !accepted) return@LaunchedEffect
-        if (first.active != null || first.loadJob?.isActive == true) {
+        if (first.active != null || first.translation != null || first.loadJob?.isActive == true) {
             subtitlesChosen = true
             return@LaunchedEffect
         }
@@ -804,9 +827,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         subtitlesChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension")
-        val local = state.selectedLink?.url?.startsWith("file:") == true
-        // The files are tried, then the subtitle sites when none of them loads
-        showSubtitle(first, files, quiet = true, fetch = if (local) null else suspend { findOnline(language) })
+        // The files are tried, then the subtitle sites when none of them loads, and last a translation
+        showSubtitle(
+            first, files, quiet = true, orElse = { translation.instead(first, language, translator(byUser = false)) },
+            fetch = if (isLocal) null else suspend { findOnline(language) },
+        )
     }
 
     // Then the second one the same way, if one is wanted. The first one goes first: its language is left out here,
@@ -815,7 +840,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (second.isChosen || state.selectedLink == null || !accepted || !subtitlesChosen || engine.remote != null) return@LaunchedEffect
         while (first.loadJob?.isActive == true) first.loadJob?.join()
         if (second.isChosen) return@LaunchedEffect
-        val shown = first.active?.let { SubtitleLanguage.codeOf(it.lang, it.langTag) }
+        val shown = first.translation?.language ?: first.active?.let { SubtitleLanguage.codeOf(it.lang, it.langTag) }
             ?: engine.subtitleTracks.firstOrNull { it.id >= 0 && it.id == engine.subtitleTrack }?.let { SubtitleLanguage.codeOf(it.name, null) }
         val language = SubtitleLanguage.wantedSecond(route.media.url, shown)
         if (language == null) {
@@ -826,8 +851,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         second.isChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension for the second one")
-        val local = state.selectedLink?.url?.startsWith("file:") == true
-        showSubtitle(second, files, quiet = true, fetch = if (local) null else suspend { findOnline(language) })
+        showSubtitle(
+            second, files, quiet = true, orElse = { translation.instead(second, language, translator(byUser = false)) },
+            fetch = if (isLocal) null else suspend { findOnline(language) },
+        )
     }
 
     // Two-finger swipes: horizontal seeks, vertical changes the volume. One direction is kept per swipe.
@@ -940,7 +967,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(frame, engine.videoAspect)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice).size
-                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp)
+                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, first)
             }
         }
         CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
@@ -1188,14 +1215,14 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         }
                         MenuButton(Res.drawable.subtitles, tr("Subtitles"), openMenus, focus) { close ->
                             DropdownMenuItem(text = {
-                                Text(if (engine.subtitleTrack < 0 && first.active == null) "✓ ${tr("Off")}" else tr("Off"))
+                                Text(if (engine.subtitleTrack < 0 && first.file == null) "✓ ${tr("Off")}" else tr("Off"))
                             }, onClick = {
                                 close()
                                 selectNativeSubtitle(-1)
                             })
                             engine.subtitleTracks.filter { it.id >= 0 }.forEach { track ->
                                 DropdownMenuItem(
-                                    text = { Text(if (track.id == engine.subtitleTrack && first.active == null) "✓ ${track.name}" else track.name) },
+                                    text = { Text(if (track.id == engine.subtitleTrack && first.file == null) "✓ ${track.name}" else track.name) },
                                     onClick = {
                                         close()
                                         selectNativeSubtitle(track.id)
@@ -1205,6 +1232,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             SubtitleFileItems(state.subtitles, first.active) { subtitle ->
                                 close()
                                 applySubtitle(first, subtitle)
+                            }
+                            val language = settings.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }
+                            TranslationItems(first, TranslationSource.offered(listOf(language, library.subtitlePreference(route.media.url)), ::hasSubtitle)) {
+                                close()
+                                translation.choose(first, it, translator(byUser = true))
                             }
                             DropdownMenuItem(text = { Text(tr("Search online…")) }, onClick = {
                                 close()
@@ -1217,7 +1249,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             if (engine.remote == null) {
                                 HorizontalDivider()
                                 SecondSubtitleItems(
-                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.active == null,
+                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.file == null,
                                     turnOff = {
                                         close()
                                         second.turnOff()
@@ -1235,6 +1267,15 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         searchingSubtitles = true
                                     },
                                     sync = { syncSubtitle(second, manual = true) },
+                                    offered = TranslationSource.offered(
+                                        listOf(settings.secondSubtitleLanguage, library.secondSubtitlePreference(route.media.url), language).filter { it != first.translation?.language },
+                                        ::hasSubtitle,
+                                    ),
+                                    translate = {
+                                        close()
+                                        second.isChosen = true
+                                        translation.choose(second, it, translator(byUser = true))
+                                    },
                                 )
                             }
                         }
