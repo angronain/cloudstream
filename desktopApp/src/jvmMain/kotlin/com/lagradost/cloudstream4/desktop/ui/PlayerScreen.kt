@@ -133,11 +133,14 @@ import com.lagradost.cloudstream4.desktop.generated.resources.pip
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.replay
 import com.lagradost.cloudstream4.desktop.generated.resources.skip_next
+import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.generated.resources.sources
 import com.lagradost.cloudstream4.desktop.generated.resources.speed
 import com.lagradost.cloudstream4.desktop.generated.resources.subtitles
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_mute
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
+import com.lagradost.cloudstream4.desktop.failover.OtherMatch
+import com.lagradost.cloudstream4.desktop.failover.WantedTitle
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
@@ -200,10 +203,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var prefetched by remember { mutableStateOf<PlayerViewModel?>(null) }
     val expected = remember(route) { expectedLength(route.media, playable) }
     val viewModel = remember(route) {
-        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url, expected)
+        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url, expected, WantedTitle.of(route.media, playable))
     }
     val state by viewModel.state.collectAsState()
     LaunchedEffect(viewModel) { viewModel.loadLinksOnce() }
+    DisposableEffect(viewModel) { onDispose { viewModel.close() } }
 
     val hasNext = route.index + 1 < route.playlist.size
     val playNext = {
@@ -248,6 +252,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // The link and episode the engine's clock belongs to, it is kept between episodes and links
     var engineEpisode by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf<ExtractorLink?>(null) }
+    // The other extension that link is from
+    var playingFrom by remember { mutableStateOf<String?>(null) }
     var startedAtMs by remember { mutableStateOf(0L) }
 
     /** If the engine plays the movie or episode itself, and not a short clip a host shows in place of a removed video */
@@ -285,7 +291,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 durationMs = engine.lengthMs,
             ),
             // Downloads are found again without a source
-            source = playing?.takeUnless { it.url.startsWith("file:") }?.let(SavedSource::from),
+            source = playing?.takeUnless { it.url.startsWith("file:") }?.let { SavedSource.from(it).copy(extension = playingFrom) },
         )
     }
 
@@ -308,6 +314,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         val link = state.selectedLink ?: return@LaunchedEffect
         engineEpisode = playable.data
         playing = link
+        playingFrom = viewModel.state.value.origins[link.url]
         startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
         if (cast.open(castMedia(link), startedAtMs)) linkHere = null else playHere(link, startedAtMs)
     }
@@ -345,9 +352,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // A source that fails moves on to the next one, saying so for a few seconds
     var sourceNotice by remember { mutableStateOf<String?>(null) }
     fun fallBack(placeholderMs: Long? = null) {
-        val failed = viewModel.state.value.selectedLink?.label() ?: return
+        val failed = viewModel.state.value.run { selectedLink?.let(::labelOf) } ?: return
         if (!viewModel.nextLink(placeholderMs)) return
-        val next = viewModel.state.value.selectedLink?.label()
+        val next = viewModel.state.value.run { selectedLink?.let(::labelOf) }
         // Nothing replaces it yet, a placeholder or a stalled stream would go on under the loading text
         if (next == null) engine.stop()
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
@@ -355,6 +362,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             delay(6_000)
             sourceNotice = null
         }
+    }
+    LaunchedEffect(viewModel, state.elsewhere.nothingIn) {
+        sourceNotice = tr("{0} has no link that plays", state.elsewhere.nothingIn ?: return@LaunchedEffect)
+        delay(6_000)
+        sourceNotice = null
     }
     LaunchedEffect(engine.hasError) {
         if (engine.hasError) fallBack()
@@ -371,6 +383,18 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     LaunchedEffect(viewModel, playing, real) {
         if (real) viewModel.settled()
+    }
+    val continuing = rememberContinuing(viewModel, state.continuingWith, accepted)
+    // Another extension takes over from the same place, the picture does not go on under the loading text
+    fun goBack() {
+        saveProgress()
+        engine.stop()
+        viewModel.goBack()
+    }
+    fun playFrom(match: OtherMatch) {
+        saveProgress()
+        engine.stop()
+        viewModel.playFrom(match)
     }
     // A stalled stream never reports an error, it just buffers forever: move on when the time stops advancing
     LaunchedEffect(state.selectedLink) {
@@ -405,7 +429,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (prefetched?.data != next.data) {
             // Saved first, so the next episode prefers the source playing now
             saveProgress()
-            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
+            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next), WantedTitle.of(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
         }
     }
 
@@ -635,6 +659,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var searchingSubtitles by remember { mutableStateOf(false) }
     // Which of the two subtitles the search is for
     var searchingSecond by remember { mutableStateOf(false) }
+    var showsOthers by remember(viewModel) { mutableStateOf(false) }
+    fun lookElsewhere() {
+        showsOthers = true
+        viewModel.lookElsewhere()
+    }
 
     val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
     var subtitleNotice by remember(viewModel, state.selectedLink) { mutableStateOf<String?>(null) }
@@ -938,7 +967,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             ) {
                 VideoFrame(frame, engine.videoAspect)
                 // Below the title and the messages at the top while they show
-                val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice).size
+                val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
                 SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp)
             }
         }
@@ -991,6 +1020,23 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
+        if (showsOthers) {
+            OtherExtensionsPanel(
+                state.elsewhere,
+                onPick = {
+                    showsOthers = false
+                    focus.requestFocus()
+                    playFrom(it)
+                },
+                onClose = {
+                    showsOthers = false
+                    viewModel.stopListing()
+                    focus.requestFocus()
+                },
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
         swipeLabel?.let { label ->
             Text(
                 label,
@@ -1013,15 +1059,21 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
-        if (state.selectedLink == null || engine.isBuffering && engine.remote == null) {
+        continuing?.let {
+            val above = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice).size
+            ContinuingNotice(it, ::goBack, Modifier.align(Alignment.TopCenter).padding(top = (88 + 60 * above).dp))
+        }
+
+        if (!showsOthers && (state.selectedLink == null || engine.isBuffering && engine.remote == null)) {
             Column(Modifier.align(Alignment.Center).widthIn(max = 520.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.error == null) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(
                     when {
                         state.error != null -> state.error!!
+                        state.selectedLink == null && state.elsewhere.isLooking -> tr("Looking in other extensions…")
                         state.selectedLink == null -> tr("Loading links ({0} found)", state.links.size)
-                        else -> tr("Buffering {0}", state.selectedLink?.label())
+                        else -> tr("Buffering {0}", state.selectedLink?.let(state::labelOf))
                     },
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.bodyLarge,
@@ -1029,13 +1081,31 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 )
                 if (state.error != null) {
                     Spacer(Modifier.height(16.dp))
-                    PrimaryPill(tr("Retry"), Res.drawable.replay, false, viewModel::loadLinks)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryPill(tr("Retry"), Res.drawable.replay, false, viewModel::loadLinks)
+                        if (viewModel.canLookElsewhere && state.elsewhere.candidates.isEmpty()) {
+                            GhostPill(tr("Look in other extensions"), Res.drawable.search, ::lookElsewhere)
+                        }
+                    }
+                } else if (state.selectedLink == null && state.elsewhere.isLooking) {
+                    Spacer(Modifier.height(16.dp))
+                    GhostPill(tr("Stop"), Res.drawable.close) {
+                        focus.requestFocus()
+                        viewModel.stopLooking()
+                    }
                 } else if (state.selectedLink == null && state.isLoadingLinks) {
                     Spacer(Modifier.height(16.dp))
                     GhostPill(tr("Skip loading"), Res.drawable.skip_next) {
                         focus.requestFocus()
                         viewModel.skipLoading()
                     }
+                }
+                if (state.selectedLink == null && state.elsewhere.candidates.isNotEmpty() && (state.error != null || state.elsewhere.isLooking)) {
+                    Text(
+                        tr("It may be one of these, pick the right one:"), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
+                    )
+                    OtherMatches(state.elsewhere.candidates, ::playFrom)
                 }
             }
         }
@@ -1111,7 +1181,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     }
                     state.selectedLink?.let {
                         Text(
-                            it.label(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                            state.labelOf(it), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
                             modifier = Modifier.widthIn(max = 280.dp).background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
@@ -1174,13 +1244,26 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         // Dead ones can still be picked, some hosts refuse the check and play anyway
                                         val dead = state.health[link.url]?.status == LinkStatus.Dead && link != state.selectedLink
                                         Text(
-                                            link.label(), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null,
+                                            state.labelOf(link), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null,
                                             color = if (dead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f) else Color.Unspecified,
                                         )
                                     },
                                     onClick = {
                                         close()
                                         viewModel.selectLink(link)
+                                    },
+                                )
+                            }
+                            if (viewModel.canLookElsewhere) {
+                                OtherExtensionItems(
+                                    route.media.apiName.takeIf { state.continuingWith != null },
+                                    onLook = {
+                                        close()
+                                        lookElsewhere()
+                                    },
+                                    onBack = {
+                                        close()
+                                        goBack()
                                     },
                                 )
                             }
@@ -1287,7 +1370,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                     )
                                     otherSources.forEach { link ->
                                         DropdownMenuItem(
-                                            text = { Text(link.label()) },
+                                            text = { Text(state.labelOf(link)) },
                                             onClick = {
                                                 close()
                                                 engine.addAudioSource(link.playbackUrl(), select = true)
@@ -1506,7 +1589,7 @@ private fun ExternalPlayerScreen(
             val subtitle: File? = state.subtitles.firstOrNull { it.langTag?.startsWith("en") == true }
                 ?.let { viewModel.downloadSubtitle(it) }
             launched = if (ExternalPlayer.launch(link.playbackUrl(), playable.title, listOfNotNull(subtitle))) {
-                tr("Playing {0} in {1}", link.label(), ExternalPlayer.detect()?.let { File(it).nameWithoutExtension })
+                tr("Playing {0} in {1}", state.labelOf(link), ExternalPlayer.detect()?.let { File(it).nameWithoutExtension })
             } else {
                 tr("No external player found, install VLC or mpv, or set one in Settings")
             }
@@ -1521,7 +1604,8 @@ private fun ExternalPlayerScreen(
         val link = newLink ?: if (state.isLoadingLinks || state.selectedLink == null) null else viewModel.bestLink()
         if (link != null) {
             opening = true
-            viewModel.settled()
+            // Nobody knows if it plays there
+            viewModel.settled(proven = false)
             launch(link)
         }
     }
@@ -1556,7 +1640,7 @@ private fun ExternalPlayerScreen(
                 ) {
                     Icon(painterResource(Res.drawable.play), null)
                     Spacer(Modifier.width(12.dp))
-                    Text(link.label())
+                    Text(state.labelOf(link))
                 }
             }
         }

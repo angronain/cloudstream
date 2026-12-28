@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.delete
 import com.lagradost.cloudstream4.desktop.generated.resources.update
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionRecord
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.plugins.RemotePlugin
 import com.lagradost.cloudstream4.desktop.plugins.Repository
@@ -179,6 +182,9 @@ private fun RepositoryList(viewModel: ExtensionsViewModel, state: ExtensionsStat
     val plugins by AppData.plugins.collectAsState()
     val errors by PluginManager.errors.collectAsState()
     var input by remember { mutableStateOf("") }
+    val health by ExtensionHealth.shared.records.collectAsState()
+    val stopped = plugins.filter { health.hasStopped(it.filePath) }
+    var onlyStopped by remember { mutableStateOf(false) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 16.dp)) {
         item {
@@ -223,6 +229,17 @@ private fun RepositoryList(viewModel: ExtensionsViewModel, state: ExtensionsStat
             }
         }
 
+        if (stopped.isNotEmpty()) {
+            item { StoppedLine(stopped.size, onlyStopped, { onlyStopped = !onlyStopped }, Modifier.padding(bottom = 12.dp)) }
+            if (onlyStopped) {
+                items(stopped, key = { it.filePath }) { plugin ->
+                    val repo = repositories.firstOrNull { it.url == plugin.repositoryUrl }
+                    StoppedRow(plugin, health.of(plugin.filePath), repo?.let { { viewModel.open(it) } })
+                }
+                return@LazyColumn
+            }
+        }
+
         if (repositories.isEmpty()) {
             item {
                 MessageBox(
@@ -264,7 +281,11 @@ private fun RepositoryDetails(viewModel: ExtensionsViewModel, state: ExtensionsS
     var query by remember { mutableStateOf("") }
     var language by remember { mutableStateOf<String?>(null) }
     val languages = remember(data.plugins) { data.plugins.mapNotNull { it.language }.distinct().sorted() }
-    val shown = data.plugins.filter {
+    val health by ExtensionHealth.shared.records.collectAsState()
+    fun file(plugin: RemotePlugin) = PluginManager.pluginFile(repo.url, plugin.internalName).absolutePath
+    val stopped = data.plugins.filter { plugin -> health.hasStopped(file(plugin)) && plugins.any { it.filePath == file(plugin) } }
+    var onlyStopped by remember { mutableStateOf(false) }
+    val shown = (if (onlyStopped && stopped.isNotEmpty()) stopped else data.plugins).filter {
         (language == null || it.language == language) &&
             (query.isBlank() || it.name.contains(query, ignoreCase = true) || it.description?.contains(query, true) == true)
     }
@@ -298,13 +319,15 @@ private fun RepositoryDetails(viewModel: ExtensionsViewModel, state: ExtensionsS
             data.isLoading -> LoadingBox(tr("Loading extensions"))
             data.error != null -> MessageBox(data.error, action = tr("Retry") to { viewModel.refresh(repo) })
             else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                if (stopped.isNotEmpty()) item { StoppedLine(stopped.size, onlyStopped, { onlyStopped = !onlyStopped }) }
                 items(shown, key = { it.internalName }) { plugin ->
                     val installed = plugins.firstOrNull {
-                        it.filePath == PluginManager.pluginFile(repo.url, plugin.internalName).absolutePath
+                        it.filePath == file(plugin)
                     }
                     PluginRow(
                         plugin = plugin,
                         installedVersion = installed?.version,
+                        record = installed?.let { health.of(it.filePath) },
                         isBusy = plugin.internalName in state.busy,
                         onInstall = { viewModel.install(repo, plugin) },
                         onUninstall = { viewModel.uninstall(repo, plugin) },
@@ -319,12 +342,15 @@ private fun RepositoryDetails(viewModel: ExtensionsViewModel, state: ExtensionsS
 private fun PluginRow(
     plugin: RemotePlugin,
     installedVersion: Int?,
+    /** How it did lately, null when it is not installed */
+    record: ExtensionRecord?,
     isBusy: Boolean,
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
 ) {
+    var isOpen by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().softCard().padding(16.dp),
+        Modifier.fillMaxWidth().softCard().then(if (record != null) Modifier.clickable(role = Role.Button) { isOpen = !isOpen } else Modifier).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RemoteImage(plugin.icon(), Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
@@ -340,6 +366,7 @@ private fun PluginRow(
                     3 -> Pill(tr("Beta"))
                 }
                 if (plugin.jarUrl == null) Pill(tr("Android build"))
+                if (record != null) HealthMark(record, Modifier.padding(start = 4.dp))
             }
             plugin.description?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -351,6 +378,7 @@ private fun PluginRow(
             if (details.isNotEmpty()) {
                 Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (isOpen && record != null) HealthDetails(record, Modifier.padding(top = 6.dp))
         }
         Spacer(Modifier.width(12.dp))
         Box(Modifier.width(120.dp), contentAlignment = Alignment.CenterEnd) {
