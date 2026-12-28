@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
-private val Tab.icon: DrawableResource
+internal val Tab.icon: DrawableResource
     get() = when (this) {
         Tab.Home -> Res.drawable.home
         Tab.Search -> Res.drawable.search
@@ -198,6 +198,8 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
         navigator.trailer?.let { TrailerPlayer(it) { navigator.trailer = null } }
+        val snackbar = LocalSnackbar.current
+        QuickSearchDialog(home, extensions) { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
     // The player takes over the whole window, or plays in its own window in picture-in-picture.
     // It stays at this one call site so moving between the two keeps the same playback going.

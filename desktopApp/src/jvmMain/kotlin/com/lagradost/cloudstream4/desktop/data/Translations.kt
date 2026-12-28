@@ -6,6 +6,14 @@ package com.lagradost.cloudstream4.desktop.data
  */
 object Translations {
     private val french = mapOf(
+        "Quick search" to "Recherche rapide",
+        "Titles, settings, extensions…" to "Titres, paramètres, extensions…",
+        "Press {0} on any page to jump to a title, an extension or a setting" to "Appuyez sur {0} depuis n'importe quelle page pour aller à un titre, une extension ou un paramètre",
+        "Search for “{0}” in all extensions" to "Rechercher « {0} » dans toutes les extensions",
+        "Theme" to "Thème",
+        "Switch to {0}" to "Passer à {0}",
+        "Refresh Home" to "Actualiser l'accueil",
+        "Check for new episodes now" to "Chercher de nouveaux épisodes maintenant",
         "Carry on with another extension" to "Continuer avec une autre extension",
         "When none of an extension's links play, looks for the same movie or episode in your other extensions and goes on from the same place. If it is not sure, it lets you pick." to "Quand aucun lien d'une extension ne fonctionne, cherche le même film ou épisode dans vos autres extensions et reprend au même endroit. En cas de doute, vous choisissez.",
         "Continuing with {0}" to "Lecture poursuivie avec {0}",
@@ -865,6 +873,14 @@ object Translations {
     )
 
     private val chinese = mapOf(
+        "Quick search" to "快速搜索",
+        "Titles, settings, extensions…" to "影片、设置、扩展…",
+        "Press {0} on any page to jump to a title, an extension or a setting" to "在任意页面按 {0}，即可跳转到影片、扩展或设置",
+        "Search for “{0}” in all extensions" to "在所有扩展中搜索“{0}”",
+        "Theme" to "主题",
+        "Switch to {0}" to "切换到 {0}",
+        "Refresh Home" to "刷新主页",
+        "Check for new episodes now" to "立即检查新剧集",
         "Carry on with another extension" to "换用其他扩展继续播放",
         "When none of an extension's links play, looks for the same movie or episode in your other extensions and goes on from the same place. If it is not sure, it lets you pick." to "当某个扩展的所有链接都无法播放时，在其他扩展中查找同一部电影或同一集，并从相同位置继续。如果无法确定，则由你选择。",
         "Continuing with {0}" to "正在使用 {0} 继续播放",
