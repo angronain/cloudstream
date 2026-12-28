@@ -209,6 +209,8 @@ class ProfileData internal constructor(
         map + ratings.associateBy { it.key }
     }
 
+    fun removeImportedRating(key: String) = _importedRatings.persist("importedRatings") { it - key }
+
     fun clearImportedRatings(source: String) = _importedRatings.persist("importedRatings") { map ->
         map.filterValues { it.source != source }
     }
@@ -218,6 +220,15 @@ class ProfileData internal constructor(
     val dismissedRecommendations: StateFlow<Set<String>> = _dismissedRecommendations.asStateFlow()
 
     fun dismissRecommendation(id: String) = _dismissedRecommendations.persist("dismissedRecommendations") { it + id }
+
+    /** Takes [dismissRecommendation] back */
+    fun allowRecommendation(id: String) = _dismissedRecommendations.persist("dismissedRecommendations") { it - id }
+
+    /** Titles they saw and would watch again, by the same ids. They can come up when choosing what to watch tonight */
+    private val _watchAgain = MutableStateFlow(store.get("watchAgain", emptySet<String>()))
+    val watchAgain: StateFlow<Set<String>> = _watchAgain.asStateFlow()
+
+    fun setWatchAgain(id: String, again: Boolean) = _watchAgain.persist("watchAgain") { if (again) it + id else it - id }
 
     fun removeHistory(url: String) {
         changed("history:$url")
@@ -356,6 +367,7 @@ class ProfileData internal constructor(
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
+            "watchAgain" to _watchAgain,
             "watchHabits" to _watchHabits,
         )
     }
@@ -389,6 +401,7 @@ class ProfileData internal constructor(
             "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
             "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
             "dismissedRecommendations" to object : TypeReference<Set<String>>() {},
+            "watchAgain" to object : TypeReference<Set<String>>() {},
             "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
         )
     }

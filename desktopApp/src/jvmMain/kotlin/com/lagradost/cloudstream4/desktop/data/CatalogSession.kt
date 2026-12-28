@@ -21,7 +21,9 @@ data class CatalogMemory(
     val lists: Map<String, CatalogList> = emptyMap(),
     /** English names by TMDB key, only for an app in another language */
     val english: Map<String, String> = emptyMap(),
-)
+) {
+    operator fun plus(other: CatalogMemory) = CatalogMemory(found + other.found, titles + other.titles, lists + other.lists, english + other.english)
+}
 
 /** Keys of the titles TMDB recommends next to one, or has for a genre */
 data class CatalogList(val keys: List<String> = emptyList(), val at: Long = 0)
@@ -138,7 +140,7 @@ class CatalogSession(
         RecommendationRules.genresFit(profile.hiddenGenres, title.genres) && !known.has(title)
 
     /** Asks what the lists do not say: the age it is for, and its English name when the library could have it under that */
-    private suspend fun fits(title: CatalogTitle, known: KnownLibrary): Boolean {
+    suspend fun fits(title: CatalogTitle, known: KnownLibrary): Boolean {
         if (profile.maxAge != null && !allows(title.title, profile.maxAge)) return false
         // The library mostly has English names. TMDB gives the translated and the original one, for a movie in English that is it
         if (catalog.isTranslated && title.language != "en" && known.mayHave(title.title)) {

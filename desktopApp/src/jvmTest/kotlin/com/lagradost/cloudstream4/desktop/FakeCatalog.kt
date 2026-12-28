@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream4.desktop
 
 import com.lagradost.cloudstream4.desktop.data.Catalog
+import com.lagradost.cloudstream4.desktop.data.CatalogFacts
 import com.lagradost.cloudstream4.desktop.data.CatalogTitle
 import com.lagradost.cloudstream4.desktop.data.Discovery
 import com.lagradost.cloudstream4.desktop.data.TitleMatch
@@ -65,7 +66,7 @@ internal class FakeCatalog(
     private fun tags(title: CatalogTitle) = keywords[title.key].orEmpty()
     private fun length(title: CatalogTitle) = minutes[title.key] ?: 110
 
-    override suspend fun minutes(title: TmdbTitle) = answer("length of ${title.key}") { minutes[title.key] }
+    override suspend fun facts(title: TmdbTitle) = answer("facts of ${title.key}") { CatalogFacts(minutes[title.key], keywords[title.key].orEmpty(), overview = "About ${title.name}") }
 
     override suspend fun keyword(name: String) = answer("keyword $name") { keywordNames[name.lowercase()] }
 
