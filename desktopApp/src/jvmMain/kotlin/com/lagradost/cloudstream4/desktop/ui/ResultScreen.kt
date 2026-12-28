@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -262,7 +263,12 @@ fun ResultScreen(media: MediaEntry) {
                 )
             }
 
-            is ResultState.Loaded -> ResultContent(media, current.response)
+            // Checked with what the page says about the title, that is more than its card did
+            is ResultState.Loaded -> when (isAllowed(remember(current) { media.copy(name = current.response.name, type = current.response.type).withDetails(current.response) }, current.response.contentRating)) {
+                true -> ResultContent(media, current.response)
+                false -> LockedTitle(media)
+                null -> LoadingBox(tr("Checking…"), Modifier.fillMaxSize().padding(top = 64.dp))
+            }
         }
     }
 }
@@ -438,7 +444,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                 if (rating?.liked == true) tr("Unlike") else tr("Like"),
                                 if (rating?.liked == true) Res.drawable.favorite else Res.drawable.favorite_border,
                             ) { AppData.toggleLike(entry, response.year) }
-                            GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
+                            if (Profiles.active.collectAsState().value.maxAge == null) GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
                         }
                     }
                 }

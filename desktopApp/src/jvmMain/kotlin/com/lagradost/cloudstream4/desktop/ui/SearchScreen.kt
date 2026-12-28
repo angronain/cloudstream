@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
@@ -185,8 +186,17 @@ fun SearchScreen(viewModel: SearchViewModel) {
             return
         }
 
+        val limit = Profiles.active.collectAsState().value.maxAge
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-            if (state.people.isNotEmpty()) item(key = "people") { PeopleRow(state.people) }
+            if (limit != null && state.results.isNotEmpty()) item(key = "limit") {
+                Text(
+                    tr("Only shows titles with a known age rating this profile may see."),
+                    Modifier.padding(horizontal = 40.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            // What actors are known for is not only for children
+            if (state.people.isNotEmpty() && limit == null) item(key = "people") { PeopleRow(state.people) }
             items(state.results, key = { it.provider }) { result ->
                 when {
                     result.items.isNotEmpty() -> SearchResponseRow(result.provider, result.items)

@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,7 +63,7 @@ internal fun formatBytes(bytes: Long): String = when {
 
 @Composable
 fun DownloadsScreen() {
-    val downloads by DownloadManager.downloads.collectAsState()
+    val downloads = rememberAllowed(DownloadManager.downloads.collectAsState().value, all = true) { RatedTitle.of(it.media) }.items
     val notice by DownloadManager.notice.collectAsState()
 
     Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 16.dp)) {
@@ -74,7 +76,8 @@ fun DownloadsScreen() {
             if (downloads.any { it.status == DownloadStatus.Paused || it.status == DownloadStatus.Failed }) {
                 TextButton(onClick = DownloadManager::resumeAll) { Text(tr("Resume all")) }
             }
-            OutlinedButton(onClick = {
+            // The folder has everybody's
+            if (Profiles.active.collectAsState().value.maxAge == null) OutlinedButton(onClick = {
                 DownloadManager.directory.mkdirs()
                 runCatching { Desktop.getDesktop().open(DownloadManager.directory) }
             }) { Text(tr("Open folder")) }

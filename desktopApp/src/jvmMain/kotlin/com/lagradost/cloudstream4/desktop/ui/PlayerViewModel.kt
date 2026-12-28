@@ -111,6 +111,7 @@ class PlayerViewModel(
     private val mediaUrl: String,
     private val expected: ExpectedLength = ExpectedLength(),
 ) {
+    private val library = AppData.library
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -151,8 +152,8 @@ class PlayerViewModel(
     fun loadLinks() {
         scope.launch {
             if (loadDownloaded()) return@launch
-            val own = AppData.positions.value[data]?.source
-            remembered = own ?: AppData.showSource(mediaUrl)
+            val own = library.positions.value[data]?.source
+            remembered = own ?: library.showSource(mediaUrl)
             waitingForRemembered = own == null && remembered != null
             synchronized(lock) {
                 failed = emptySet()

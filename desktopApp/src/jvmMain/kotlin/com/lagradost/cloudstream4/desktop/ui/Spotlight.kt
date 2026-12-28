@@ -167,7 +167,7 @@ fun spotlightFromSearch(item: SearchResponse, row: String): SpotlightItem = Spot
     media = item.toMediaEntry(),
 )
 
-private val SearchResponse.year: Int?
+internal val SearchResponse.year: Int?
     get() = (this as? MovieSearchResponse)?.year ?: (this as? TvSeriesSearchResponse)?.year ?: (this as? AnimeSearchResponse)?.year
 
 /** TMDB titles and details found for spotlight items, kept while the app runs */

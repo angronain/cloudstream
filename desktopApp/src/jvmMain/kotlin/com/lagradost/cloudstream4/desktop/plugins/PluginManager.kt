@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.utils.extractorApis
+import com.lagradost.cloudstream4.desktop.data.ContentLimit
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.InstalledPlugin
@@ -94,7 +95,8 @@ object PluginManager {
 
     private val GH_REGEX = Regex("^https://raw.githubusercontent.com/([A-Za-z0-9-]+)/([A-Za-z0-9_.-]+)/(.*)$")
 
-    fun providers(): List<MainAPI> = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }
+    /** The ones the active profile may use */
+    fun providers(): List<MainAPI> = APIHolder.allProviders.withLock { APIHolder.allProviders.toList() }.filter { ContentLimit.allows(it) }
 
     private fun convertRawGitUrl(url: String): String {
         if (!AppData.settings.value.jsdelivrProxy) return url

@@ -8,6 +8,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.collectAsState
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.ALL_SOURCES
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
@@ -109,7 +110,8 @@ fun PersonScreen(route: Route.Person) {
 @Composable
 private fun PersonPage(details: TmdbPersonDetails) {
     var filter by rememberSaveable { mutableStateOf(CreditFilter.All) }
-    val shown = details.credits.filter(filter::matches)
+    val credits = rememberAllowed(details.credits) { RatedTitle.of(it.title) }.items
+    val shown = credits.filter(filter::matches)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
         contentPadding = PaddingValues(start = 36.dp, end = 36.dp, top = 24.dp, bottom = 48.dp),
@@ -123,9 +125,9 @@ private fun PersonPage(details: TmdbPersonDetails) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // A filter only shows when they played in both
-                val kinds = CreditFilter.entries.filter { kind -> details.credits.any(kind::matches) }
+                val kinds = CreditFilter.entries.filter { kind -> credits.any(kind::matches) }
                 if (kinds.size > 2) kinds.forEach { kind ->
-                    ChoicePill("${kind.title} (${details.credits.count(kind::matches)})", filter == kind) { filter = kind }
+                    ChoicePill("${kind.title} (${credits.count(kind::matches)})", filter == kind) { filter = kind }
                 } else {
                     Text(tr("Filmography"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 }

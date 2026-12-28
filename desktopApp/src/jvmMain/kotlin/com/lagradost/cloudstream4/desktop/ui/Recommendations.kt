@@ -4,6 +4,8 @@ import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.I18n
@@ -43,13 +45,15 @@ object Recommendations {
         val language: String = "",
         val builtAt: Long = 0,
         val items: List<Recommendation> = emptyList(),
+        /** Whose recommendations these are */
+        val profile: String = Profile.MAIN,
         /** TMDB titles found for "name|year", null if none, so each name is only searched once */
         val found: Map<String, TmdbTitle?> = emptyMap(),
     )
 
     private var cache: Cache = runCatching { mapper.readValue<Cache>(file) }.getOrDefault(Cache())
 
-    private val _items = MutableStateFlow(cache.items)
+    private val _items = MutableStateFlow(if (cache.profile == Profiles.active.value.id) cache.items else emptyList())
     val items: StateFlow<List<Recommendation>> = _items.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
@@ -89,8 +93,9 @@ object Recommendations {
     /** Rebuilds the list if what the user rated changed, the language changed or it is a few days old */
     fun refreshIfDue() {
         if (!AppData.settings.value.recommendations) return
+        if (cache.profile != Profiles.active.value.id) _items.value = emptyList()
         val seeds = seeds()
-        if (seeds.hashCode() == cache.seeds && I18n.current == cache.language &&
+        if (cache.profile == Profiles.active.value.id && seeds.hashCode() == cache.seeds && I18n.current == cache.language &&
             System.currentTimeMillis() - cache.builtAt < MAX_AGE_MS
         ) return
         refresh()
@@ -99,6 +104,7 @@ object Recommendations {
     fun refresh() {
         if (_loading.value) return
         _loading.value = true
+        val profile = Profiles.active.value.id
         scope.launch {
             try {
                 build()
@@ -106,11 +112,13 @@ object Recommendations {
                 logError(t)
             } finally {
                 _loading.value = false
+                if (profile != Profiles.active.value.id) refreshIfDue()
             }
         }
     }
 
     private suspend fun build() {
+        val profile = Profiles.active.value.id
         val seeds = seeds()
         val limit = Semaphore(4)
         val found = cache.found.toMutableMap()
@@ -151,8 +159,9 @@ object Recommendations {
         val items = scores.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(40).map { (key, score) ->
             Recommendation(titles.getValue(key), score, because[key]?.first ?: "")
         }
-        cache = Cache(seeds.hashCode(), I18n.current, System.currentTimeMillis(), items, found)
-        _items.value = items
+        cache = Cache(seeds.hashCode(), I18n.current, System.currentTimeMillis(), items, profile, found)
+        // Someone else is watching by now
+        if (profile == Profiles.active.value.id) _items.value = items
         runCatching { mapper.writeValue(file, cache) }.onFailure { logError(it) }
     }
 
