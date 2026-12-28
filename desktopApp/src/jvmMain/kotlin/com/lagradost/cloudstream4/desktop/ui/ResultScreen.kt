@@ -448,6 +448,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                 GhostPill(rating?.stars?.let { formatStars(it) } ?: tr("Rate"), Res.drawable.star_border) { rate = true }
                             }
                             Thumbs(rating?.opinion) { AppData.setThumb(entry, it, response.year) }
+                            if (response !is LiveStreamLoadResponse) TogetherPill(entry)
                             if (Profiles.active.collectAsState().value.maxAge == null) GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
                         }
                     }

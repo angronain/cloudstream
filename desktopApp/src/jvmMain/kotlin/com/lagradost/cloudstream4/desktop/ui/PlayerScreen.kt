@@ -128,6 +128,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.bedtime
 import com.lagradost.cloudstream4.desktop.generated.resources.forward
 import com.lagradost.cloudstream4.desktop.generated.resources.fullscreen
 import com.lagradost.cloudstream4.desktop.generated.resources.fullscreen_exit
+import com.lagradost.cloudstream4.desktop.generated.resources.group
 import com.lagradost.cloudstream4.desktop.generated.resources.pause
 import com.lagradost.cloudstream4.desktop.generated.resources.pip
 import com.lagradost.cloudstream4.desktop.generated.resources.play
@@ -165,6 +166,8 @@ import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import com.lagradost.cloudstream4.desktop.net.Use
 import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
+import com.lagradost.cloudstream4.desktop.together.Together
+import com.lagradost.cloudstream4.desktop.together.roomTitleOf
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
 import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
@@ -335,6 +338,15 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         onDispose { engine.onControl = null }
     }
 
+    // Up here because the player has to know of a room before it opens the video
+    val currentIsOpen by rememberUpdatedState { engineEpisode == playable.data && engine.lengthMs > 0 && (isReal() || playing?.url in viewModel.state.value.trusted) }
+    var currentSubtitle by remember { mutableStateOf<() -> Pair<File, Long>?>({ null }) }
+    val together = rememberPlayerTogether(
+        engine, route, isOpen = { currentIsOpen() }, isStuck = { state.error != null }, isHeld = { waitsForVpn }, resumeMs = { place.positionMs },
+        subtitle = { currentSubtitle() },
+        openIndex = { index -> route.copy(index = index).let { if (inPip) navigator.replacePip(it) else navigator.replace(it) } },
+    )
+
     // The previous episode stops while the next one's links load, instead of playing on under them
     LaunchedEffect(viewModel) {
         if (viewModel.state.value.selectedLink == null && engineEpisode != null) engine.stop()
@@ -357,19 +369,24 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engineEpisode = playable.data
         playing = link
         playingFrom = viewModel.state.value.origins[link.url]
-        startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
+        startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened().let { together.startMs() ?: it }
         if (cast.open(castMedia(link), startedAtMs)) linkHere = null else playHere(link, startedAtMs)
     }
     // Up here because the picture-in-picture window shows a translation too, and the TV gives it back
     val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
     DisposableEffect(first) { onDispose { first.cancel() } }
+    SideEffect { currentSubtitle = { first.file?.let { it to first.delayMs } } }
     // Back from the TV: the video here is still open unless the TV played another one
     cast.onReturn = { positionMs, play ->
         // A TV turned off during the question leaves the episode finished
         val link = viewModel.state.value.selectedLink.takeUnless { asksStillWatching }
         if (link != null && link === linkHere) {
-            engine.seekTo(positionMs)
-            if (play) engine.setPaused(false)
+            together.quietly {
+                engine.seekTo(positionMs)
+                if (play) engine.setPaused(false)
+            }
+            // Whoever turned the TV off is done for now, and so are the others
+            if (!play && together.isFollowing) engine.setPaused(true)
         } else if (link != null) {
             val subtitle = engine.subtitleFile
             val delayMs = engine.subtitleDelayMs
@@ -486,7 +503,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     RewindAfterPause(
         engine, breaks, state.selectedLink, introEnd = { introEndBefore(skipStamps, it) },
-        goesBack = { settings.rewindAfterBreak && isReal() && route.media.type != TvType.Live && viewModel.state.value.health[playing?.url]?.live != true },
+        goesBack = { settings.rewindAfterBreak && !together.isFollowing && isReal() && route.media.type != TvType.Live && viewModel.state.value.health[playing?.url]?.live != true },
     )
     LaunchedEffect(breaks, accepted) {
         if (!accepted || sourceNotice != null) return@LaunchedEffect
@@ -500,8 +517,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     val autoSkip = remember(route) { AutoSkip() }
     var skippedNotice by remember(route) { mutableStateOf<SkipStamp?>(null) }
-    LaunchedEffect(skipStamps, settings.autoSkipIntros) {
-        if (!settings.autoSkipIntros || skipStamps.isEmpty()) return@LaunchedEffect
+    LaunchedEffect(skipStamps, settings.autoSkipIntros, together.isFollowing) {
+        // Nobody jumps for the others without meaning to
+        if (!settings.autoSkipIntros || skipStamps.isEmpty() || together.isFollowing) return@LaunchedEffect
         snapshotFlow { engine.timeMs }.collect { time ->
             val stamp = autoSkip.next(skipStamps, time) ?: return@collect
             engine.seekTo(stamp.endMs)
@@ -554,6 +572,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
             val asleep = SleepTimer.shared.episodeEnded()
+            if (hasNext && !nextCancelled && !asleep) together.awaitAllFinished()
             if (hasNext && !nextCancelled && !asleep) {
                 asksStillWatching = settings.askStillWatching && StillWatching.shared.asks(onTv = engine.remote != null)
                 if (asksStillWatching) {
@@ -602,7 +621,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             override val isStarting get() = startsSoon
             override val volume get() = engine.volume
             override fun fadeTo(fraction: Float) = engine.fadeTo(fraction)
-            override fun pause() = engine.setPaused(true)
+            override fun pause() {
+                // Someone who sleeps does not stop the others
+                Together.leave()
+                engine.setPaused(true)
+            }
             override fun saveProgress() = currentSaveProgress()
         })
     }
@@ -743,9 +766,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
+    // The screens to choose from, null while nobody is asked
+    var displays by remember { mutableStateOf<List<Display>?>(null) }
     fun toggleFullscreen() {
         windowState ?: return
-        windowState.placement = if (isFullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
+        if (isFullscreen) scope.launch { Displays.leave(windowState) } else windowState.placement = WindowPlacement.Fullscreen
     }
 
     val seekMs = settings.seekSeconds * 1000L
@@ -1519,7 +1544,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 }
                             }
                         }
-                        if (engine.remote == null) MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus) { close ->
+                        if (engine.remote == null && !together.isFollowing) MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus) { close ->
                             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 DropdownMenuItem(text = { Text("${rate}x") }, onClick = {
                                     close()
@@ -1537,15 +1562,37 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 is SleepMode.At -> now.let { tr("{0} min", sleepMinutesLeft(sleepTimer.remainingMs ?: 0)) }
                             },
                         ) { close -> SleepTimerItems(sleepTimer, sleepMode, close) }
+                        MenuButton(Res.drawable.group, tr("Watch together"), openMenus, focus, label = Together.view?.people?.size?.takeIf { it > 1 }?.toString()) { close ->
+                            TogetherMenu(together.isFollowing, offer = { Together.offer(roomTitleOf(route.media, playable), engine.timeMs) }, close)
+                        }
                         CastButton(cast, openMenus, focus) { device -> state.selectedLink?.let { cast.start(device, castMedia(it), engine.timeMs) } }
                         if (engine.remote == null) ControlButton(Res.drawable.pip, tr("Picture-in-picture (P)")) { enterPip() }
-                        ControlButton(if (isFullscreen) Res.drawable.fullscreen_exit else Res.drawable.fullscreen, tr("Fullscreen")) {
-                            toggleFullscreen()
+                        Box {
+                            DisplayMenu(displays, onPick = { display ->
+                                displays = null
+                                openMenus.intValue--
+                                focus.requestFocus()
+                                windowState?.let { state -> scope.launch { Displays.fill(display, state, mainWindow) } }
+                            }) {
+                                displays = null
+                                openMenus.intValue--
+                            }
+                            ControlButton(if (isFullscreen) Res.drawable.fullscreen_exit else Res.drawable.fullscreen, tr("Fullscreen")) {
+                                // A projector or TV that is connected is what the video is for, probably
+                                val all = if (isFullscreen || engine.remote != null) emptyList() else Displays.around(mainWindow)
+                                if (all.size > 1) {
+                                    // Keeps the controls while it asks
+                                    if (displays == null) openMenus.intValue++
+                                    displays = all
+                                } else toggleFullscreen()
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (Together.view != null && words.card == null) TogetherNotices(Together.view, Together.notice, isFullscreen, controlsVisible)
 
         if (asksStillWatching && hasNext) {
             LaunchedEffect(Unit) { focus.requestFocus() }

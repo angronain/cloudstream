@@ -266,6 +266,10 @@ data class Settings(
     val syncFolder: String = "",
     /** Listens on the home network for the phones and TVs that were paired, to sync the library with their CloudStream app */
     val phoneSync: Boolean = false,
+    /** What others are shown when watching together, empty is "Somebody" */
+    val togetherName: String = "",
+    /** The user's own relay for watching together with people elsewhere, with its key, see the folder relay. Empty is at home only. */
+    val togetherRelay: String = "",
     /** Shows what is playing on the Discord profile */
     val discordPresence: Boolean = false,
     /** Another Discord application to show instead of CloudStream's, from discord.com/developers/applications */

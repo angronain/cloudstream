@@ -512,7 +512,7 @@ class VlcEngine(
         if (startMs > 0) options += ":start-time=${startMs / 1000.0}"
         blankMs = 0
         val volume = volume
-        val rate = rate
+        val rate = rateForNow ?: rate
         val shade = VideoDecoding.canShade
         vlc {
             onChip = chip
@@ -628,8 +628,11 @@ class VlcEngine(
         AppData.updateSettings { it.copy(playerRate = value) }
     }
 
+    private var rateForNow: Float? = null
+
     /** Plays at [speed] for now, to stay together with others. Null goes back to the chosen one, which stays what it is. */
     fun playAt(speed: Float?) {
+        rateForNow = speed
         if (remote != null) return
         val now = speed ?: rate
         vlc { player.controls().setRate(now) }

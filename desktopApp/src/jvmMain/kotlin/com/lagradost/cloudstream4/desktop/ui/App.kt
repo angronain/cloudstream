@@ -153,6 +153,7 @@ fun App(navigator: Navigator) {
             ProfilePages(navigator, chosen)
             // It belongs to the computer: for every profile, also while none is chosen yet, and without a PIN
             if (navigator.current !is Route.Player) Box(Modifier.fillMaxSize()) { VlcSetupBanner(Modifier.align(Alignment.BottomStart)) }
+            if (chosen) TogetherHost(navigator)
             PinDialog(navigator)
         }
     }

@@ -202,6 +202,15 @@ compose.desktop {
                             <key>NSAllowsArbitraryLoadsInWebContent</key>
                             <true/>
                         </dict>
+                        <key>CFBundleURLTypes</key>
+                        <array>
+                            <dict>
+                                <key>CFBundleURLName</key>
+                                <string>Watch together</string>
+                                <key>CFBundleURLSchemes</key>
+                                <array><string>cloudstreamtogether</string></array>
+                            </dict>
+                        </array>
                         <key>NSBonjourServices</key>
                         <array>
                             <string>_googlecast._tcp</string>

@@ -35,7 +35,8 @@ class Steering(private val room: Room, private val player: SteeredPlayer, privat
         }
         val look = player.look()
         // A TV has a remote of its own, which this app only sees the result of
-        if (!player.canChangeSpeed && isFollowing) outside.read(look)?.let { (play, seek) ->
+        if (player.canChangeSpeed) outside.reset()
+        else if (isFollowing) outside.read(look)?.let { (play, seek) ->
             if (play != null) room.move(if (play) MoveKind.Play else MoveKind.Pause, look.positionMs)
             if (seek != null) room.move(MoveKind.Seek, seek)
         }
