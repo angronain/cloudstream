@@ -140,7 +140,8 @@ internal class FileAhead(
     private fun hurry(index: Int, now: Long) {
         val run = blocks[index]?.owner ?: return
         if (!hadCompany || run.isStopped || now - run.progressAt < SILENT_MS) return
-        transfer.refused("one went silent")
+        // When all of them are silent it is the network
+        if (runs.any { it !== run && it.progressAt - run.progressAt > SILENT_MS / 2 }) transfer.refused("one went silent")
         run.stop()
     }
 
