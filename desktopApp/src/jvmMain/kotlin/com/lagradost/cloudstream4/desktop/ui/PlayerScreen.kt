@@ -166,6 +166,7 @@ import com.lagradost.cloudstream4.desktop.net.Use
 import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import com.lagradost.cloudstream4.desktop.subtitles.SubtitleFiles
+import com.lagradost.cloudstream4.desktop.subtitles.inside.isInside
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
 import com.lagradost.cloudstream4.desktop.subtitles.words.fileOfTrack
 import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
@@ -177,6 +178,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.DrawableResource
@@ -529,6 +531,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
         isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
     )
+    val inside = rememberInsideSubtitles(
+        engine, state.selectedLink?.takeIf { accepted },
+        isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
+    )
     // Where the last link that ended too early did
     var cutOffAt by remember(route) { mutableStateOf<Long?>(null) }
     LaunchedEffect(engine.hasFinished) {
@@ -742,7 +748,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles)
+    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles, inside)
+    // The ones inside the video as files, for all but the first subtitle: VLC draws them there
+    val insideFiles = remember(inside, engine.subtitleTracks, state.subtitles, inside?.unreadable) {
+        val nextTo = engine.subtitleTracks.map { it.id }.filterTo(HashSet()) { fileOfTrack(engine.subtitleTracks, it, state.subtitles) != null }
+        inside?.files(engine.subtitleTracks, nextTo).orEmpty()
+    }
+    GrowingSubtitleEffect(engine, inside, second)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
     fun toggleFullscreen() {
@@ -827,6 +839,14 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
     }
+    /** The file of [subtitle], for a second subtitle inside a stream only with the lines that are said now */
+    suspend fun load(subtitle: SubtitleFile, refusals: HostRefusals? = null, quiet: Boolean = false): File? =
+        if (subtitle.isInside) inside?.growing(subtitle, engine.subtitleTracks, mayFollow = !quiet)?.firstOrNull() else viewModel.downloadSubtitle(subtitle, refusals)
+    /** With all of its lines, which a translation needs */
+    suspend fun loadWhole(subtitle: SubtitleFile): File? {
+        if (!subtitle.isInside) return viewModel.downloadSubtitle(subtitle)
+        return inside?.whole(subtitle, engine.subtitleTracks) { showSubtitleNotice(tr("Reading the subtitles inside the video… {0}%", it)) }
+    }
     /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does, and goes on with [orElse] */
     fun showSubtitle(
         slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, orElse: () -> Unit = {}, fetch: (suspend () -> SubtitleFile?)? = null,
@@ -838,7 +858,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             // The online one is only looked for once the others failed, downloads there are limited
             for (next in refusals.worthTrying(candidates, 12) { it.url } + listOf(null)) {
                 val subtitle = next ?: fetch?.invoke() ?: break
-                val local = viewModel.downloadSubtitle(subtitle, refusals)
+                val local = load(subtitle, refusals, quiet)
                 if (local == null) {
                     AppLog.log("Subtitles: ${subtitle.lang} could not be downloaded")
                     continue
@@ -854,7 +874,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     slot.retimed = false
                     slot.changeDelay(0)
                     if (!quiet || slot === first) subtitleNotice = null
-                    if (AppData.settings.value.autoSyncSubtitles) syncSubtitle(slot, manual = false)
+                    // Those inside the video are in time with it
+                    if (AppData.settings.value.autoSyncSubtitles && !subtitle.isInside) syncSubtitle(slot, manual = false)
                     return@launch
                 }
             }
@@ -911,9 +932,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     val isLocal = state.selectedLink?.url?.startsWith("file:") == true
     fun translator(byUser: Boolean) = PlayerTranslation.Player(
-        state.subtitles, viewModel::downloadSubtitle, if (isLocal && !byUser) null else ::findOnline,
+        state.subtitles + insideFiles, ::loadWhole, if (isLocal && !byUser) null else ::findOnline,
         show = { slot, subtitle -> showSubtitle(slot, listOf(subtitle)) }, sync = { syncSubtitle(it, manual = false) },
-        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) },
+        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) }, isSlow = { it.isInside && !isLocal },
     )
     PlayerTranslationEffects(translation, engine, first, second, translator(byUser = true))
     /** A real subtitle in [language] is better than a translation */
@@ -968,7 +989,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             second.isChosen = true
             return@LaunchedEffect
         }
-        val files = state.subtitles.filter { SubtitleLanguage.matches(language, it.lang, it.langTag) }
+        val files = (state.subtitles + insideFiles).filter { SubtitleLanguage.matches(language, it.lang, it.langTag) }
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         second.isChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension for the second one")
@@ -1435,7 +1456,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             if (engine.remote == null) {
                                 HorizontalDivider()
                                 SecondSubtitleItems(
-                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.file == null,
+                                    second, state.subtitles + insideFiles,
+                                    hasEmbedded = engine.subtitleTracks.count { it.id >= 0 } > insideFiles.size && first.file == null,
                                     turnOff = {
                                         close()
                                         second.turnOff()

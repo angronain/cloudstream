@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.subtitles.inside.isInside
 
 private fun SubtitleFile.languageGroup(): String =
     langTag?.substringBefore('-')?.lowercase() ?: lang.trim().lowercase()
@@ -96,7 +97,7 @@ fun SubtitleTimingItems(slot: SubtitleSlot, sync: () -> Unit, indent: Dp = 0.dp)
 fun SecondSubtitleItems(
     second: SecondSubtitle,
     subtitles: List<SubtitleFile>,
-    /** The video has subtitles of its own, which are missing from the choices here */
+    /** The video has subtitles of its own which are missing from the choices here, because they are pictures or cannot be read */
     hasEmbedded: Boolean,
     turnOff: () -> Unit,
     pick: (SubtitleFile) -> Unit,
@@ -115,7 +116,7 @@ fun SecondSubtitleItems(
     if (!open) return
     val indent = 20.dp
     if (hasEmbedded) DropdownMenuItem(
-        text = { Text(tr("Subtitles inside the video can only be the first one"), style = MaterialTheme.typography.bodySmall) },
+        text = { Text(tr(if (subtitles.any { it.isInside }) "Subtitles that are pictures can only be the first one" else "Subtitles inside the video can only be the first one"), style = MaterialTheme.typography.bodySmall) },
         onClick = {},
         enabled = false,
         contentPadding = inset(indent),
