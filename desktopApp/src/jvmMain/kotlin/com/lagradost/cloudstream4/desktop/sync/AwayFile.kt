@@ -55,6 +55,7 @@ private fun SyncSnapshot.atTime(time: (Long) -> Long) = copy(
     history = history.map { it.copy(updatedAt = time(it.updatedAt)) },
     positions = positions.mapValues { it.value.copy(updatedAt = time(it.value.updatedAt)) },
     changes = changes.mapValues { time(it.value) },
+    ownLists = ownLists.atTime(time),
 )
 
 internal fun SyncFile.toStorage(ahead: Long) = atTime { StorageClock.toStorage(it, ahead) }
@@ -80,5 +81,9 @@ private fun SyncSnapshot.cleaned(): SyncSnapshot {
         history = history.filter { clean(it.media.url) && clean(it.episodeData.orEmpty()) }.map { it.copy(media = it.media.cleaned(), source = it.source.cleaned()) },
         positions = positions.filterKeys(::clean).mapValues { it.value.copy(source = it.value.source.cleaned(), mediaUrl = it.value.mediaUrl?.takeIf(::clean)) },
         changes = changes.filterKeys { clean(it.substringAfter(':')) },
+        // A title that is missing in a list is no removal, that is only what the list says was removed
+        ownLists = ownLists.copy(lists = ownLists.lists.map { list ->
+            list.copy(titles = list.titles.filter { clean(it.media.url) }.map { it.copy(media = it.media.cleaned()) }, removed = list.removed.filterKeys(::clean))
+        }),
     )
 }
