@@ -47,7 +47,7 @@ class PhoneProfilesTest {
         dir = Files.createTempDirectory("phone-profiles").toFile()
         store = AppStore(dir, { secrets }, true, pinRounds = 10)
         child = store.profiles.create(Profile("", "Child", maxAge = 7))
-        runBlocking { store.profiles.setPin(Profile.MAIN, "4711") }
+        runBlocking { store.profiles.setPin(Profile.MAIN, PIN) }
         library(Profile.MAIN).setWatchList(media(ADULT), WatchList.Watching)
         library(child.id).setWatchList(media(CHILD), WatchList.Watching)
         pairings = PhonePairings(
@@ -152,10 +152,12 @@ class PhoneProfilesTest {
         val sent = DesktopLibrary.records(library(Profile.MAIN).syncSnapshot("SECRET-DEVICE", "")).toString()
         assertTrue(ADULT in sent)
         val pin = assertNotNull(store.profiles.list.value.first { it.id == Profile.MAIN }.pin)
-        listOf("SECRET", "someone", pin, "4711").forEach { assertTrue(it !in sent, it) }
+        listOf("SECRET", "someone", pin, PIN).forEach { assertTrue(it !in sent, it) }
     }
 
     private companion object {
+        /** Long, so no hash or time of day has it in it by chance */
+        const val PIN = "99887766"
         const val ADULT = "https://test/adult"
         const val CHILD = "https://test/child"
         const val PHONE = "https://test/phone"

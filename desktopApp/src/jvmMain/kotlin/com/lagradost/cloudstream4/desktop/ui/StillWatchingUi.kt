@@ -92,7 +92,7 @@ internal fun StillWatchingPanel(next: String, onGoOn: () -> Unit, onLeave: () ->
         Column(Modifier.widthIn(max = 560.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("Still watching?"), color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text(
-                tr("Next: {0}", next), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyLarge,
+                tr("Next episode: {0}", next), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
