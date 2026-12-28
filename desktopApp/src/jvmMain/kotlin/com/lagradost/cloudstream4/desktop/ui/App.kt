@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream4.desktop.ui
 
 import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.start.StartStep
+import com.lagradost.cloudstream4.desktop.start.StartTimes
 import androidx.compose.material3.IconButton
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import androidx.compose.foundation.layout.Box
@@ -106,6 +108,7 @@ fun App(navigator: Navigator) {
         Sync.start()
         PhoneSync.start()
         PluginManager.loadAll()
+        StartTimes.mark(StartStep.Extensions)
         loadingPlugins = false
         val failed = PluginManager.errors.value.size
         if (failed > 0) notify("$failed extensions failed to load, see the Extensions tab")
