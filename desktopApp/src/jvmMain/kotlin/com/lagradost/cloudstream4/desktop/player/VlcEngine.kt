@@ -3,8 +3,6 @@ package com.lagradost.cloudstream4.desktop.player
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
@@ -12,9 +10,6 @@ import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.player.setup.LinuxPlan
 import com.lagradost.cloudstream4.desktop.player.setup.NativeArch
 import com.lagradost.cloudstream4.desktop.player.setup.VlcFolder
-import org.jetbrains.skia.Bitmap
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ImageInfo
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
 import uk.co.caprica.vlcj.media.VideoOrientation
@@ -28,15 +23,10 @@ import uk.co.caprica.vlcj.log.NativeLog
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormat
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.BufferFormatCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.RenderCallback
-import uk.co.caprica.vlcj.player.embedded.videosurface.callback.format.RV32BufferFormat
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.awt.GraphicsEnvironment
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
@@ -158,7 +148,7 @@ object Vlc {
 }
 
 /**
- * Wraps a LibVLC media player that renders frames into a Compose [ImageBitmap], so the video
+ * Wraps a LibVLC media player that gives its pictures to Compose, so the video
  * can be drawn with regular Compose UI layered on top, on every desktop platform.
  */
 class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
@@ -166,7 +156,11 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         AppLog.log("Player: opening")
     }
 
-    var frame by mutableStateOf<ImageBitmap?>(null)
+    /** Only to be read while drawing: it changes with every picture, and what else reads it is made again each time */
+    internal var picture by mutableStateOf<VideoPicture?>(null)
+        private set
+    /** If there is anything to show of the video yet */
+    var hasPicture by mutableStateOf(false)
         private set
     var isPlaying by mutableStateOf(false)
         private set
@@ -214,19 +208,13 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     val maxVolume: Int get() = if (remote != null) 100 else 200
     private var volumeHere = 100
 
-    /** Only touched on the UI thread */
-    private var bitmap = Bitmap()
-    private var bitmapInfo: ImageInfo? = null
-
-    /** Written by the VLC threads */
-    @Volatile
-    private var imageInfo: ImageInfo? = null
-    @Volatile
-    private var frameBytes = ByteArray(0)
     private val framePending = AtomicBoolean(false)
     @Volatile
     private var released = false
 
+    /** If the colours of the open video may be made on the graphics chip, see [PictureShader] */
+    @Volatile
+    private var shades = false
     /** If the open video may come from the video chip, see [VideoDecoding] */
     @Volatile
     private var onChip = false
@@ -241,8 +229,8 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     private var blankMs = 0L
 
     /**
-     * Off while nothing shows the video (window minimized or app hidden). Every frame is copied and
-     * uploaded to the GPU, skipping that saves most of the CPU and battery the player uses, audio keeps playing.
+     * Off while nothing shows the video (window minimized or app hidden). Every frame is uploaded to the GPU
+     * and drawn, skipping that saves CPU and battery, audio keeps playing.
      */
     @Volatile
     var renderFrames = true
@@ -261,66 +249,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     private val player: EmbeddedMediaPlayer = factory.mediaPlayers().newEmbeddedMediaPlayer()
 
     init {
-        val formatCallback = object : BufferFormatCallback {
-            override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
-                // Never block on the UI thread here, release() on the UI thread waits for VLC threads
-                val (width, height) = if (onChip) VideoDecoding.frameSize(sourceWidth, sourceHeight) else frameSize(sourceWidth, sourceHeight)
-                AppLog.log("Player: video is ${sourceWidth}x$sourceHeight, drawn at ${width}x$height")
-                // A first guess until the track info arrives
-                if (sourceHeight > 0) ui { if (videoAspect == null) videoAspect = sourceWidth.toFloat() / sourceHeight }
-                frameBytes = ByteArray(width * height * 4)
-                imageInfo = ImageInfo.makeN32(width, height, ColorAlphaType.OPAQUE)
-                return RV32BufferFormat(width, height)
-            }
-
-            // Its display size ignores non-square pixels, the shape comes from the track info instead
-            override fun newFormatSize(bufferWidth: Int, bufferHeight: Int, displayWidth: Int, displayHeight: Int) = Unit
-            override fun allocatedBuffers(buffers: Array<out ByteBuffer>) = Unit
-        }
-
-        val renderCallback = object : RenderCallback {
-            override fun lock(mediaPlayer: MediaPlayer) = Unit
-            override fun unlock(mediaPlayer: MediaPlayer) = Unit
-
-            override fun display(
-                mediaPlayer: MediaPlayer,
-                nativeBuffers: Array<out ByteBuffer>,
-                bufferFormat: BufferFormat,
-                displayWidth: Int,
-                displayHeight: Int,
-            ) {
-                framesOfVideo++
-                if (!renderFrames) return
-                // Drop frames instead of queueing them if the UI thread falls behind
-                if (!framePending.compareAndSet(false, true)) return
-                val buffer = nativeBuffers[0]
-                buffer.rewind()
-                if (buffer.remaining() < frameBytes.size) {
-                    framePending.set(false)
-                    return
-                }
-                val bytes = frameBytes
-                val info = imageInfo
-                buffer.get(bytes)
-                SwingUtilities.invokeLater {
-                    try {
-                        if (info != null && !released) {
-                            if (bitmapInfo != info) {
-                                bitmap.close()
-                                bitmap = Bitmap().apply { allocPixels(info) }
-                                bitmapInfo = info
-                            }
-                            bitmap.installPixels(bytes)
-                            frame = bitmap.asComposeImageBitmap()
-                        }
-                    } finally {
-                        framePending.set(false)
-                    }
-                }
-            }
-        }
-
-        player.videoSurface().set(factory.videoSurfaces().newVideoSurface(formatCallback, renderCallback, true))
+        player.videoSurface().set(PictureSurface(::pictureFormat, ::show))
         AppLog.log("Player: video output ready")
         player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer: MediaPlayer) {
@@ -366,6 +295,42 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
                 id: Int,
             ) = refreshTracks()
         })
+    }
+
+    /** Never blocks on the UI thread, release() on the UI thread waits for VLC threads. The same goes for [show]. */
+    private fun pictureFormat(codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
+        val planes = if (shades && !onChip) source?.let(PictureFormat::planes)?.takeIf(PictureShader::takes) else null
+        val format = planes ?: run {
+            // Without the padding decoders add, VLC would stretch the picture over it. What it decoded on a chip it handles itself.
+            val inMemory = source?.takeIf { PlaneKind.of(it.chroma) != null }
+            val (width, height) = when {
+                onChip -> VideoDecoding.frameSize(codedWidth, codedHeight)
+                inMemory != null -> frameSize(inMemory.width, inMemory.height)
+                else -> frameSize(codedWidth, codedHeight)
+            }
+            PictureFormat.rgb(width, height)
+        }
+        val (width, height) = source?.let { it.width to it.height } ?: (codedWidth to codedHeight)
+        AppLog.log("Player: video is ${width}x$height ${source?.chroma.orEmpty()}, drawn from ${format.width}x${format.height} ${format.chroma}")
+        // A first guess until the track info arrives
+        if (height > 0) ui { if (videoAspect == null) videoAspect = width.toFloat() / height }
+        return format
+    }
+
+    private fun show(next: VideoPicture): Boolean {
+        framesOfVideo++
+        // Drop frames instead of queueing them if the UI thread falls behind
+        if (!renderFrames || !framePending.compareAndSet(false, true)) return false
+        next.finish()
+        SwingUtilities.invokeLater {
+            framePending.set(false)
+            if (released) return@invokeLater next.close()
+            val last = picture
+            picture = next
+            hasPicture = true
+            last?.close()
+        }
+        return true
     }
 
     private fun ui(block: () -> Unit) = SwingUtilities.invokeLater(block)
@@ -516,8 +481,10 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         blankMs = 0
         val volume = volume
         val rate = rate
+        val shade = VideoDecoding.canShade
         vlc {
             onChip = chip
+            shades = shade
             // Preparing closes the previous video, everything VLC says from then on is about this one
             player.media().prepare(url, *options.toTypedArray())
             framesOfVideo = 0
@@ -685,12 +652,13 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     fun release() {
         if (released) return
         released = true
-        frame = null
+        hasPicture = false
+        picture?.close()
+        picture = null
         // Releasing blocks until LibVLC is done, keep that off the UI thread
         Thread {
             player.controls().stop()
             player.release()
-            SwingUtilities.invokeLater { bitmap.close() }
         }.start()
     }
 }

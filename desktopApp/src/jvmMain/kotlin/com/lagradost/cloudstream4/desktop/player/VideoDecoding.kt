@@ -1,8 +1,11 @@
 package com.lagradost.cloudstream4.desktop.player
 
+import androidx.compose.ui.awt.ComposeWindow
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.OperatingSystem
+import java.awt.Window
+import org.jetbrains.skiko.GraphicsApi
 
 /**
  * Decoding on the video chip of a Mac. 4K HEVC in 10 bit takes three processor cores without it and still drops frames,
@@ -19,6 +22,13 @@ internal object VideoDecoding {
 
     /** If the next video should use the chip */
     val wantsChip: Boolean get() = canUseChip && AppData.settings.value.hardwareDecoding
+
+    /**
+     * If the graphics chip can turn the pictures into red, green and blue. Not when the app is drawn by the processor,
+     * as in some virtual machines: VLC is faster at it then.
+     */
+    val canShade: Boolean
+        get() = Window.getWindows().none { it is ComposeWindow && it.renderApi in setOf(GraphicsApi.SOFTWARE_FAST, GraphicsApi.SOFTWARE_COMPAT) }
 
     /**
      * For everything VLC opens. On a Mac without the chip, videos that may use it get [chipOptions] on top.
