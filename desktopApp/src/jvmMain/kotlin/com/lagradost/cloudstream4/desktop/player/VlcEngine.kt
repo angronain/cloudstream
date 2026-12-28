@@ -254,6 +254,13 @@ class VlcEngine(
     /** Called when the user moves to another place in the video */
     var onSeek: ((Long) -> Unit)? = null
 
+    /** When the player last said where it is, by [System.nanoTime]. It only does a few times a second. */
+    var timeSeenAt = 0L
+        private set
+
+    /** Hears what is done with the video while it is watched together with others: if it should play, or the place to go to. True if they decide when. */
+    var onSteer: ((play: Boolean?, seekMs: Long?) -> Boolean)? = null
+
     /** Asked first when someone plays or seeks, true if that was meant for something else, like a question over the video */
     var onControl: (() -> Boolean)? = null
 
@@ -286,12 +293,16 @@ class VlcEngine(
             }
             override fun videoOutput(mediaPlayer: MediaPlayer, newCount: Int) = refreshAspect()
             override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) = ofVideo { isBuffering = newCache < 100f }
-            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) = ofVideo {
-                if (onChip && framesOfVideo == 0) {
-                    blankMs += VideoDecoding.played(timeMs, newTime)
-                    if (blankMs >= VideoDecoding.BLANK_MS) leaveChip()
+            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) {
+                val seenAt = System.nanoTime()
+                ofVideo {
+                    if (onChip && framesOfVideo == 0) {
+                        blankMs += VideoDecoding.played(timeMs, newTime)
+                        if (blankMs >= VideoDecoding.BLANK_MS) leaveChip()
+                    }
+                    timeMs = newTime
+                    timeSeenAt = seenAt
                 }
-                timeMs = newTime
             }
             override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ofVideo { lengthMs = newLength }
             override fun elementaryStreamAdded(
@@ -472,6 +483,7 @@ class VlcEngine(
         isPlaying = state.playing
         isBuffering = state.buffering
         timeMs = state.timeMs
+        timeSeenAt = System.nanoTime()
         if (state.lengthMs > 0) lengthMs = state.lengthMs
         volume = state.volume
         hasFinished = state.finished
@@ -542,6 +554,7 @@ class VlcEngine(
 
     fun togglePause() {
         if (onControl?.invoke() == true) return
+        if (onSteer?.invoke(!isPlaying, null) == true) return
         remote?.let { return it.setPaused(isPlaying) }
         if (hasFinished) {
             hasFinished = false
@@ -557,6 +570,7 @@ class VlcEngine(
 
     fun setPaused(paused: Boolean) {
         if (!paused && onControl?.invoke() == true) return
+        if (onSteer?.invoke(!paused, null) == true) return
         remote?.let { return it.setPaused(paused) }
         vlc { player.controls().setPause(paused) }
     }
@@ -564,7 +578,9 @@ class VlcEngine(
     fun seekTo(ms: Long) {
         if (onControl?.invoke() == true) return
         val clamped = if (lengthMs > 0) ms.coerceIn(0, lengthMs) else ms.coerceAtLeast(0)
+        if (onSteer?.invoke(null, clamped) == true) return
         timeMs = clamped
+        timeSeenAt = System.nanoTime()
         onSeek?.invoke(clamped)
         remote?.let { return it.seekTo(clamped) }
         vlc { player.controls().setTime(clamped) }
@@ -610,6 +626,13 @@ class VlcEngine(
         rate = value
         vlc { player.controls().setRate(value) }
         AppData.updateSettings { it.copy(playerRate = value) }
+    }
+
+    /** Plays at [speed] for now, to stay together with others. Null goes back to the chosen one, which stays what it is. */
+    fun playAt(speed: Float?) {
+        if (remote != null) return
+        val now = speed ?: rate
+        vlc { player.controls().setRate(now) }
     }
 
     fun selectAudio(id: Int) {
