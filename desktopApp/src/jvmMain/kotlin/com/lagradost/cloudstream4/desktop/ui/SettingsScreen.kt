@@ -242,6 +242,11 @@ fun SettingsScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SwitchRow(
+                tr("Carry on with another extension"),
+                tr("When none of an extension's links play, looks for the same movie or episode in your other extensions and goes on from the same place. If it is not sure, it lets you pick."),
+                settings.otherExtensions,
+            ) { on -> AppData.updateSettings { it.copy(otherExtensions = on) } }
+            SwitchRow(
                 tr("Skip intros automatically"),
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
                 settings.autoSkipIntros,

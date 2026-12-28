@@ -52,7 +52,7 @@ private fun box(type: String, content: ByteArray): ByteArray = ByteArrayOutputSt
     }
 }.toByteArray()
 
-private fun mp4(seconds: Int, fragmented: Boolean = false): ByteArray {
+internal fun mp4(seconds: Int, fragmented: Boolean = false): ByteArray {
     val header = ByteArrayOutputStream().also {
         DataOutputStream(it).run {
             writeInt(0); writeInt(0); writeInt(0)
@@ -71,7 +71,7 @@ private fun mediaPlaylist(segments: Int, end: Boolean = true) = buildString {
 }
 
 /** A web server on this computer that counts what it is asked */
-private class TestServer : AutoCloseable {
+internal class TestServer : AutoCloseable {
     val requests = ConcurrentHashMap<String, AtomicInteger>()
     val headers = ConcurrentHashMap<String, Map<String, List<String>>>()
     private val threads = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }

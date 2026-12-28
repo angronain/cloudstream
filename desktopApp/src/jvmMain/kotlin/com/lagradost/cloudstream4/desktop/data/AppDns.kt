@@ -32,8 +32,8 @@ object AppDns : Dns {
 
     /** Extensions use these two clients, the stream proxy and downloads build on the first */
     fun install() {
-        app.baseClient = app.baseClient.newBuilder().dns(this).build()
-        insecureApp.baseClient = insecureApp.baseClient.newBuilder().dns(this).build()
+        app.baseClient = app.baseClient.newBuilder().dns(this).addInterceptor(Connection.watcher).build()
+        insecureApp.baseClient = insecureApp.baseClient.newBuilder().dns(this).addInterceptor(Connection.watcher).build()
     }
 
     override fun lookup(hostname: String): List<InetAddress> = resolver(AppData.settings.value.dns).lookup(hostname)

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream4.desktop.downloads.FollowedShows
+import com.lagradost.cloudstream4.desktop.failover.OtherSources
 import com.lagradost.cloudstream4.desktop.notify.EpisodeAlerts
 import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -263,6 +264,9 @@ class ProfileData internal constructor(
 
     /** The shows whose next episodes are downloaded by themselves */
     internal val followedShows = FollowedShows(downloadStore)
+
+    /** Where else its shows play when their own extension fails */
+    internal val otherSources = OtherSources(store)
 
     /** Its sign in to Trakt and AniList, with what is sent there */
     val trakt: TraktSession by lazy { TraktSession(this) }

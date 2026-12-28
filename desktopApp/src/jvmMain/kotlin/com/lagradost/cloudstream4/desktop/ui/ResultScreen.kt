@@ -95,6 +95,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.bookmark_border
 import com.lagradost.cloudstream4.desktop.generated.resources.open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.star
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionUse
 import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -142,7 +144,7 @@ private suspend fun load(media: MediaEntry): ResultState {
         ?: return ResultState.Error(tr("The extension {0} is not installed or failed to load", media.apiName))
     return try {
         val response = withContext(Dispatchers.IO) {
-            UserActions.during(api, api.loadTimeoutMs ?: 60_000L) { api.load(media.url) }
+            ExtensionHealth.shared.measure(api, ExtensionUse.Page, media.url) { UserActions.during(api, api.loadTimeoutMs ?: 60_000L) { api.load(media.url) } }
         }
         response?.let {
             KnownTitles.remember(media.url, it)

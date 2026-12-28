@@ -69,6 +69,8 @@ data class SavedSource(
     val quality: Int = 0,
     val type: ExtractorLinkType = ExtractorLinkType.VIDEO,
     val headers: Map<String, String> = emptyMap(),
+    /** The extension it is from when that is not the title's own, which had no link that worked */
+    val extension: String? = null,
 ) {
     /** If [link] is the same source and quality, possibly with a fresh url */
     fun matches(link: ExtractorLink): Boolean = link.source == source && link.name == name && link.quality == quality
@@ -184,6 +186,8 @@ data class Settings(
     val seekPreviews: SeekPreviewMode = SeekPreviewMode.Always,
     /** Sources above this height are only played when nothing else works, 0 is no limit */
     val maxQuality: Int = 0,
+    /** When no link of an extension works, goes on with the same title from another one */
+    val otherExtensions: Boolean = true,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     /** How many of the next episodes are kept downloaded, for the shows where that is turned on */
