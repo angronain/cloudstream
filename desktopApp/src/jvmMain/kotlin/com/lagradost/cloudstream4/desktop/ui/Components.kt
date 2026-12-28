@@ -209,7 +209,8 @@ fun mediaMenu(entry: MediaEntry, navigator: Navigator): List<ContextMenuItem> {
         WatchList.entries.filter { it != current }.map { list ->
             ContextMenuItem(if (current == null) tr("Add to {0}", list.title) else tr("Move to {0}", list.title)) { AppData.setWatchList(entry, list) }
         } +
-        listOfNotNull(current?.let { ContextMenuItem(tr("Remove bookmark")) { AppData.toggleBookmark(entry) } })
+        listOfNotNull(current?.let { ContextMenuItem(tr("Remove bookmark")) { AppData.toggleBookmark(entry) } }) +
+        ownListItem(entry, navigator)
 }
 
 @Composable

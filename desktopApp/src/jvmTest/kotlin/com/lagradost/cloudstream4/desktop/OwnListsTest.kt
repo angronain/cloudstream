@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.lagradost.cloudstream3.TvType
@@ -25,6 +27,10 @@ import com.lagradost.cloudstream4.desktop.sync.AwayFile
 import com.lagradost.cloudstream4.desktop.sync.cleaned
 import com.lagradost.cloudstream4.desktop.sync.fromStorage
 import com.lagradost.cloudstream4.desktop.sync.toStorage
+import com.lagradost.cloudstream4.desktop.ui.DropPlace
+import com.lagradost.cloudstream4.desktop.ui.Navigator
+import com.lagradost.cloudstream4.desktop.ui.OwnListDialog
+import com.lagradost.cloudstream4.desktop.ui.Route
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
@@ -268,6 +274,34 @@ class OwnListsTest {
         assertEquals(listOf("Zoo", "Été", "eau", "Fin"), shown(ListSort.Hand))
         assertEquals(listOf("Été", "eau", "Fin", "Zoo"), shown(ListSort.Added))
         assertEquals(listOf("eau", "Été", "Fin", "Zoo"), shown(ListSort.Name))
+    }
+
+    @Test
+    fun `where a dragged card goes`() {
+        // Two rows, the first one with a taller card
+        val cards = mapOf("a" to Rect(0f, 0f, 100f, 200f), "b" to Rect(100f, 0f, 200f, 230f), "c" to Rect(0f, 230f, 100f, 430f))
+        val keys = listOf("a", "b", "c", "below")
+        fun before(x: Float, y: Float) = DropPlace.at(Offset(x, y), cards)!!.before(keys)
+        assertEquals("a", before(10f, 100f))
+        assertEquals("b", before(60f, 100f))
+        assertEquals("b", before(140f, 10f))
+        assertEquals("c", before(900f, 100f), "right of the first row")
+        assertEquals("c", before(-50f, 250f))
+        assertEquals("below", before(90f, 900f), "under all that is on screen")
+        assertNull(DropPlace.at(Offset(90f, 900f), cards)!!.before(listOf("a", "b", "c")), "the end")
+        assertNull(DropPlace.at(Offset.Zero, emptyMap()))
+    }
+
+    @Test
+    fun `back closes what is asked before it leaves the page`() {
+        val navigator = Navigator()
+        navigator.push(Route.OwnList("a"))
+        navigator.ownListDialog = OwnListDialog.Pick("a")
+        assertTrue(navigator.back())
+        assertNull(navigator.ownListDialog)
+        assertEquals<Route?>(Route.OwnList("a"), navigator.current)
+        assertTrue(navigator.back())
+        assertNull(navigator.current)
     }
 
     // With the rest of the app
