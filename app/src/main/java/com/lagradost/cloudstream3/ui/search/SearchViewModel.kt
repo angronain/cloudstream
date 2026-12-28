@@ -9,8 +9,10 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKeys
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.HomePageList
+import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.amap
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
 import com.lagradost.cloudstream3.mvvm.debugWarning
@@ -50,6 +52,20 @@ class SearchViewModel : ViewModel() {
     private var suggestionJob: Job? = null
 
     private var repos = apis.withLock { apis.map { APIRepository(it) } }
+
+    /** What someone else found is not for an account with an age limit */
+    private fun accountChanged(unused: Boolean) {
+        if (AgeLimit.maxAge != null) clearSearch()
+    }
+
+    init {
+        MainActivity.reloadAccountEvent += ::accountChanged
+    }
+
+    override fun onCleared() {
+        MainActivity.reloadAccountEvent -= ::accountChanged
+        super.onCleared()
+    }
 
     fun clearSearch() {
         _searchResponse.postValue(Resource.Success(ExpandableSearchList(emptyList(), 0, false)))
@@ -230,7 +246,7 @@ class SearchViewModel : ViewModel() {
 
             withContext(Dispatchers.IO) { // This interrupts UI otherwise
                 repos.filter { a ->
-                    (ignoreSettings || (providersActive.isEmpty() || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
+                    AgeLimit.allows(a.api) && (ignoreSettings || (providersActive.isEmpty() || providersActive.contains(a.name))) && (!isQuickSearch || a.hasQuickSearch)
                 }.amap { a -> // Parallel
                     val search = if (isQuickSearch) a.quickSearch(query) else a.search(query, 1)
                     if (currentSearchIndex != currentIndex) return@amap

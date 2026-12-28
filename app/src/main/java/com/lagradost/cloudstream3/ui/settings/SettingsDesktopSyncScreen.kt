@@ -92,6 +92,20 @@ object SettingsDesktopSyncScreen : SearchableSettings {
             )
         }
 
+        var profilesOf by remember { mutableStateOf<String?>(null) }
+        profilesOf?.let { id -> DesktopProfilesDialog(id) { profilesOf = null } }
+
+        // Those that further profiles come from, and the ones that were not taken yet
+        val profiles = computers.filter { computer -> computer.person != null && (computer.offers.isNotEmpty() || computer.follows != true) }.map { computer ->
+            val offers = DesktopSync.offersOf(computer).map { it.profile.name }
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(R.string.desktop_sync_profiles_of_format, computer.name),
+                subtitle = if (offers.isEmpty()) null else stringResource(R.string.desktop_sync_profiles_new_format, offers.joinToString(", ")),
+                icon = painterResource(R.drawable.ic_outline_account_circle_24),
+                onClick = { profilesOf = computer.id }
+            )
+        }
+
         val paired = Preference.PreferenceGroup(
             title = stringResource(R.string.desktop_sync_computers),
             enabled = computers.isNotEmpty(),
@@ -105,7 +119,7 @@ object SettingsDesktopSyncScreen : SearchableSettings {
                     icon = painterResource(R.drawable.baseline_sync_24),
                     onClick = { removing = computer }
                 )
-            } + Preference.PreferenceItem.TextPreference(
+            } + profiles + Preference.PreferenceItem.TextPreference(
                 title = stringResource(R.string.desktop_sync_now),
                 enabled = !syncing,
                 icon = painterResource(R.drawable.baseline_sync_24),

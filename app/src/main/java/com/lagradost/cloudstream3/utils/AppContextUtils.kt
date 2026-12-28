@@ -28,6 +28,7 @@ import android.view.View.LAYOUT_DIRECTION_LTR
 import android.view.View.LAYOUT_DIRECTION_RTL
 import android.view.animation.DecelerateInterpolator
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.annotation.WorkerThread
@@ -66,6 +67,8 @@ import com.lagradost.cloudstream3.MainActivity.Companion.afterRepositoryLoadedEv
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.isMovieType
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
@@ -73,6 +76,7 @@ import com.lagradost.cloudstream3.plugins.RepositoryManager
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.APP_STRING_RESUME_WATCHING
 import com.lagradost.cloudstream3.syncproviders.providers.Kitsu
 import com.lagradost.cloudstream3.ui.WebviewFragment
+import com.lagradost.cloudstream3.ui.account.askForProfilePin
 import com.lagradost.cloudstream3.ui.player.SubtitleData
 import com.lagradost.cloudstream3.ui.result.ResultFragment
 import com.lagradost.cloudstream3.ui.settings.Globals
@@ -470,7 +474,7 @@ object AppContextUtils {
         val langs = this.getApiProviderLangSettings()
         val hasUniversal = langs.contains(AllLanguagesName)
         val allApis =
-            apis.filter { api -> (hasUniversal || langs.contains(api.lang)) && (api.hasMainPage || !hasHomePageIsRequired) }
+            apis.filter { api -> (hasUniversal || langs.contains(api.lang)) && (api.hasMainPage || !hasHomePageIsRequired) && AgeLimit.allows(api) }
         return if (currentPrefMedia.isEmpty()) {
             allApis
         } else {
@@ -522,6 +526,14 @@ object AppContextUtils {
     }
 
     fun Activity.loadRepository(url: String) {
+        // Extensions are closed in an account with an age limit, see SettingsLock
+        val openers = AccountProfiles.toOpenSettings()
+        if (openers.isNotEmpty()) {
+            (this as? ComponentActivity)?.askForProfilePin(openers) { addRepository(url) }
+        } else addRepository(url)
+    }
+
+    private fun Activity.addRepository(url: String) {
         ioSafe {
             val repo = RepositoryManager.parseRepository(url) ?: return@ioSafe
             val data = RepositoryData(
