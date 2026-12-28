@@ -105,6 +105,39 @@ class SeveralConnectionsTest {
     }
 
     @Test
+    fun aFileBegunWithOneConnectionGoesOnWithSeveral() {
+        val server = server(CappedServer(perConnection = 8 shl 20))
+        AppData.updateSettings { it.copy(severalConnections = false) }
+        download("old", server)
+        await("old") { it.downloadedBytes > 2 shl 20 }
+        DownloadManager.pause("old")
+        awaitQuiet(server)
+        Thread.sleep(300)
+        assertEquals(listOf("old.mp4.part"), files())
+        assertEquals(1, server.peak.get())
+        AppData.updateSettings { it.copy(severalConnections = true) }
+        download("old", server)
+        assertDownloaded("old")
+        assertTrue(server.peak.get() > 1)
+        assertEquals(1, server.asked.count { it.range == null })
+    }
+
+    @Test
+    fun aFullDiskPausesTheParts() {
+        val server = server(CappedServer(perConnection = 12 shl 20))
+        val huge = fakeMp4(1440, 90 shl 20)
+        server.files["/v.mp4"] = huge
+        var asked = 0
+        // Enough before it starts, not when it is looked at again
+        DownloadManager.freeBytes = { if (++asked <= 2) 500L shl 30 else 1L shl 30 }
+        download("full", server)
+        val item = await("full") { it.status == DownloadStatus.Paused }
+        assertTrue(item.downloadedBytes > 50 shl 20)
+        awaitQuiet(server)
+        assertTrue(files().none { it.endsWith(".mp4") })
+    }
+
+    @Test
     fun brokenConnectionsArePickedUp() {
         val server = server(CappedServer(perConnection = 12 shl 20))
         // The second one never works, and the first is hung up on when it is asked for more

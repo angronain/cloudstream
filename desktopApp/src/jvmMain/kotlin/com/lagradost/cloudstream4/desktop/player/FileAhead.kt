@@ -171,6 +171,7 @@ internal class FileAhead(
     private fun schedule() {
         val now = System.currentTimeMillis()
         val isFull = (readIndex until minOf(readIndex + WINDOW, blockCount)).none(::isFree)
+        if (isRead && !isDemoted && isLow()) budget.starving()
         fill(now, isFull)
         if (isRead && hasRanges && !isDemoted) {
             tuner.tick(now, loaded, runs.size, isHeldBack = isFull)
@@ -180,6 +181,9 @@ internal class FileAhead(
             }
         }
     }
+
+    /** The player would soon have to wait, so downloads leave it the line */
+    private fun isLow() = (readIndex until minOf(readIndex + LOW, blockCount)).any { index -> (blocks[index]?.filled ?: 0) < lengthOf(index) }
 
     private fun fill(now: Long, isFull: Boolean) {
         if (isClosed || failure != null || isFull || now < notBefore) return
@@ -335,6 +339,9 @@ internal class FileAhead(
     companion object {
         const val BLOCK = 256 * 1024
         const val WINDOW = 128
+
+        /** 4 MB, about five seconds of a good picture */
+        private const val LOW = 16
         private const val READ = 32 * 1024
         private const val FIRST_RUN = 2
         private const val LONGEST_RUN = 24

@@ -32,6 +32,14 @@ import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import kotlinx.coroutines.flow.flowOf
 
+/** If videos wait for a VPN right now */
+@Composable
+internal fun waitsForVpn(): Boolean {
+    val isOn = AppData.settings.collectAsState().value.vpnOnly
+    val blocked by remember(isOn) { if (isOn) VpnGuard.blocked(Use.Playback) else flowOf(false) }.collectAsState(false)
+    return isOn && blocked
+}
+
 /**
  * Pauses [engine] while videos are only to be streamed with a VPN on and none is, and goes on by itself once one is.
  * True meanwhile. A video on the disk ([isLocal]) needs no network.
@@ -39,9 +47,7 @@ import kotlinx.coroutines.flow.flowOf
 @Composable
 internal fun rememberVpnHold(engine: VlcEngine, isLocal: Boolean): Boolean {
     DisposableEffect(Unit) { onDispose { VpnGuard.holdAgain(Use.Playback) } }
-    val isOn = AppData.settings.collectAsState().value.vpnOnly
-    val blocked by remember(isOn) { if (isOn) VpnGuard.blocked(Use.Playback) else flowOf(false) }.collectAsState(false)
-    val isHeld = isOn && blocked && !isLocal
+    val isHeld = waitsForVpn() && !isLocal
     var pausedIt by remember { mutableStateOf(false) }
     LaunchedEffect(isHeld) {
         if (isHeld && engine.isPlaying) {

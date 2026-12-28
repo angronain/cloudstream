@@ -31,7 +31,6 @@ import java.util.concurrent.Executors
  */
 object StreamProxy {
     private class Session(
-        val url: String,
         val headers: Map<String, String>,
         /** If more is loaded than the player asked for */
         val loadsAhead: Boolean,
@@ -93,7 +92,7 @@ object StreamProxy {
      */
     fun proxy(url: String, headers: Map<String, String>, referer: String?, ahead: Boolean = false, isOptional: Boolean = false): String {
         val session = UUID.randomUUID().toString()
-        sessions[session] = Session(url, HlsPlaylist.requestHeaders(headers, referer), ahead, isOptional)
+        sessions[session] = Session(HlsPlaylist.requestHeaders(headers, referer), ahead, isOptional)
         return urlFor(session, url)
     }
 
@@ -186,7 +185,7 @@ object StreamProxy {
             exchange.responseHeaders.add("Location", target)
             exchange.sendResponseHeaders(302, -1)
         }
-        val mayLeave = session.isOptional && target == session.url
+        val mayLeave = session.isOptional
         val (call, answer) = try {
             ask(session, asked)
         } catch (e: IOException) {

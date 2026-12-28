@@ -1543,6 +1543,7 @@ private fun ExternalPlayerScreen(
             if (hasNext) TextButton(onClick = playNext) { Text(tr("Next episode")) }
         }
         if (AppData.settings.value.player == PlayerKind.Internal) VlcMissing()
+        if (waitsForVpn()) VpnHoldCard()
         launched?.let { Text(it) }
         if (state.isLoadingLinks) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
