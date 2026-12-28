@@ -1,0 +1,62 @@
+# What Android should compile ahead of time instead of interpreting it while someone scrolls. It is picked up by
+# the build, androidx.profileinstaller hands it to Android at the first start (Android 7 and newer), and Android
+# compiles it the next time the device is idle. Android 6 compiles the whole app when it is installed.
+#
+# H = used often, S = used at the start, P = used after the start, a line without them = a class to have ready.
+# ** also takes the packages below, * only the package itself. Written by hand: these are the packages of the
+# screens, a rule for a class that is gone does nothing.
+
+# The start and the home screen
+HSPLcom/lagradost/cloudstream3/*;->**(**)**
+HSPLcom/lagradost/cloudstream3/ui/*;->**(**)**
+HSPLcom/lagradost/cloudstream3/ui/home/**;->**(**)**
+HSPLcom/lagradost/cloudstream3/ui/search/**;->**(**)**
+HSPLcom/lagradost/cloudstream3/mvvm/**;->**(**)**
+HSPLcom/lagradost/cloudstream3/plugins/**;->**(**)**
+HSPLcom/lagradost/cloudstream3/databinding/**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/AppContextUtils**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/AppUtils**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/BackPressedCallbackHelper**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/Coroutines**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/DataStore**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/Event**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/ImageLoader**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/ImageUtil**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/PercentageCropImageView**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/PreferenceDelegate;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/TextUtil**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/UIHelper**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/UiImage**;->**(**)**
+HSPLcom/lagradost/cloudstream3/utils/UiText**;->**(**)**
+Lcom/lagradost/cloudstream3/*;
+Lcom/lagradost/cloudstream3/ui/*;
+Lcom/lagradost/cloudstream3/ui/home/**;
+Lcom/lagradost/cloudstream3/mvvm/**;
+
+# A title, the library and the player
+HPLcom/lagradost/cloudstream3/ui/account/**;->**(**)**
+HPLcom/lagradost/cloudstream3/ui/library/**;->**(**)**
+HPLcom/lagradost/cloudstream3/ui/player/*;->**(**)**
+HPLcom/lagradost/cloudstream3/ui/player/source_priority/**;->**(**)**
+HPLcom/lagradost/cloudstream3/ui/quicksearch/**;->**(**)**
+HPLcom/lagradost/cloudstream3/ui/result/**;->**(**)**
+HPLcom/lagradost/cloudstream3/utils/Extractor**;->**(**)**
+
+# Libraries that these screens lean on and that bring no rules of their own, or only a few
+HSPLandroidx/cardview/widget/**;->**(**)**
+HSPLandroidx/recyclerview/widget/**;->**(**)**
+HSPLandroidx/viewpager2/**;->**(**)**
+HSPLcoil3/**;->**(**)**
+HSPLcom/google/android/material/chip/**;->**(**)**
+HSPLcom/google/android/material/imageview/**;->**(**)**
+HSPLcom/google/android/material/navigation/**;->**(**)**
+HSPLcom/google/android/material/navigationrail/**;->**(**)**
+HSPLcom/google/android/material/progressindicator/**;->**(**)**
+HSPLcom/google/android/material/shape/**;->**(**)**
+HSPLkotlinx/coroutines/*;->**(**)**
+HSPLkotlinx/coroutines/android/**;->**(**)**
+HSPLkotlinx/coroutines/internal/**;->**(**)**
+HSPLkotlinx/coroutines/scheduling/**;->**(**)**
+HSPLkotlinx/serialization/json/**;->**(**)**
+HPLandroidx/media3/exoplayer/*;->**(**)**
+HPLandroidx/media3/ui/*;->**(**)**
