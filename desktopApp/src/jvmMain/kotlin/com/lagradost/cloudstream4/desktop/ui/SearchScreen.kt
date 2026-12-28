@@ -183,7 +183,10 @@ fun SearchScreen(viewModel: SearchViewModel) {
                 }
             }
             // For who does not know what to search for
-            if (state.results.isEmpty() && state.pending == 0) WishLink()
+            if (state.results.isEmpty() && state.pending == 0) {
+                WishLink()
+                QuickSearchHint()
+            }
         }
         if (state.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth())
 

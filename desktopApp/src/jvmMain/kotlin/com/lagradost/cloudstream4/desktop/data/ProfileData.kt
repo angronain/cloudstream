@@ -289,6 +289,9 @@ class ProfileData internal constructor(
     /** Where else its shows play when their own extension fails */
     internal val otherSources = OtherSources(store)
 
+    /** What was opened from the quick search and when */
+    internal val quickUses = QuickUses(store)
+
     /** Its sign in to Trakt and AniList, with what is sent there */
     val trakt: TraktSession by lazy { TraktSession(this) }
     val aniList: AniListSession by lazy { AniListSession(this) }

@@ -45,6 +45,7 @@ import com.lagradost.cloudstream4.desktop.ui.LocalMainWindow
 import com.lagradost.cloudstream4.desktop.ui.LocalWindowState
 import com.lagradost.cloudstream4.desktop.ui.Navigator
 import com.lagradost.cloudstream4.desktop.ui.Route
+import com.lagradost.cloudstream4.desktop.ui.quickSearchKey
 import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
@@ -98,6 +99,7 @@ fun main() {
             icon = painterResource(Res.drawable.default_icon),
             state = windowState,
             onPreviewKeyEvent = { event ->
+                navigator.quickSearchKey(event)?.let { return@Window it }
                 // Escape/Alt+Left/Cmd+[ go back everywhere except the player, which handles its own keys
                 val isBack = event.type == KeyEventType.KeyDown && (
                     event.key == Key.Escape ||

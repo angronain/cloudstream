@@ -74,6 +74,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.add
 import com.lagradost.cloudstream4.desktop.generated.resources.bar_chart
 import com.lagradost.cloudstream4.desktop.generated.resources.edit
 import com.lagradost.cloudstream4.desktop.generated.resources.lock
+import com.lagradost.cloudstream4.desktop.generated.resources.search
 import org.jetbrains.compose.resources.painterResource
 
 /** The profile screen that is open, or "Who's watching?" as long as nobody said who is */
@@ -257,6 +258,15 @@ internal fun ProfileButton(navigator: Navigator) {
                 )
             }
             HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(tr("Quick search")) },
+                leadingIcon = { Icon(painterResource(Res.drawable.search), null, Modifier.size(20.dp)) },
+                trailingIcon = { Text(quickSearchKeys, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                onClick = {
+                    expanded = false
+                    navigator.openQuickSearch()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(tr("Statistics")) },
                 leadingIcon = { Icon(painterResource(Res.drawable.bar_chart), null, Modifier.size(20.dp)) },
