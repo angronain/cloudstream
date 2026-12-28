@@ -60,7 +60,7 @@ object TitleMatch {
         .replace(marks, "").replace(quotes, "").replace("&", " and ").replace(notWord, " ").trim().replace(article, "")
 
     /** Without spaces, so "S.H.I.E.L.D." is the same as "SHIELD" */
-    private fun key(name: String): String = words(name).replace(" ", "")
+    internal fun key(name: String): String = words(name).replace(" ", "")
 
     fun sameName(a: String, b: String): Boolean = key(a).let { it.isNotEmpty() && it == key(b) }
 

@@ -14,6 +14,8 @@ data class Profile(
     val likedGenres: Set<Int> = emptySet(),
     /** TMDB genre ids that are never suggested */
     val hiddenGenres: Set<Int> = emptySet(),
+    /** Languages to suggest titles in, as ISO 639-1 codes. Empty to go by what is watched */
+    val likedLanguages: Set<String> = emptySet(),
     /** Salted hash of the PIN that opens this profile, null without one */
     val pin: String? = null,
     val createdAt: Long = 0,

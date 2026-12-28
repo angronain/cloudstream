@@ -182,6 +182,8 @@ fun SearchScreen(viewModel: SearchViewModel) {
                     ChoicePill(filter.title, state.filter == filter) { viewModel.onFilterChange(filter) }
                 }
             }
+            // For who does not know what to search for
+            if (state.results.isEmpty() && state.pending == 0) WishLink()
         }
         if (state.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth())
 

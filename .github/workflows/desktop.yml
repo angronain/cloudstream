@@ -222,12 +222,27 @@ jobs:
           done
           ls -la release
 
+      - name: Read what is new
+        id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The checkout of a tag loses its message, so it is asked for. A tag without one leaves this empty
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq 'select(.object.type == "tag") | .object.sha')
+          text=""
+          if [ -n "$sha" ]; then text=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .message); fi
+          end="end-$(openssl rand -hex 16)"
+          { echo "text<<$end"; echo "$text"; echo "$end"; } >> "$GITHUB_OUTPUT"
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: release/*
           generate_release_notes: true
+          # What is new comes from the message of the tag
           body: |
+            ${{ steps.notes.outputs.text }}
+
             **Which file to download**
             - Mac with an M1, M2, M3, M4 or newer chip (Apple Silicon): `Mac-Apple-Silicon` .dmg
             - Mac with an Intel processor: `Mac-Intel` .dmg. Not sure? Apple menu → About This Mac shows "Chip" on Apple Silicon and "Processor" on Intel.
@@ -235,7 +250,7 @@ jobs:
             - Linux: `Linux` .deb for Debian/Ubuntu, .rpm for Fedora/openSUSE
             - Android: `Android` .apk. It installs as its own app, next to the official CloudStream if you have it.
 
-            Unsigned builds. VLC must be installed for the built-in player, the version for your computer.
+            The built-in player uses VLC. If you do not have it, Mac and Windows get it by themselves the first time, and Linux installs it with one click.
             Installed apps update themselves to new releases automatically.
             macOS: if it says the app is damaged, run `xattr -cr /Applications/CloudStream.app`.
             Windows: SmartScreen may warn, choose "More info" → "Run anyway".
