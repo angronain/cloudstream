@@ -19,6 +19,7 @@ internal data class SourceFormat(
     val fullRange: Boolean = false,
     /** Where the colour samples lie, VLC's number for it and 0 if the video does not say it */
     val chromaPlace: Int = 0,
+    val light: LightCurve = LightCurve.Usual,
 ) {
     companion object {
         /** How many numbers [read] looks at, the first one is the chroma */
@@ -40,10 +41,11 @@ internal data class SourceFormat(
             return SourceFormat(
                 chroma, codedWidth, codedHeight, width, height,
                 // VLC's AV1 decoder says 709 for HDR videos, their primaries tell that they are not
-                matrix = if (ints[25] == PRIMARIES_2020) ColorMatrix.Bt2020 else listOf(null, ColorMatrix.Bt601, ColorMatrix.Bt709, ColorMatrix.Bt2020)[ints[27]],
+                matrix = if (ints[25] == PRIMARIES_2020 || ints[27] == 0 && LightCurve.of(ints[26]) != LightCurve.Usual) ColorMatrix.Bt2020 else listOf(null, ColorMatrix.Bt601, ColorMatrix.Bt709, ColorMatrix.Bt2020)[ints[27]],
                 // One byte, what follows it is not set
                 fullRange = ints[28] and 0xff == 1 || chroma.startsWith("J4"),
                 chromaPlace = ints[29],
+                light = LightCurve.of(ints[26]),
             )
         }
 
@@ -101,7 +103,7 @@ internal data class PictureFormat(
             return PictureFormat(
                 name, width, height,
                 if (kind.pairs) listOf(luma, chroma) else listOf(luma, chroma, chroma),
-                PlaneColors(kind, matrix, fullRange, chromaPlace),
+                PlaneColors(kind, matrix, fullRange, chromaPlace, source.light),
             )
         }
 
@@ -148,7 +150,7 @@ internal enum class PlaneKind(
 }
 
 /** Everything needed to turn the planes of [kind] into red, green and blue */
-internal data class PlaneColors(val kind: PlaneKind, val matrix: ColorMatrix, val fullRange: Boolean, val chromaPlace: Int = 0) {
+internal data class PlaneColors(val kind: PlaneKind, val matrix: ColorMatrix, val fullRange: Boolean, val chromaPlace: Int = 0, val light: LightCurve = LightCurve.Usual) {
     /** The highest number a sample's memory can hold, which the graphics chip reads as 1 */
     private val highest = if (kind.bits > 8) 65535.0 else 255.0
     private val top = (1 shl kind.bits) - 1

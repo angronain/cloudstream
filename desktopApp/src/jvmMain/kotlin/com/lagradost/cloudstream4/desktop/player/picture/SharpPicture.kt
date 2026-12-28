@@ -58,8 +58,8 @@ internal class SharpPicture(private val mode: SharpMode) {
             video.shader()?.use { pixels ->
                 val shader = SharpShader.of(pixels, video.format.width / width, video.format.height / height)
                 if (shader == null) failed = true
-                else shader.use { Paint().use { paint ->
-                    paint.shader = shader
+                else video.forScreen(shader).use { shown -> Paint().use { paint ->
+                    paint.shader = shown
                     canvas.drawRect(Rect.makeWH(width, height), paint)
                 } }
             }

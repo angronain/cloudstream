@@ -78,7 +78,7 @@ internal class VideoPicture(val format: PictureFormat) {
             canvas.drawImageRect(images[0], Rect.makeWH(format.width.toFloat(), format.height.toFloat()), area, LINEAR, null, true)
             return
         }
-        PictureShader.of(format.colors, images, format.width / width, format.height / height)?.use { shader ->
+        PictureShader.of(format.colors, images, format.width / width, format.height / height)?.let(::forScreen)?.use { shader ->
             Paint().use { paint ->
                 paint.shader = shader
                 canvas.drawRect(area, paint)
@@ -86,7 +86,10 @@ internal class VideoPicture(val format: PictureFormat) {
         }
     }
 
-    /** Its colours as a shader with the pixels one apart, null when there is nothing to show */
+    /** [colors] of this picture as the screen needs them, which only differ for HDR. Closes [colors]. */
+    fun forScreen(colors: Shader): Shader = HdrShader.of(colors, format.colors?.light ?: LightCurve.Usual)
+
+    /** Its colours as a shader with the pixels one apart, null when there is nothing to show. Still to be made fit [forScreen]. */
     fun shader(): Shader? {
         val images = images?.takeIf { it.isNotEmpty() } ?: return null
         return if (format.colors == null) images[0].makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, LINEAR) else PictureShader.of(format.colors, images, 1f, 1f)
@@ -207,7 +210,7 @@ internal object PictureShader {
                 builder.uniform("colorShift", colors.chromaShift.first.toFloat(), colors.chromaShift.second.toFloat())
                 builder.uniform("range", colors.luma.first.toFloat(), colors.luma.second.toFloat(), colors.chroma.first.toFloat(), colors.chroma.second.toFloat())
                 builder.uniform("matrix", colors.redFromRed.toFloat(), colors.greenFromBlue.toFloat(), colors.greenFromRed.toFloat(), colors.blueFromBlue.toFloat())
-                builder.uniform("dither", if (colors.kind.bits > 8) 1f / 255 else 0f)
+                builder.uniform("dither", if (colors.kind.bits > 8 && colors.light == LightCurve.Usual) 1f / 255 else 0f)
                 builder.makeShader()
             }
         } finally {
