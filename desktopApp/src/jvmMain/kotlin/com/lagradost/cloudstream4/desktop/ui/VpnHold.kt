@@ -52,12 +52,14 @@ internal fun rememberVpnHold(engine: VlcEngine, isLocal: Boolean): Boolean {
     LaunchedEffect(isHeld) {
         if (isHeld && engine.isPlaying) {
             pausedIt = true
-            engine.setPaused(true)
+            engine.unsteered { engine.setPaused(true) }
         } else if (!isHeld && pausedIt) {
             pausedIt = false
             // What was on its way when the VPN went off was cut short, so it is asked for again
-            if (engine.lengthMs > 0) engine.seekTo(engine.timeMs)
-            engine.setPaused(false)
+            engine.unsteered {
+                if (engine.lengthMs > 0) engine.seekTo(engine.timeMs)
+                engine.setPaused(false)
+            }
         }
     }
     return isHeld

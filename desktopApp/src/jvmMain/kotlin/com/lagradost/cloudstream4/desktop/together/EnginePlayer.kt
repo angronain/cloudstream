@@ -37,6 +37,8 @@ internal class EnginePlayer(
         val now = System.nanoTime()
         if (isStuck()) return PlayerLook(Doing.Away)
         if (!isOpen()) return PlayerLook(Doing.Loading)
+        // First of all, so that the room never makes it load something meanwhile
+        if (isHeld()) return PlayerLook(Doing.Buffering, engine.timeMs, engine.lengthMs)
         if (engine.timeMs != lastTimeMs) {
             lastTimeMs = engine.timeMs
             movedAt = now
@@ -48,7 +50,7 @@ internal class EnginePlayer(
         if (engine.isPlaying) stoppedAt = null else if (stoppedAt == null) stoppedAt = now
         val isStalled = engine.isPlaying && now - maxOf(movedAt, engine.timeSeenAt) > STALLED_MS * 1_000_000
         val doing = when {
-            isHeld() || engine.isBuffering || isStalled -> Doing.Buffering
+            engine.isBuffering || isStalled -> Doing.Buffering
             engine.isPlaying -> Doing.Playing
             else -> Doing.Paused
         }

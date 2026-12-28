@@ -261,6 +261,17 @@ class VlcEngine(
     /** Hears what is done with the video while it is watched together with others: if it should play, or the place to go to. True if they decide when. */
     var onSteer: ((play: Boolean?, seekMs: Long?) -> Boolean)? = null
 
+    /** Does something that nobody asked for, like taking the video back from a TV, so it is not for the others */
+    fun unsteered(block: () -> Unit) {
+        val steer = onSteer
+        onSteer = null
+        try {
+            block()
+        } finally {
+            onSteer = steer
+        }
+    }
+
     /** Asked first when someone plays or seeks, true if that was meant for something else, like a question over the video */
     var onControl: (() -> Boolean)? = null
 

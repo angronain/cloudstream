@@ -196,7 +196,7 @@ compose.desktop {
                 infoPlist {
                     extraKeysRawXml = """
                         <key>NSLocalNetworkUsageDescription</key>
-                        <string>CloudStream looks for TVs on your network to play videos on them, and syncs your library with your phone or TV when you turn that on.</string>
+                        <string>CloudStream looks for TVs on your network to play videos on them, for friends at home when you watch together, and syncs your library with your phone or TV when you turn that on.</string>
                         <key>NSAppTransportSecurity</key>
                         <dict>
                             <key>NSAllowsArbitraryLoadsInWebContent</key>

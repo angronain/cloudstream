@@ -32,22 +32,11 @@ internal class PlayerTogether {
     /** The room's title is open here */
     var isFollowing by mutableStateOf(false)
         internal set
-    internal var isQuiet = false
     /** Something was opened here in this room already, so what comes next is somebody's choice */
     internal var hasOpened = false
 
     /** Where a video opens, null for where this person was */
     fun startMs(): Long? = if (isFollowing) Together.session?.room?.goal()?.let { it.positionMs - it.startsInMs }?.coerceAtLeast(0) else null
-
-    /** Does something with the player that is not meant for the others, like taking the video back from a TV */
-    fun quietly(block: () -> Unit) {
-        isQuiet = true
-        try {
-            block()
-        } finally {
-            isQuiet = false
-        }
-    }
 
     /** One version ends a little after another, the next episode waits for the last one */
     suspend fun awaitAllFinished() {
@@ -95,7 +84,7 @@ internal fun rememberPlayerTogether(
         together.steering = steering
         engine.onSteer = { play, seekMs ->
             // A VPN that is off holds only this player, the others see it as one that has to load
-            if (player.isSteering || together.isQuiet || held()) false else steering.asked(play, seekMs)
+            if (player.isSteering || held()) false else steering.asked(play, seekMs)
         }
         onDispose {
             engine.onSteer = null

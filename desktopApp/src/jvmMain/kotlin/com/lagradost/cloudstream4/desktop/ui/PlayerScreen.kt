@@ -381,7 +381,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         // A TV turned off during the question leaves the episode finished
         val link = viewModel.state.value.selectedLink.takeUnless { asksStillWatching }
         if (link != null && link === linkHere) {
-            together.quietly {
+            engine.unsteered {
                 engine.seekTo(positionMs)
                 if (play) engine.setPaused(false)
             }
@@ -1562,7 +1562,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 is SleepMode.At -> now.let { tr("{0} min", sleepMinutesLeft(sleepTimer.remainingMs ?: 0)) }
                             },
                         ) { close -> SleepTimerItems(sleepTimer, sleepMode, close) }
-                        MenuButton(Res.drawable.group, tr("Watch together"), openMenus, focus, label = Together.view?.people?.size?.takeIf { it > 1 }?.toString()) { close ->
+                        if (route.media.type != TvType.Live) MenuButton(Res.drawable.group, tr("Watch together"), openMenus, focus, label = Together.view?.people?.size?.takeIf { it > 1 }?.toString()) { close ->
                             TogetherMenu(together.isFollowing, offer = { Together.offer(roomTitleOf(route.media, playable), engine.timeMs) }, close)
                         }
                         CastButton(cast, openMenus, focus) { device -> state.selectedLink?.let { cast.start(device, castMedia(it), engine.timeMs) } }
