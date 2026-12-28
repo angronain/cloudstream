@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.removeKeys
 import com.lagradost.cloudstream3.MainActivity
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.state.ActionHandler
 import com.lagradost.cloudstream4.state.DefaultStateContainer
@@ -94,6 +95,7 @@ class AccountViewModel2(
 
             is AccountAction.DeleteAccount -> {
                 removeKeys(action.accountKeyIndex.toString())
+                DesktopSync.accountDeleted(action.accountKeyIndex)
 
                 /** If we remove the logged in account,
                  * then we switch to the default account */

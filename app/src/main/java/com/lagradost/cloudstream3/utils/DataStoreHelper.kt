@@ -22,6 +22,8 @@ import com.lagradost.cloudstream3.Score
 import com.lagradost.cloudstream3.SearchQuality
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
+import com.lagradost.cloudstream3.desktopsync.LibraryTimes
 import com.lagradost.cloudstream3.syncproviders.AccountManager
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
 import com.lagradost.cloudstream3.ui.WatchType
@@ -532,6 +534,7 @@ object DataStoreHelper {
 
     fun deleteAllResumeStateIds() {
         val folder = "$currentAccount/$RESULT_RESUME_WATCHING"
+        getAllResumeStateIds()?.forEach { LibraryTimes.changed(LibraryTimes.RESUME_REMOVED, it) }
         removeKeys(folder)
     }
 
@@ -540,6 +543,7 @@ object DataStoreHelper {
         AccountManager.localListApi.requireLibraryRefresh = true
         removeKey("$currentAccount/$RESULT_WATCH_STATE", id.toString())
         removeKey("$currentAccount/$RESULT_WATCH_STATE_DATA", id.toString())
+        LibraryTimes.changed(LibraryTimes.BOOKMARK_REMOVED, id)
     }
 
     fun getAllResumeStateIds(): List<Int>? {
@@ -596,6 +600,7 @@ object DataStoreHelper {
                 isFromDownload,
             )
         )
+        DesktopSync.libraryChanged()
     }
 
     private fun removeLastWatchedOld(parentId: Int?) {
@@ -603,9 +608,13 @@ object DataStoreHelper {
         removeKey("$currentAccount/$RESULT_RESUME_WATCHING_OLD", parentId.toString())
     }
 
-    fun removeLastWatched(parentId: Int?) {
+    fun removeLastWatched(parentId: Int?) = removeFinished(parentId, null)
+
+    /** [episodeId] is the last episode, when it is removed because that was watched to its end */
+    private fun removeFinished(parentId: Int?, episodeId: Int?) {
         if (parentId == null) return
         removeKey("$currentAccount/$RESULT_RESUME_WATCHING", parentId.toString())
+        LibraryTimes.changed(LibraryTimes.RESUME_REMOVED, parentId, episodeId)
     }
 
     fun getLastWatched(id: Int?): DownloadObjects.ResumeWatching? {
@@ -628,6 +637,7 @@ object DataStoreHelper {
         if (id == null) return
         setKey("$currentAccount/$RESULT_WATCH_STATE_DATA", id.toString(), data)
         AccountManager.localListApi.requireLibraryRefresh = true
+        DesktopSync.libraryChanged()
     }
 
     fun getBookmarkedData(id: Int?): BookmarkedData? {
@@ -703,6 +713,7 @@ object DataStoreHelper {
         if (id == null) return
         if (dur < 30_000) return // too short
         setKey("$currentAccount/$VIDEO_POS_DUR", id.toString(), PosDur(pos, dur))
+        LibraryTimes.changed(LibraryTimes.POSITION, id)
     }
 
     /** To prevent some issues with set key, we just use a dirty cache to prevent duplicate calls */
@@ -735,11 +746,11 @@ object DataStoreHelper {
             // remove last watched as it is the last episode and you have watched too much
             when (val newMeta = currentEpisode) {
                 is ResultEpisode -> {
-                    removeLastWatched(newMeta.parentId)
+                    removeFinished(newMeta.parentId, newMeta.id)
                 }
 
                 is ExtractorUri -> {
-                    removeLastWatched(newMeta.parentId)
+                    removeFinished(newMeta.parentId, newMeta.id)
                 }
             }
         } else {
@@ -786,6 +797,7 @@ object DataStoreHelper {
         } else {
             setKey("$currentAccount/$VIDEO_WATCH_STATE", id.toString(), watchState)
         }
+        LibraryTimes.changed(LibraryTimes.POSITION, id)
     }
 
     fun getDub(id: Int): DubStatus? {

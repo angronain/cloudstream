@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -274,7 +275,7 @@ fun ContinueWatchingCard(
             listOf(ContextMenuItem(tr("Play"), ::play)) + mediaMenu(progress.media, navigator) + listOfNotNull(
                 progress.episodeData?.let { data ->
                     ContextMenuItem(if (progress.episodeName != null) tr("Mark episode as watched") else tr("Mark as watched")) {
-                        AppData.markWatched(data, progress.durationMs)
+                        AppData.markWatched(data, progress.durationMs, progress.media.url)
                     }
                 },
                 ContextMenuItem(tr("Remove from history")) { AppData.removeHistory(progress.media.url) },
@@ -363,13 +364,15 @@ fun PlaceholderRow(cards: Int = 9, horizontal: Boolean = false) {
 
 @Composable
 fun SearchResponseRow(title: String, items: List<SearchResponse>, horizontal: Boolean = false) {
+    val allowed = rememberAllowed(items) { RatedTitle.of(it) }
+    if (allowed.items.isEmpty() && items.isNotEmpty()) return AllowedPlaceholder(allowed, horizontal)
     Column {
         SectionTitle(title)
         LazyRow(
             contentPadding = RowPadding,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items, key = { it.url + it.apiName }) { SearchResponseCard(it, horizontal) }
+            items(allowed.items, key = { it.url + it.apiName }) { SearchResponseCard(it, horizontal) }
         }
     }
 }

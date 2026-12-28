@@ -477,6 +477,8 @@ fun SettingsScreen() {
             }
         }
 
+        Section(tr("Phones and TVs")) { PhoneSyncSettings() }
+
         Section(tr("Subtitle sites")) {
             Text(
                 tr("Subtitles are also searched on OpenSubtitles, SubSource and Addic7ed. An OpenSubtitles account allows more downloads a day, SubDL is only searched with an account."),

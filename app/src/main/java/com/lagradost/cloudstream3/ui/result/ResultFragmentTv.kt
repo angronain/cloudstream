@@ -25,6 +25,7 @@ import com.lagradost.cloudstream3.MainActivity.Companion.afterPluginsLoadedEvent
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.databinding.FragmentResultTvBinding
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.mvvm.observeNullable
@@ -66,6 +67,7 @@ import com.lagradost.cloudstream3.utils.getImageFromDrawable
 import com.lagradost.cloudstream3.utils.setText
 import com.lagradost.cloudstream3.utils.setTextHtml
 import com.lagradost.cloudstream3.utils.txt
+import com.lagradost.cloudstream4.sync.SyncThumb
 
 class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
     BindingCreator.Inflate(FragmentResultTvBinding::inflate)
@@ -293,6 +295,9 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                         resultPlayTrailerButton,
                         resultBookmarkButton,
                         resultFavoriteButton,
+                        resultThumbDownButton,
+                        resultThumbUpButton,
+                        resultThumbLoveButton,
                         resultSubscribeButton,
                         resultSearchButton
                     )
@@ -328,6 +333,9 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                 resultPlayTrailerButton to resultPlayTrailerText,
                 resultBookmarkButton to resultBookmarkText,
                 resultFavoriteButton to resultFavoriteText,
+                resultThumbDownButton to resultThumbDownText,
+                resultThumbUpButton to resultThumbUpText,
+                resultThumbLoveButton to resultThumbLoveText,
                 resultSubscribeButton to resultSubscribeText,
                 resultSearchButton to resultSearchText,
                 resultEpisodesShowButton to resultEpisodesShowText
@@ -589,6 +597,17 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                 }
             }
         }
+
+        val thumbs = mapOf(
+            SyncThumb.Down to binding.resultThumbDownButton,
+            SyncThumb.Up to binding.resultThumbUpButton,
+            SyncThumb.Love to binding.resultThumbLoveButton,
+        )
+        listOf(binding.resultThumbDown, binding.resultThumbUp, binding.resultThumbLove).forEach {
+            it.isVisible = DesktopSync.isAvailable
+        }
+        thumbs.forEach { (thumb, button) -> button.setOnClickListener { viewModel.toggleThumb(thumb) } }
+        observeNullable(viewModel.thumb) { thumbs.show(it) }
 
         observeNullable(viewModel.favoriteStatus) { isFavorite ->
             binding.resultFavorite.isVisible = isFavorite != null

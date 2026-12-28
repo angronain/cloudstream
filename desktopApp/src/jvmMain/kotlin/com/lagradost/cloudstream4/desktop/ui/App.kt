@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -32,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.CommonActivity
@@ -52,12 +57,20 @@ import com.lagradost.cloudstream4.desktop.generated.resources.library
 import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.generated.resources.settings
 import com.lagradost.cloudstream4.desktop.data.AppData
+import com.lagradost.cloudstream4.desktop.data.Profile
+import com.lagradost.cloudstream4.desktop.data.ProfileRules
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
+import com.lagradost.cloudstream4.desktop.sync.PhoneSync
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -78,9 +91,8 @@ fun App(navigator: Navigator) {
     val snackbar = remember { SnackbarHostState() }
     val notify: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
 
-    // Screen state that should survive switching tabs
-    val home = remember { HomeViewModel(scope) }
-    val search = remember { SearchViewModel(scope) }
+    val profile by Profiles.active.collectAsState()
+    val chosen by Profiles.chosen.collectAsState()
     val extensions = remember { ExtensionsViewModel(scope, notify) }
 
     // Extensions show toasts through CommonActivity
@@ -89,16 +101,24 @@ fun App(navigator: Navigator) {
     var loadingPlugins by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         Sync.start()
+        PhoneSync.start()
         PluginManager.loadAll()
         loadingPlugins = false
         val failed = PluginManager.errors.value.size
         if (failed > 0) notify("$failed extensions failed to load, see the Extensions tab")
         // Also with update checks off, since the Intel build on Apple Silicon only gets the right build through them
         if (AppData.settings.value.checkForUpdates || MacArch.isTranslated) Updater.check()
+        // Nothing is checked for a profile before someone said it is theirs
+        Profiles.chosen.first { it }
         AutoDownloads.start()
         NewEpisodes.checkIfDue()
         NewEpisodes.keepChecking()
         Recommendations.refreshIfDue()
+        // Someone else is watching, Home refreshes the upcoming episodes itself
+        Profiles.active.map { it.id }.distinctUntilChanged().drop(1).collect {
+            NewEpisodes.checkIfDue()
+            Recommendations.refreshIfDue()
+        }
     }
 
     // Offer the update once it is downloaded (or found, when automatic updates are off)
@@ -121,49 +141,72 @@ fun App(navigator: Navigator) {
     val mainWindow = LocalMainWindow.current
     LaunchedEffect(mainWindow) { Notifier.clicks.collect { openNotification(it, navigator, mainWindow) } }
 
-    val stateHolder = rememberSaveableStateHolder()
-    val route = navigator.current
-
     CompositionLocalProvider(LocalNavigator provides navigator, LocalSnackbar provides snackbar) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             containerColor = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
-            if (route !is Route.Player) Box(Modifier.fillMaxSize()) {
-                // Home's spotlight and a title's artwork run under the navigation bar, the other screens start below it
-                val overHome = (route == null && navigator.tab == Tab.Home) || route is Route.Result
-                Box(Modifier.fillMaxSize().padding(top = if (overHome) 0.dp else TopBarHeight)) {
-                    when (route) {
-                        is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
-                        is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
-                        null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
-                            when (navigator.tab) {
-                                Tab.Home -> HomeScreen(home)
-                                Tab.Search -> SearchScreen(search)
-                                Tab.Library -> LibraryScreen()
-                                Tab.Downloads -> DownloadsScreen()
-                                Tab.Extensions -> ExtensionsScreen(extensions)
-                                Tab.Settings -> SettingsScreen()
-                            }
-                        }
-
-                        is Route.Player -> Unit
-                    }
-                }
-                TopBar(navigator, overHome && !navigator.heroScrolled)
-                if (loadingPlugins) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
-                }
-                VlcSetupBanner(Modifier.align(Alignment.BottomStart))
-            }
-            // The player takes over the whole window, or plays in its own window in picture-in-picture.
-            // It stays at this one call site so moving between the two keeps the same playback going.
-            val playing = route as? Route.Player ?: navigator.pip
-            if (playing != null) PlayerScreen(playing, inPip = route !is Route.Player)
+            // Another profile, or another limit, starts over with nothing of the one before
+            if (chosen) key(profile.id, profile.maxAge) { ProfileContent(navigator, extensions, loadingPlugins) }
+            ProfilePages(navigator, chosen)
+            // It belongs to the computer: for every profile, also while none is chosen yet, and without a PIN
+            if (navigator.current !is Route.Player) Box(Modifier.fillMaxSize()) { VlcSetupBanner(Modifier.align(Alignment.BottomStart)) }
+            PinDialog(navigator)
         }
     }
 }
+
+/** Everything the app shows of the active profile */
+@Composable
+private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel, loadingPlugins: Boolean) {
+    val scope = rememberCoroutineScope()
+    // Screen state that should survive switching tabs
+    val home = remember { HomeViewModel(scope) }
+    val search = remember { SearchViewModel(scope) }
+    val stateHolder = rememberSaveableStateHolder()
+    val route = navigator.current
+
+    if (route !is Route.Player && navigator.profilePage == null) Box(Modifier.fillMaxSize()) {
+        // Home's spotlight and a title's artwork run under the navigation bar, the other screens start below it
+        val overHome = (route == null && navigator.tab == Tab.Home) || route is Route.Result
+        Box(Modifier.fillMaxSize().padding(top = if (overHome) 0.dp else TopBarHeight)) {
+            when (route) {
+                is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
+                is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
+                null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
+                    when (navigator.tab) {
+                        Tab.Home -> HomeScreen(home)
+                        Tab.Search -> SearchScreen(search)
+                        Tab.Library -> LibraryScreen()
+                        Tab.Downloads -> DownloadsScreen()
+                        Tab.Extensions -> PinGate(settingsOpeners(), tr("Extensions")) { ExtensionsScreen(extensions) }
+                        Tab.Settings -> PinGate(settingsOpeners(), tr("Settings")) { SettingsScreen() }
+                    }
+                }
+
+                is Route.Player -> Unit
+            }
+        }
+        TopBar(navigator, overHome && !navigator.heroScrolled)
+        if (loadingPlugins) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+        }
+    }
+    // The player takes over the whole window, or plays in its own window in picture-in-picture.
+    // It stays at this one call site so moving between the two keeps the same playback going.
+    val playing = route as? Route.Player ?: navigator.pip
+    if (playing != null) when (isAllowed(playing.media)) {
+        true -> PlayerScreen(playing, inPip = route !is Route.Player)
+        false -> if (route is Route.Player) LockedTitle(playing.media)
+        null -> if (route is Route.Player) MessageBox(tr("Checking…"), action = tr("Back") to { navigator.back() })
+    }
+}
+
+/** The profiles whose PIN opens Settings and Extensions, where backups and new sources would get around a limit */
+@Composable
+private fun settingsOpeners(): List<Profile> =
+    ProfileRules.toOpenSettings(Profiles.active.collectAsState().value, Profiles.list.collectAsState().value)
 
 private val TopBarHeight = 64.dp
 
@@ -171,6 +214,8 @@ private val TopBarHeight = 64.dp
 @Composable
 private fun TopBar(navigator: Navigator, overHome: Boolean) {
     val content = if (overHome) Color.White else MaterialTheme.colorScheme.onBackground
+    // The names of all tabs do not fit in a small window, in some languages. Only the one that is open keeps its name then
+    val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 1080.dp
     Row(
         Modifier.fillMaxWidth().height(TopBarHeight)
             .background(
@@ -203,8 +248,8 @@ private fun TopBar(navigator: Navigator, overHome: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(painterResource(tab.icon), null, tint = content.copy(alpha = if (selected) 1f else 0.7f), modifier = Modifier.size(18.dp))
-                Text(
+                Icon(painterResource(tab.icon), tab.title.takeIf { narrow && !selected }, tint = content.copy(alpha = if (selected) 1f else 0.7f), modifier = Modifier.size(18.dp))
+                if (!narrow || selected) Text(
                     tab.title,
                     color = content.copy(alpha = if (selected) 1f else 0.7f),
                     style = MaterialTheme.typography.labelLarge,
@@ -212,5 +257,7 @@ private fun TopBar(navigator: Navigator, overHome: Boolean) {
                 )
             }
         }
+        Spacer(Modifier.weight(1f))
+        ProfileButton(navigator)
     }
 }

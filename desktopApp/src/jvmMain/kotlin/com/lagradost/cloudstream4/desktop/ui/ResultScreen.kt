@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.ContentLimit
+import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -89,14 +91,12 @@ import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.arrow_back
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark_border
-import com.lagradost.cloudstream4.desktop.generated.resources.favorite
-import com.lagradost.cloudstream4.desktop.generated.resources.favorite_border
 import com.lagradost.cloudstream4.desktop.generated.resources.open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.star
+import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.jetbrains.compose.resources.painterResource
 import java.awt.Desktop
 import java.net.URI
@@ -141,7 +141,7 @@ private suspend fun load(media: MediaEntry): ResultState {
         ?: return ResultState.Error(tr("The extension {0} is not installed or failed to load", media.apiName))
     return try {
         val response = withContext(Dispatchers.IO) {
-            withTimeout(api.loadTimeoutMs ?: 60_000L) { api.load(media.url) }
+            UserActions.during(api, api.loadTimeoutMs ?: 60_000L) { api.load(media.url) }
         }
         response?.let {
             KnownTitles.remember(media.url, it)
@@ -262,7 +262,12 @@ fun ResultScreen(media: MediaEntry) {
                 )
             }
 
-            is ResultState.Loaded -> ResultContent(media, current.response)
+            // Checked with what the page says about the title, that is more than its card did
+            is ResultState.Loaded -> when (isAllowed(remember(current) { media.copy(name = current.response.name, type = current.response.type).withDetails(current.response) }, current.response.contentRating)) {
+                true -> ResultContent(media, current.response)
+                false -> LockedTitle(media)
+                null -> LoadingBox(tr("Checking…"), Modifier.fillMaxSize().padding(top = 64.dp))
+            }
         }
     }
 }
@@ -307,7 +312,8 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
     // Providers often only have a poster, TMDB has wide artwork for most titles
     val tmdb by produceState<TmdbTitle?>(null, response) {
         if (response.backgroundPosterUrl == null) {
-            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie()) }.getOrNull()
+            // Can be another title, whose artwork is not for everybody
+            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie())?.takeIf { ContentLimit.allows(it) } }.getOrNull()
         }
     }
     var ambient by remember(media) { mutableStateOf(DefaultAmbient) }
@@ -434,11 +440,8 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             } else {
                                 GhostPill(rating?.stars?.let { formatStars(it) } ?: tr("Rate"), Res.drawable.star_border) { rate = true }
                             }
-                            GhostPill(
-                                if (rating?.liked == true) tr("Unlike") else tr("Like"),
-                                if (rating?.liked == true) Res.drawable.favorite else Res.drawable.favorite_border,
-                            ) { AppData.toggleLike(entry, response.year) }
-                            GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
+                            Thumbs(rating?.opinion) { AppData.setThumb(entry, it, response.year) }
+                            if (Profiles.active.collectAsState().value.maxAge == null) GhostPill(tr("Website"), Res.drawable.open_in_new) { openInBrowser(response.url) }
                         }
                     }
                 }

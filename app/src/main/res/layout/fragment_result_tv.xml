@@ -466,6 +466,93 @@ https://developer.android.com/design/ui/tv/samples/jet-fit
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/result_thumb_down"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/result_thumb_down_Button"
+                        style="@style/ResultSmallButtonTV"
+                        android:background="@drawable/thumb_button_tv"
+                        android:contentDescription="@string/thumb_down"
+                        android:focusable="true"
+                        android:nextFocusUp="@id/result_thumb_down_Button"
+                        android:nextFocusDown="@id/result_description"
+                        android:tag="@string/tv_no_focus_tag"
+                        app:icon="@drawable/ic_outline_thumb_down_24"
+                        app:iconPadding="0dp" />
+
+                    <TextView
+                        android:id="@+id/result_thumb_down_text"
+                        style="@style/ResultMarqueeButtonText"
+                        android:importantForAccessibility="no"
+                        android:text="@string/thumb_down" />
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/result_thumb_up"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/result_thumb_up_Button"
+                        style="@style/ResultSmallButtonTV"
+                        android:background="@drawable/thumb_button_tv"
+                        android:contentDescription="@string/thumb_up"
+                        android:focusable="true"
+                        android:nextFocusUp="@id/result_thumb_up_Button"
+                        android:nextFocusDown="@id/result_description"
+                        android:tag="@string/tv_no_focus_tag"
+                        app:icon="@drawable/ic_outline_thumb_up_24"
+                        app:iconPadding="0dp" />
+
+                    <TextView
+                        android:id="@+id/result_thumb_up_text"
+                        style="@style/ResultMarqueeButtonText"
+                        android:importantForAccessibility="no"
+                        android:text="@string/thumb_up" />
+
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/result_thumb_love"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    tools:visibility="visible">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/result_thumb_love_Button"
+                        style="@style/ResultSmallButtonTV"
+                        android:background="@drawable/thumb_button_tv"
+                        android:contentDescription="@string/thumb_love"
+                        android:focusable="true"
+                        android:nextFocusUp="@id/result_thumb_love_Button"
+                        android:nextFocusDown="@id/result_description"
+                        android:tag="@string/tv_no_focus_tag"
+                        app:icon="@drawable/ic_baseline_favorite_border_24"
+                        app:iconPadding="0dp" />
+
+                    <TextView
+                        android:id="@+id/result_thumb_love_text"
+                        style="@style/ResultMarqueeButtonText"
+                        android:importantForAccessibility="no"
+                        android:text="@string/thumb_love" />
+
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/result_subscribe"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

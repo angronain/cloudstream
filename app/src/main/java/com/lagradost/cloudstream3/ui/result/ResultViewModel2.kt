@@ -56,6 +56,9 @@ import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.isLiveStream
 import com.lagradost.cloudstream3.metaproviders.SyncRedirector
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
+import com.lagradost.cloudstream3.desktopsync.LibraryTimes
+import com.lagradost.cloudstream3.desktopsync.TitleThumbs
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
 import com.lagradost.cloudstream3.mvvm.debugException
@@ -99,6 +102,7 @@ import com.lagradost.cloudstream3.utils.DataStoreHelper.currentAccount
 import com.lagradost.cloudstream3.utils.DataStoreHelper.deleteBookmarkedData
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getAllBookmarkedData
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getAllFavorites
+import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getAllSubscriptions
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getBookmarkedData
 import com.lagradost.cloudstream3.utils.DataStoreHelper.getDub
@@ -373,7 +377,7 @@ fun LoadResponse.getId(): Int {
         ?: getLoadResponseIdFromUrl(uniqueUrl, apiName)
 }
 
-private fun getLoadResponseIdFromUrl(url: String, apiName: String): Int {
+internal fun getLoadResponseIdFromUrl(url: String, apiName: String): Int {
     return url.replace(getApiFromNameNull(apiName)?.mainUrl ?: "", "").replace("/", "")
         .hashCode()
 }
@@ -570,6 +574,9 @@ class ResultViewModel2 : ViewModel() {
 
     private val _subscribeStatus: MutableLiveData<Boolean?> = MutableLiveData(null)
     val subscribeStatus: LiveData<Boolean?> = _subscribeStatus
+
+    private val _thumb: MutableLiveData<SyncThumb?> = MutableLiveData(null)
+    val thumb: LiveData<SyncThumb?> = _thumb
 
     private val _favoriteStatus: MutableLiveData<Boolean?> = MutableLiveData(null)
     val favoriteStatus: LiveData<Boolean?> = _favoriteStatus
@@ -924,6 +931,15 @@ class ResultViewModel2 : ViewModel() {
         )
     }
 
+
+    /** Choosing the same one again takes it back */
+    fun toggleThumb(thumb: SyncThumb) {
+        val response = currentResponse ?: return
+        val currentId = currentId ?: return
+        val next = thumb.takeIf { it != TitleThumbs.get(currentId) }
+        TitleThumbs.set(currentId, response, next)
+        _thumb.postValue(next)
+    }
 
     /**
      * Toggles the favorite status of an item.
@@ -1335,6 +1351,7 @@ class ResultViewModel2 : ViewModel() {
                     getFolderName("$currentAccount/$VIDEO_WATCH_STATE", it),
                     watchStateString
                 )
+                LibraryTimes.changed(editor, LibraryTimes.POSITION, it)
             }
         }
     }
@@ -2161,6 +2178,7 @@ class ResultViewModel2 : ViewModel() {
         postPage(loadResponse, apiRepository)
         postSubscription(loadResponse)
         postFavorites(loadResponse)
+        _thumb.postValue(TitleThumbs.get(mainId))
         _watchStatus.postValue(getResultWatchState(mainId))
 
         if (updateEpisodes)
@@ -2178,6 +2196,7 @@ class ResultViewModel2 : ViewModel() {
             updateFillers(loadResponse)
         }
 
+        // The ids are also made in desktopsync/TitlePages.kt, they have to stay the same
         val allEpisodes = when (loadResponse) {
             is AnimeLoadResponse -> {
                 val existingEpisodes = HashSet<Int>()
@@ -2693,6 +2712,7 @@ class ResultViewModel2 : ViewModel() {
                     )
                     if (loadTrailers)
                         loadTrailers(data.value)
+                    DesktopSync.titleLoaded(data.value, validUrl, mainId)
                     postSuccessful(
                         data.value,
                         mainId,
