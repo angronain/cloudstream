@@ -12,8 +12,7 @@ import java.math.BigInteger
  * What a pairing leaves on both devices. None of it is ever sent, not even encrypted.
  *
  * [secret] is for connections, see [SecureChannel]. [storageKey] is for a library that is left somewhere for the other
- * device to pick up later, where there is no connection to make fresh keys with. Nothing uses it yet, both devices
- * agree on it now so that they will not have to pair again.
+ * device to pick up later, where there is no connection to make fresh keys with, see [StorageBox].
  */
 class PairingKey(val id: String, val secret: ByteArray, val storageKey: ByteArray)
 
