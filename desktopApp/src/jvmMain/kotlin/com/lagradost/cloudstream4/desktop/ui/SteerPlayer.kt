@@ -95,7 +95,7 @@ internal class SteeredPlayer(private val engine: VlcEngine) : PlayerSteering {
             val files = subtitles
             return PlayerMoment(
                 media = media, data = playable.data,
-                episodeName = if (shown.route.playlist.size > 1 || playable.episode != null) playable.title.removePrefix("${media.name} · ") else null,
+                episodeName = if (shown.route.playlist.size > 1 || playable.episode != null) nameOf(media.name, playable) else null,
                 season = playable.season, episode = playable.episode, pictureUrl = playable.posterUrl ?: media.posterUrl,
                 isPlaying = engine.isPlaying, isLoading = !shown.isOpen || engine.isBuffering,
                 positionMs = if (shown.isOpen) engine.timeMs else 0, lengthMs = if (shown.isOpen) engine.lengthMs else 0,
@@ -147,6 +147,11 @@ internal class SteeredPlayer(private val engine: VlcEngine) : PlayerSteering {
 
     override fun keepWatching() {
         shown?.takeIf { it.asksStillWatching }?.goOn?.invoke()
+    }
+
+    /** Without the title and the numbers in front, which are said on their own. Null for an episode that has only those. */
+    private fun nameOf(show: String, playable: Playable): String? = playable.title.removePrefix("$show · ").let {
+        if (playable.episode == null) it else it.substringAfter(" · ", "").ifEmpty { null }
     }
 
     private companion object {
