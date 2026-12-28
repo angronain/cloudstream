@@ -156,9 +156,9 @@ class WebPagesTest {
     @Test
     fun theTimeSomeoneNeedsForACheckIsNotCounted() = runBlocking {
         assertFailsWith<TimeoutCancellationException> { UserActions.withPatience(20, { 0L }) { delay(5_000) } }
-        // Half a second of it was a window being open
+        // Ten seconds of it were a window being open
         var asked = 0
-        assertEquals("done", UserActions.withPatience(50, { if (asked++ == 0) 0L else 500L }) { delay(150).let { "done" } })
+        assertEquals("done", UserActions.withPatience(50, { if (asked++ == 0) 0L else 10_000L }) { delay(150).let { "done" } })
         assertFailsWith<IllegalStateException> { UserActions.withPatience(1_000, { 0L }) { error("its own") } }
         Unit
     }
