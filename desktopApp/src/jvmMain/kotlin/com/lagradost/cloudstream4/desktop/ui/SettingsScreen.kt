@@ -224,8 +224,9 @@ fun SettingsScreen() {
                 tr("Loud scenes are quieter and voices easier to hear. It can also be changed in the player's Audio menu, and does nothing while casting."),
                 settings.nightMode,
             ) { on -> AppData.updateSettings { it.copy(nightMode = on) } }
-            if (VideoDecoding.canUseChip) SwitchRow(
-                tr("Decode video on the graphics chip"),
+            SwitchRow(
+                // Elsewhere VLC decides who decodes, only the colours are up to the app
+                if (VideoDecoding.canUseChip) tr("Decode video on the graphics chip") else tr("Draw video with the graphics chip"),
                 tr("Uses much less power and keeps 4K smooth. Turn it off if the picture has errors, it counts from the next video on."),
                 settings.hardwareDecoding,
             ) { on -> AppData.updateSettings { it.copy(hardwareDecoding = on) } }

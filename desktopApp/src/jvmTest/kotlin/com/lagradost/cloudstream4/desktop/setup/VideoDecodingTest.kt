@@ -33,6 +33,9 @@ class VideoDecodingTest {
 
     @Test
     fun `tries VLC's own decoders after the chip`() {
-        assertEquals(":codec=videotoolbox,dav1d,avcodec,any", VideoDecoding.chipOptions.first())
+        assertEquals(":codec=videotoolbox,dav1d,avcodec,any", VideoDecoding.chipOptions(tenBit = true).first())
+        // Eight bits when VLC makes the colours, it is slow at ten
+        assertTrue(VideoDecoding.chipOptions(tenBit = false).any { "420v" in it })
+        assertFalse(VideoDecoding.chipOptions(tenBit = true).any { "420v" in it })
     }
 }

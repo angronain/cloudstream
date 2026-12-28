@@ -6,7 +6,9 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import com.lagradost.cloudstream3.mvvm.logError
+import com.sun.jna.Pointer
 import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
@@ -22,6 +24,7 @@ import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.use
+import java.util.zip.CRC32C
 import kotlin.math.ceil
 
 /**
@@ -36,6 +39,11 @@ internal class VideoPicture(val format: PictureFormat) {
 
     private var images: List<Image>? = null
 
+    /** The same for two pictures that look the same. Only before [finish]. */
+    fun checksum(): Long = CRC32C().also { sum ->
+        addresses.forEachIndexed { i, address -> sum.update(Pointer(address).getByteBuffer(0, format.planes[i].bytes.toLong())) }
+    }.value
+
     /** VLC is done with it, it does not change from here on */
     fun finish() {
         images = memory.mapIndexed { i, data ->
@@ -48,25 +56,28 @@ internal class VideoPicture(val format: PictureFormat) {
 
     /** Fills all there is to draw on, unless it should [keepShape] and sit in the middle of that */
     fun draw(scope: DrawScope, keepShape: Boolean = false) {
-        val images = images?.takeIf { it.isNotEmpty() } ?: return
         val fit = minOf(scope.size.width / format.width, scope.size.height / format.height)
         val size = if (keepShape) Size(format.width * fit, format.height * fit) else scope.size
-        if (size.isEmpty()) return
-        val across = format.width / size.width
-        val down = format.height / size.height
-        scope.translate((scope.size.width - size.width) / 2, (scope.size.height - size.height) / 2) { drawIntoCanvas { canvas ->
-            val area = Rect.makeWH(size.width, size.height)
-            if (format.colors == null) {
-                canvas.nativeCanvas.drawImageRect(images[0], Rect.makeWH(format.width.toFloat(), format.height.toFloat()), area, LINEAR, null, true)
-                return@drawIntoCanvas
-            }
-            val shader = PictureShader.of(format.colors, images, across, down) ?: return@drawIntoCanvas
+        scope.translate((scope.size.width - size.width) / 2, (scope.size.height - size.height) / 2) {
+            drawIntoCanvas { draw(it.nativeCanvas, size.width, size.height) }
+        }
+    }
+
+    /** Stretched to this size */
+    fun draw(canvas: Canvas, width: Float, height: Float) {
+        val images = images?.takeIf { it.isNotEmpty() } ?: return
+        if (width <= 0 || height <= 0) return
+        val area = Rect.makeWH(width, height)
+        if (format.colors == null) {
+            canvas.drawImageRect(images[0], Rect.makeWH(format.width.toFloat(), format.height.toFloat()), area, LINEAR, null, true)
+            return
+        }
+        PictureShader.of(format.colors, images, format.width / width, format.height / height)?.use { shader ->
             Paint().use { paint ->
                 paint.shader = shader
-                canvas.nativeCanvas.drawRect(area, paint)
+                canvas.drawRect(area, paint)
             }
-            shader.close()
-        } }
+        }
     }
 
     /** Only once nothing draws it anymore. What was drawn already keeps what it needs. */

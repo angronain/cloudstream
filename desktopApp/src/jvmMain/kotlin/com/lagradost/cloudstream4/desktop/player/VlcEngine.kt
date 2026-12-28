@@ -299,7 +299,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
 
     /** Never blocks on the UI thread, release() on the UI thread waits for VLC threads. The same goes for [show]. */
     private fun pictureFormat(codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
-        val planes = if (shades && !onChip) source?.let(PictureFormat::planes)?.takeIf(PictureShader::takes) else null
+        val planes = if (shades) source?.let { PictureFormat.planes(it) ?: PictureFormat.chipPlanes(it) }?.takeIf(PictureShader::takes) else null
         val format = planes ?: run {
             // Without the padding decoders add, VLC would stretch the picture over it. What it decoded on a chip it handles itself.
             val inMemory = source?.takeIf { PlaneKind.of(it.chroma) != null }
@@ -317,10 +317,18 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         return format
     }
 
+    /** The last picture shown while paused, null while playing. Only used on VLC's video thread. */
+    private var lastStill: Pair<PictureFormat, Long>? = null
+
     private fun show(next: VideoPicture): Boolean {
         framesOfVideo++
         // Drop frames instead of queueing them if the UI thread falls behind
-        if (!renderFrames || !framePending.compareAndSet(false, true)) return false
+        if (!renderFrames || framePending.get()) return false
+        // A paused video comes again and again, a dozen times a second. Only what changed is drawn, like its subtitles
+        val still = if (isPlaying) null else next.format to next.checksum()
+        if (still != null && still == lastStill && hasPicture) return false
+        lastStill = still
+        framePending.set(true)
         next.finish()
         SwingUtilities.invokeLater {
             framePending.set(false)
@@ -476,7 +484,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     }
 
     private fun open(url: String, startMs: Long, video: Int, chip: Boolean, tracks: List<String> = emptyList()) {
-        val options = (if (chip) tracks + VideoDecoding.chipOptions else tracks).toMutableList()
+        val options = (if (chip) tracks + VideoDecoding.chipOptions(tenBit = VideoDecoding.canShade) else tracks).toMutableList()
         if (startMs > 0) options += ":start-time=${startMs / 1000.0}"
         blankMs = 0
         val volume = volume

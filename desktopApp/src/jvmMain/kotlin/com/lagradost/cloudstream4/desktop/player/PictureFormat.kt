@@ -39,7 +39,8 @@ internal data class SourceFormat(
             if (!isOne) return null
             return SourceFormat(
                 chroma, codedWidth, codedHeight, width, height,
-                matrix = listOf(null, ColorMatrix.Bt601, ColorMatrix.Bt709, ColorMatrix.Bt2020)[ints[27]],
+                // VLC's AV1 decoder says 709 for HDR videos, their primaries tell that they are not
+                matrix = if (ints[25] == PRIMARIES_2020) ColorMatrix.Bt2020 else listOf(null, ColorMatrix.Bt601, ColorMatrix.Bt709, ColorMatrix.Bt2020)[ints[27]],
                 // One byte, what follows it is not set
                 fullRange = ints[28] and 0xff == 1 || chroma.startsWith("J4"),
                 chromaPlace = ints[29],
@@ -47,6 +48,7 @@ internal data class SourceFormat(
         }
 
         private const val MAX_PADDING = 256
+        private const val PRIMARIES_2020 = 4
     }
 }
 
@@ -72,33 +74,46 @@ internal data class PictureFormat(
         /** The pictures as they were decoded, for the graphics chip to turn into colours. Null when it cannot take them. */
         fun planes(source: SourceFormat): PictureFormat? {
             val kind = PlaneKind.of(source.chroma) ?: return null
-            if (source.width.toLong() * source.height > MAX_PIXELS) return null
+            // Not another name for the same, VLC would turn full range into limited range on the way
+            return planes(source, kind, source.chroma, source.width, source.height, source.fullRange)
+        }
+
+        /** The same for a picture the video chip decoded, in the size to ask for so VLC draws the subtitles, see [VideoDecoding] */
+        fun chipPlanes(source: SourceFormat): PictureFormat? {
+            val kind = PlaneKind.ofChip(source.chroma) ?: return null
+            val (width, height) = VideoDecoding.frameSize(source.codedWidth, source.codedHeight)
+            // The chip is asked for limited range, whatever the video has
+            return planes(source, kind, kind.chroma, width, height, fullRange = false)
+        }
+
+        private fun planes(source: SourceFormat, kind: PlaneKind, name: String, width: Int, height: Int, fullRange: Boolean): PictureFormat? {
+            if (width.toLong() * height > MAX_PIXELS) return null
             // Half a colour sample at the edge of an odd size counts as one
-            val chromaWidth = (source.width + kind.halfWidth) shr kind.halfWidth
-            val chromaHeight = (source.height + kind.halfHeight) shr kind.halfHeight
+            val chromaWidth = (width + kind.halfWidth) shr kind.halfWidth
+            val chromaHeight = (height + kind.halfHeight) shr kind.halfHeight
             val sample = if (kind.bits > 8) 2 else 1
-            val luma = PlaneSize(source.width, source.height, sample)
+            // What VLC's own windows assume too
+            val matrix = source.matrix ?: if (source.height > 576) ColorMatrix.Bt709 else ColorMatrix.Bt601
+            // The standard for these has them at the upper left pixel, VLC does not always pass on where they are
+            val chromaPlace = if (source.chromaPlace == 0 && matrix == ColorMatrix.Bt2020) TOP_LEFT else source.chromaPlace
+            val luma = PlaneSize(width, height, sample)
             val chroma = PlaneSize(chromaWidth, chromaHeight, if (kind.pairs) 2 * sample else sample)
             return PictureFormat(
-                kind.chroma, source.width, source.height,
+                name, width, height,
                 if (kind.pairs) listOf(luma, chroma) else listOf(luma, chroma, chroma),
-                PlaneColors(
-                    kind,
-                    // What VLC's own windows assume too
-                    source.matrix ?: if (source.height > 576) ColorMatrix.Bt709 else ColorMatrix.Bt601,
-                    source.fullRange, source.chromaPlace,
-                ),
+                PlaneColors(kind, matrix, fullRange, chromaPlace),
             )
         }
 
         /** Above 4K a few pictures in memory are too much, VLC makes them smaller then */
         private const val MAX_PIXELS = 4096L * 2304
+        private const val TOP_LEFT = 3
     }
 }
 
 /** The ways of storing a picture that the graphics chip can be given */
 internal enum class PlaneKind(
-    /** What to ask for, VLC's name of it */
+    /** VLC's name of it */
     val chroma: String,
     val bits: Int,
     /** 1 if there is one colour sample for two pixels in that direction */
@@ -121,6 +136,14 @@ internal enum class PlaneKind(
 
     companion object {
         fun of(chroma: String): PlaneKind? = entries.firstOrNull { it.chroma == chroma || chroma in it.same }
+
+        /** What to ask for when the picture is still in the memory of a Mac's video chip */
+        fun ofChip(chroma: String): PlaneKind? = when (chroma) {
+            "CVPN" -> Nv12
+            // Not P010, VLC cannot draw subtitles into that
+            "CVPP" -> I420In10
+            else -> null
+        }
     }
 }
 
