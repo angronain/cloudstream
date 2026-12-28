@@ -566,10 +566,11 @@ class PhoneSyncTest {
     fun nothingWithASecretInItIsSent() {
         val url = "https://user:hunter2@test/n1"
         AppData.setWatchList(media(url), WatchList.Watching)
-        watch("https://test/n2?token=abc", 1, 1, 100_000)
+        // No hash can have this in it by chance, there are some of random addresses from other tests in the library
+        watch("https://test/n2?token=opensesame", 1, 1, 100_000)
         val phone = pairedPhone { bookmark("https://test/n3/?password=x", SyncList.Watching) }
         assertNull(phone.list(url))
-        assertTrue(phone.library.records().values.none { "hunter2" in it.toString() || "abc" in it.toString() })
+        assertTrue(phone.library.records().values.none { "hunter2" in it.toString() || "opensesame" in it.toString() })
         assertNull(AppData.watchList("https://test/n3/?password=x"))
     }
 

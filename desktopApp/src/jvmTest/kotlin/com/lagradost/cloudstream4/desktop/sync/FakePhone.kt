@@ -16,6 +16,7 @@ import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncList
 import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
+import java.net.Socket
 
 /** The library of an Android account, with the numbers the app would give */
 class FakePhoneStore : PhoneStore {
@@ -129,6 +130,7 @@ class FakePhone(private val clock: Long = 0) {
         pages.forEach(library::titleLoaded)
         library.collect()
         val info = session.sync(paired, name, account, null, library) { key = paired }
+        socket.awaitEnd()
         finish()
         info
     }
@@ -136,11 +138,20 @@ class FakePhone(private val clock: Long = 0) {
     fun sync(address: SyncAddress): DesktopInfo = address.connect { socket ->
         library.collect()
         val info = PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).sync(key!!, name, account, since, library)
+        socket.awaitEnd()
         finish()
         info
     }
 
-    fun forget(address: SyncAddress) = address.connect { PhoneSession(it.getInputStream(), it.getOutputStream(), ::now).forget(key!!, name) }
+    fun forget(address: SyncAddress) = address.connect { socket ->
+        PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).forget(key!!, name)
+        socket.awaitEnd()
+    }
+
+    /** The desktop app notes that they synced after its last message, and only then hangs up. The tests look at what it noted. */
+    private fun Socket.awaitEnd() {
+        runCatching { getInputStream().read() }
+    }
 
     private fun finish() {
         library.apply()

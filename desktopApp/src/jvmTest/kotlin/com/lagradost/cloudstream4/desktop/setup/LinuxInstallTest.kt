@@ -132,7 +132,8 @@ class LinuxInstallTest {
     @Test
     fun thePasswordWindowCanBeCancelled() = runBlocking<Unit> {
         assumeTrue(hasShell)
-        program("pkexec", "touch '$temp/asking'\nexec sleep 20")
+        // Not with exec: like the real one it keeps its name as long as it asks, the app goes by that on Linux
+        program("pkexec", "touch '$temp/asking'\nsleep 5\ntrue")
         program("apt-get", "touch '$temp/vlc'")
         val installer = installer()
         installer.start()
