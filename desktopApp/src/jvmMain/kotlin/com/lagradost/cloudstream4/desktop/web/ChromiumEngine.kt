@@ -23,7 +23,7 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
     override val name = "Chromium"
 
     /** A process and which page each of its sessions belongs to */
-    internal inner class Browser(val window: Boolean) {
+    internal inner class Browser(val window: Boolean, private val windowOwner: String = "") {
         val pages = ConcurrentHashMap<String, ChromiumPage>()
 
         /** Pages by their target, to tell them from windows a page opened */
@@ -33,8 +33,32 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
         init {
             process.send("Browser.setDownloadBehavior", mapOf("behavior" to "deny"))
             process.send("Target.setDiscoverTargets", mapOf("discover" to true))
-            if (cookies.isNotEmpty()) process.send("Storage.setCookies", mapOf("cookies" to cookies.map(::toProtocol)))
+            give(windowOwner, cookies[windowOwner].orEmpty())
         }
+
+        /** What the browser calls a profile in memory, one for each owner. The first owner has the one it starts with */
+        private val contexts = HashMap<String, String>()
+        val owners: Set<String> get() = synchronized(contexts) { contexts.keys + windowOwner }
+
+        /** Waits for the browser if [owner] has none yet, so never on the UI thread */
+        fun context(owner: String): Map<String, String> {
+            if (owner == windowOwner) return emptyMap()
+            val id = synchronized(contexts) {
+                contexts.getOrPut(owner) {
+                    process.send("Target.createBrowserContext", mapOf("disposeOnDetach" to true)).get(10, TimeUnit.SECONDS).path("browserContextId").asText().also {
+                        process.send("Browser.setDownloadBehavior", mapOf("behavior" to "deny", "browserContextId" to it))
+                        val kept = cookies[owner].orEmpty()
+                        if (kept.isNotEmpty()) process.send("Storage.setCookies", mapOf("cookies" to kept.map(::toProtocol), "browserContextId" to it))
+                    }
+                }
+            }
+            return mapOf("browserContextId" to id)
+        }
+
+        fun give(owner: String, cookies: List<PageCookie>): CompletableFuture<JsonNode>? =
+            if (cookies.isEmpty()) null else process.send("Storage.setCookies", mapOf("cookies" to cookies.map(::toProtocol)) + context(owner))
+
+        fun ask(owner: String): CompletableFuture<JsonNode> = process.send("Storage.getCookies", context(owner))
 
         private fun onEvent(method: String, session: String?, params: JsonNode) {
             when (method) {
@@ -57,9 +81,8 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
     private var users = 0
     private var ending: ScheduledFuture<*>? = null
 
-    /** Those of processes that have ended */
-    @Volatile
-    private var cookies = emptyList<PageCookie>()
+    /** Those of processes that have ended, by their owner */
+    private val cookies = ConcurrentHashMap<String, List<PageCookie>>()
 
     @Volatile
     private var agent: String? = null
@@ -84,23 +107,23 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
     }
 
     @Synchronized
-    private fun endHidden() {
+    private fun endHidden(keeps: Boolean = true) {
         if (users > 0) return
         val browser = hidden ?: return
         hidden = null
-        keepCookies(browser)
+        if (keeps) keepCookies(browser)
         browser.process.end()
     }
 
     /** A browser of its own for one window, as the hidden one cannot show anything. It ends with the page */
-    fun openWindow(): Browser {
+    fun openWindow(owner: String): Browser {
         running()?.let(::keepCookies)
-        return Browser(true)
+        return Browser(true, owner)
     }
 
     fun closeWindow(browser: Browser) {
         keepCookies(browser)
-        running()?.process?.send("Storage.setCookies", mapOf("cookies" to cookies.map(::toProtocol)))
+        browser.owners.forEach { owner -> runCatching { running()?.give(owner, cookies[owner].orEmpty()) } }
         browser.process.end()
     }
 
@@ -108,7 +131,7 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
     private fun running(): Browser? = hidden?.takeIf { it.process.isAlive }
 
     private fun keepCookies(browser: Browser) {
-        runCatching { cookies = read(browser.process.send("Storage.getCookies").get(2, TimeUnit.SECONDS)) }
+        browser.owners.forEach { owner -> runCatching { cookies[owner] = read(browser.ask(owner).get(2, TimeUnit.SECONDS)) } }
     }
 
     override fun userAgent(): String = agent ?: enter().let { browser ->
@@ -120,25 +143,37 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
 
     override fun open(options: PageOptions, events: PageEvents): WebPage = ChromiumPage(this, options, events)
 
-    override suspend fun cookies(): List<PageCookie> = running()?.let { of(it) } ?: cookies
+    override suspend fun cookies(owner: String): List<PageCookie> = running()?.let { of(it, owner) } ?: cookies[owner].orEmpty()
 
-    suspend fun of(browser: Browser): List<PageCookie>? = runCatching { read(browser.process.send("Storage.getCookies").await()) }.getOrNull()
+    suspend fun of(browser: Browser, owner: String): List<PageCookie>? =
+        runCatching { withContext(Dispatchers.IO) { read(browser.ask(owner).await()) } }.getOrNull()
 
-    override suspend fun setCookie(cookie: PageCookie) {
-        cookies = cookies.filterNot { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path } + cookie
-        running()?.let { browser -> runCatching { browser.process.send("Storage.setCookies", mapOf("cookies" to listOf(toProtocol(cookie)))).await() } }
+    override suspend fun setCookie(owner: String, cookie: PageCookie) {
+        cookies.compute(owner) { _, old -> old.orEmpty().filterNot { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path } + cookie }
+        running()?.let { browser -> runCatching { withContext(Dispatchers.IO) { browser.give(owner, listOf(cookie))?.await() } } }
     }
 
-    override suspend fun removeCookies(which: (PageCookie) -> Boolean) {
+    override suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean) {
         val browser = running()
-        val all = browser?.let { of(it) } ?: cookies
+        val all = browser?.let { of(it, owner) } ?: cookies[owner].orEmpty()
         val kept = all.filterNot(which)
-        cookies = kept
+        cookies[owner] = kept
         if (browser == null || kept.size == all.size) return
         runCatching {
-            browser.process.send("Storage.clearCookies").await()
-            if (kept.isNotEmpty()) browser.process.send("Storage.setCookies", mapOf("cookies" to kept.map(::toProtocol))).await()
+            withContext(Dispatchers.IO) {
+                browser.process.send("Storage.clearCookies", browser.context(owner)).await()
+                browser.give(owner, kept)?.await()
+            }
         }
+    }
+
+    override suspend fun forgetAll() {
+        val open = listOfNotNull(running()) + windows
+        (cookies.keys + open.flatMap { it.owners }).toSet().forEach { removeCookies(it) }
+        cookies.clear()
+        open.filter { it.window }.forEach { runCatching { it.process.send("Storage.clearCookies") } }
+        // What pages stored in other ways goes with the process, if no page needs it
+        withContext(Dispatchers.IO) { endHidden(keeps = false) }
     }
 
     override fun shutdown() {
@@ -209,7 +244,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
     init {
         commands.execute {
             try {
-                val browser = if (options.window == null) engine.enter() else engine.openWindow().also { engine.windows += it }
+                val browser = if (options.window == null) engine.enter() else engine.openWindow(options.owner).also { engine.windows += it }
                 started.complete(browser)
                 attach(browser)
             } catch (t: Throwable) {
@@ -223,7 +258,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
 
     private fun attach(browser: ChromiumEngine.Browser) {
         fun ask(method: String, parameters: Map<String, Any?> = emptyMap()) = browser.process.send(method, parameters).get(COMMAND_SECONDS, TimeUnit.SECONDS)
-        target = if (options.window == null) ask("Target.createTarget", mapOf("url" to "about:blank")).path("targetId").asText()
+        target = if (options.window == null) ask("Target.createTarget", mapOf("url" to "about:blank") + browser.context(options.owner)).path("targetId").asText()
         // The window it was started with
         else (1..50).firstNotNullOf {
             ask("Target.getTargets").path("targetInfos").firstOrNull { it.path("type").asText() == "page" }?.path("targetId")?.asText()
@@ -334,7 +369,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
     override fun goBack() = command { it.page("Runtime.evaluate", mapOf("expression" to "history.back()")) }
     override fun goForward() = command { it.page("Runtime.evaluate", mapOf("expression" to "history.forward()")) }
 
-    override suspend fun cookies(): List<PageCookie> = runCatching { engine.of(started.await()) }.getOrNull().orEmpty()
+    override suspend fun cookies(): List<PageCookie> = runCatching { engine.of(started.await(), options.owner) }.getOrNull().orEmpty()
     override suspend fun userAgent(): String = withContext(Dispatchers.IO) {
         runCatching { started.await().process.userAgent }.getOrElse { engine.knownUserAgent() }
     }

@@ -18,6 +18,9 @@ import java.util.zip.ZipFile
 class ExtensionClassLoader(private val jar: File, parent: ClassLoader) :
     URLClassLoader(arrayOf(jar.toURI().toURL()), parent) {
 
+    /** Tells what belongs to this extension from what belongs to others, also after it was loaded again */
+    val owner: String get() = jar.path
+
     private val stubbedPackages = listOf("android.", "androidx.", "com.google.android.", "com.lagradost.cloudstream3.")
 
     /** Classes the extension uses as interfaces, a placeholder must then be an interface too */
