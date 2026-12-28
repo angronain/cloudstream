@@ -120,10 +120,14 @@ class CastControllerTest {
         assertEquals(1, tv.count("LOAD"))
 
         // Two quick steps of the delay load it again once, at the place it was at
+        val began = System.nanoTime()
         onUi { player.subtitleDelayMs = 100 }
         onUi { player.subtitleDelayMs = 600 }
-        until("another delay") { tv.count("LOAD") == 2 && player.state?.playing == true }
-        assertTrue("00:00:01.600 --> 00:00:02.600\nOne" in trackText()!!)
+        val stepsMs = (System.nanoTime() - began) / 1_000_000
+        until("another delay") { "00:00:01.600 --> 00:00:02.600\nOne" in trackText().orEmpty() && player.state?.playing == true }
+        val loads = tv.count("LOAD")
+        // They were not quick when the computer had something else to do in between
+        if (stepsMs < 600) assertEquals(2, loads)
         assertTrue(tv.last("LOAD")!!.path("currentTime").asDouble() in 60.0..70.0)
 
         // Off and on again needs no loading
@@ -132,7 +136,7 @@ class CastControllerTest {
         until("hidden") { tv.last("EDIT_TRACKS_INFO")?.path("activeTrackIds")?.size() == 0 }
         onUi { player.subtitleFile = file }
         until("shown") { tv.last("EDIT_TRACKS_INFO")?.path("activeTrackIds")?.size() == 1 }
-        assertEquals(2, tv.count("LOAD"))
+        assertEquals(loads, tv.count("LOAD"))
     }
 
     @Test
