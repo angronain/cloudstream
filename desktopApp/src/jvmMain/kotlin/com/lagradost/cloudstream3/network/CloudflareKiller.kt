@@ -12,6 +12,8 @@ import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
 import java.net.URI
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import javax.swing.SwingUtilities
 
@@ -22,6 +24,14 @@ import javax.swing.SwingUtilities
  */
 class CloudflareKiller : Interceptor {
     companion object {
+        private val all: MutableSet<CloudflareKiller> = Collections.newSetFromMap(WeakHashMap())
+
+        /** The cookies of every extension */
+        internal fun forgetAll() = synchronized(all) { all.toList() }.forEach {
+            it.savedCookies.clear()
+            it.userAgents.clear()
+        }
+
         const val TAG = "CloudflareKiller"
         private val ERROR_CODES = listOf(403, 503)
         private val CLOUDFLARE_SERVERS = listOf("cloudflare-nginx", "cloudflare")
@@ -38,6 +48,10 @@ class CloudflareKiller : Interceptor {
 
     /** The extension this belongs to, a check is only shown for the one the person is using */
     private val extension = UserActions.callingExtension()
+
+    init {
+        synchronized(all) { all += this }
+    }
 
     /** Gets the headers with cookies, webview user agent included! */
     fun getCookieHeaders(url: String): Headers {
@@ -58,7 +72,7 @@ class CloudflareKiller : Interceptor {
         // A page takes a while, the thread that draws the app cannot wait for it
         if (SwingUtilities.isEventDispatchThread() || WebPages.engine() == null) return response
         // The site gave its cookie and still says no, another one will not change that
-        if (saved != null && SiteChecks.justPassed(host)) return response
+        if (saved != null && SiteChecks.justPassed(host, extension)) return response
 
         val passed = try {
             runBlocking { pass(request, saved, isCheck = response.header("cf-mitigated") == "challenge") }
@@ -80,7 +94,7 @@ class CloudflareKiller : Interceptor {
         // They have run out, unless another request got new ones meanwhile
         if (saved != null && savedCookies[host] == saved) {
             savedCookies -= host
-            SiteChecks.forget(request.url.toString())
+            SiteChecks.forget(request.url.toString(), extension)
         }
         return SiteChecks.pass(request.url.toString(), extension, isCheck)
     }

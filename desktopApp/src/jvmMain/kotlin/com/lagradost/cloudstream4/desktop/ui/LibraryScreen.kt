@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +35,7 @@ import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.WatchList
 
 private enum class LibraryTab(private val english: String) {
-    Bookmarks("Bookmarks"), History("History");
+    Bookmarks("Bookmarks"), Lists("Lists"), History("History");
 
     val title: String get() = tr(english)
 }
@@ -48,12 +49,15 @@ private enum class BookmarkSort(private val english: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen() {
+    val navigator = LocalNavigator.current
     val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value, all = true) { RatedTitle.of(it) }.items
     val history = rememberAllowed(AppData.history.collectAsState().value, all = true) { RatedTitle.of(it.media) }.items
     val positions by AppData.positions.collectAsState()
     val watchLists by AppData.watchLists.collectAsState()
     val ratings by AppData.ratings.collectAsState()
-    var tab by remember { mutableStateOf(LibraryTab.Bookmarks) }
+    // Still the one that is open when coming back from a list
+    var tab by rememberSaveable { mutableStateOf(LibraryTab.Bookmarks) }
+    val hasWords = AppData.savedWords.collectAsState().value.isNotEmpty()
     // Null shows every list
     var list by remember { mutableStateOf<WatchList?>(null) }
     var sort by remember { mutableStateOf(BookmarkSort.Added) }
@@ -70,8 +74,18 @@ fun LibraryScreen() {
             if (tab == LibraryTab.History && history.isNotEmpty()) {
                 TextButton(onClick = AppData::clearHistory) { Text(tr("Clear history")) }
             }
+            if (tab == LibraryTab.History) {
+                Spacer(Modifier.weight(1f))
+                if (hasWords) TextButton(onClick = { navigator.push(Route.Words) }) { Text(tr("Words")) }
+                TextButton(onClick = { navigator.push(Route.Statistics) }) { Text(tr("Statistics")) }
+            }
+            if (tab == LibraryTab.Lists) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { navigator.ownListDialog = OwnListDialog.New() }) { Text(tr("New list")) }
+            }
             if (tab == LibraryTab.Bookmarks) {
                 Spacer(Modifier.weight(1f))
+                if (hasWords) TextButton(onClick = { navigator.push(Route.Words) }) { Text(tr("Words")) }
                 Box {
                     var sortMenu by remember { mutableStateOf(false) }
                     TextButton(onClick = { sortMenu = true }) { Text(tr("Sort: {0}", sort.title)) }
@@ -87,6 +101,10 @@ fun LibraryScreen() {
             }
         }
 
+        if (tab == LibraryTab.Lists) {
+            OwnListsTab()
+            return
+        }
         val listFor = { entry: MediaEntry -> watchLists[entry.url] ?: WatchList.PlanToWatch }
         if (tab == LibraryTab.Bookmarks && bookmarks.isNotEmpty()) {
             FlowRow(
@@ -131,6 +149,7 @@ fun LibraryScreen() {
         ) {
             when (tab) {
                 LibraryTab.Bookmarks -> items(shownBookmarks, key = { it.url }) { MediaEntryCard(it, subtitle = listOfNotNull(listFor(it).title, ratings[it.url]?.stars?.let(::formatStars)).joinToString(" · ")) }
+                LibraryTab.Lists -> Unit
                 LibraryTab.History -> items(history, key = { it.media.url }) { progress ->
                     ContinueWatchingCard(progress, progress.episodeData?.let { positions[it]?.fraction })
                 }

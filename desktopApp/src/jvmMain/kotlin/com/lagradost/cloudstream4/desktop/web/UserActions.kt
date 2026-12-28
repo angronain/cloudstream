@@ -37,6 +37,9 @@ internal object UserActions {
         frames.map { it.declaringClass.classLoader }.filter { it is ExtensionClassLoader }.findFirst().orElse(null)
     }
 
+    /** Whose cookies [extension] uses. Everything that belongs to no extension shares the ones of "" */
+    fun ownerOf(extension: ClassLoader?): String = (extension as? ExtensionClassLoader)?.owner.orEmpty()
+
     /**
      * Runs [block], which uses [api] because of something the person did if [byPerson]. The time a check is open does
      * not count towards [timeoutMs], they may need longer than the source.

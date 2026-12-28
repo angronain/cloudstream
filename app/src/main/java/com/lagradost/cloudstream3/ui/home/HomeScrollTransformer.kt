@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream3.ui.home
 
 import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.children
 import androidx.viewpager2.widget.ViewPager2
 
 class HomeScrollTransformer : ViewPager2.PageTransformer {
@@ -15,9 +17,8 @@ class HomeScrollTransformer : ViewPager2.PageTransformer {
         //progressBar?.layoutParams = params
 
         val padding = (-position * page.width / 2).toInt()
-        page.setPadding(
-            padding, 0,
-            -padding, 0
-        )
+        // Moving the children looks the same as a padding on both sides, but a changed padding
+        // asks for a new layout of the whole home screen, and this runs for every frame of the swipe
+        (page as? ViewGroup)?.children?.forEach { it.translationX = padding.toFloat() }
     }
 }

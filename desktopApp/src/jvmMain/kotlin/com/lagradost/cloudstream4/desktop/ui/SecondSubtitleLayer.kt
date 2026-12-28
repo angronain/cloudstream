@@ -39,6 +39,8 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleClock
 import com.lagradost.cloudstream4.desktop.player.SubtitleCue
 import com.lagradost.cloudstream4.desktop.player.SubtitleCues
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordPlayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -56,50 +58,69 @@ fun secondPlace(first: List<SubtitleCue>): SecondPlace = when {
 }
 
 private data class Moment(
-    val timeMs: Long, val running: Boolean, val rate: Float, val cues: SubtitleCues?, val delayMs: Long, val firstDelayMs: Long,
+    val timeMs: Long, val running: Boolean, val rate: Float, val cues: SubtitleCues?, val delayMs: Long,
+    val first: SubtitleCues?, val firstDelayMs: Long,
 )
 
-/** Draws the second subtitle over the video of [engine], in the same box as its [VideoFrame] */
+/**
+ * Draws the second subtitle over the video of [engine], in the same box as its [VideoFrame]. Also the first one while it
+ * is a translation that is still being made, VLC reads a file only once.
+ */
 @Composable
 fun SecondSubtitleLayer(
     engine: VlcEngine,
     second: SecondSubtitle,
     /** Taken by the controls at the top of the window */
     topInset: Dp = 0.dp,
+    first: FirstSubtitle? = null,
+    /** Whose words can be clicked, null while the mouse is not in use */
+    words: WordPlayer? = null,
 ) {
+    // The TV had it as a file, which VLC shows here as well
+    val translated = first?.translation?.takeIf { engine.subtitleFile == null }
     // The TV shows one subtitle, and there is no picture here
-    if (second.cues == null || engine.remote != null) return
+    if (second.shown == null && translated == null || engine.remote != null) return
     val settings by AppData.settings.collectAsState()
     // Null for the video's own subtitles, where their lines are is only known to VLC
-    val firstCues by produceState<SubtitleCues?>(null, engine.subtitleFile) {
+    val fileCues by produceState<SubtitleCues?>(null, engine.subtitleFile) {
         value = null
         value = engine.subtitleFile?.let { file -> withContext(Dispatchers.IO) { runCatching { SubtitleCues.read(file) }.getOrNull() } }
     }
     val clock = remember(engine) { SubtitleClock() }
     var shown by remember(second) { mutableStateOf(emptyList<SubtitleCue>()) }
+    var shownFirst by remember(translated) { mutableStateOf(emptyList<SubtitleCue>()) }
     var place by remember(second) { mutableStateOf(SecondPlace.Top) }
-    LaunchedEffect(engine, second, firstCues) {
-        val first = firstCues
+    LaunchedEffect(engine, second, fileCues, translated) {
         snapshotFlow {
-            Moment(engine.timeMs, engine.isPlaying && !engine.isBuffering, engine.rate, second.cues, second.delayMs, engine.subtitleDelayMs)
+            Moment(
+                engine.timeMs, engine.isPlaying && !engine.isBuffering, engine.rate, second.shown, second.delayMs,
+                translated?.cues ?: fileCues, engine.subtitleDelayMs,
+            )
         }.collectLatest { moment ->
             clock.update(moment.timeMs, moment.running, moment.rate, System.nanoTime())
-            val cues = moment.cues ?: return@collectLatest
+            val cues = moment.cues
             // Sleeps until the next line comes or goes, or VLC gives another time
             while (true) {
                 val now = clock.at(System.nanoTime())
-                shown = cues.at(now - moment.delayMs)
-                place = secondPlace(first?.at(now - moment.firstDelayMs).orEmpty())
+                shown = cues?.at(now - moment.delayMs).orEmpty()
+                val firstNow = moment.first?.at(now - moment.firstDelayMs).orEmpty()
+                shownFirst = if (translated != null) firstNow else emptyList()
+                place = secondPlace(firstNow)
                 if (!moment.running) awaitCancellation()
                 val next = listOfNotNull(
-                    cues.nextChange(now - moment.delayMs)?.plus(moment.delayMs),
-                    first?.nextChange(now - moment.firstDelayMs)?.plus(moment.firstDelayMs),
+                    cues?.nextChange(now - moment.delayMs)?.plus(moment.delayMs),
+                    moment.first?.nextChange(now - moment.firstDelayMs)?.plus(moment.firstDelayMs),
                 ).minOrNull() ?: awaitCancellation()
                 delay(((next - now) / moment.rate).toLong().coerceAtLeast(5))
             }
         }
     }
-    SecondSubtitleText(shown.map { it.text }.distinct(), place, engine.videoAspect, settings.subtitleScale, settings.subtitleBackground, topInset)
+    @Composable
+    fun Lines(cues: List<SubtitleCue>, at: SecondPlace, words: WordPlayer? = null) =
+        SecondSubtitleText(cues.map { it.text }.distinct(), at, engine.videoAspect, settings.subtitleScale, settings.subtitleBackground, topInset, words)
+    Lines(shownFirst.filterNot { it.top }, SecondPlace.Bottom)
+    Lines(shownFirst.filter { it.top }, SecondPlace.Top)
+    Lines(shown, place, words)
 }
 
 /** Looks as large as VLC's own text, but still readable in a small picture-in-picture window */
@@ -126,7 +147,7 @@ private fun TextMeasurer.fit(texts: List<AnnotatedString>, video: Size, scale: I
 }
 
 @Composable
-fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect: Float?, scale: Int, background: Boolean, topInset: Dp) {
+fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect: Float?, scale: Int, background: Boolean, topInset: Dp, words: WordPlayer? = null) {
     if (texts.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -134,14 +155,12 @@ fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect:
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val video = videoSize(window, aspect)
         val lines = remember(texts, video, scale, density) { measurer.fit(texts, video, scale, density) }
-        Canvas(Modifier.fillMaxSize()) {
-            val height = lines.sumOf { it.size.height }.toFloat()
-            var y = textTop(place, window, video, height, topInset.toPx())
-            for (line in lines) {
-                drawSubtitle(line, Offset((window.width - line.size.width) / 2, y), background)
-                y += line.size.height
-            }
+        val placed = remember(lines, place, window, topInset) {
+            var y = textTop(place, window, video, lines.sumOf { it.size.height }.toFloat(), with(density) { topInset.toPx() })
+            lines.map { line -> line to Offset((window.width - line.size.width) / 2, y).also { y += line.size.height } }
         }
+        Canvas(Modifier.fillMaxSize()) { placed.forEach { (line, at) -> drawSubtitle(line, at, background) } }
+        if (words != null) WordTargets(words, placed)
     }
 }
 

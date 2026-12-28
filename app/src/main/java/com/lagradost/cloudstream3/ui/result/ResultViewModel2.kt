@@ -56,6 +56,7 @@ import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.isLiveStream
 import com.lagradost.cloudstream3.metaproviders.SyncRedirector
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.LibraryTimes
 import com.lagradost.cloudstream3.desktopsync.TitleThumbs
@@ -2523,7 +2524,9 @@ class ResultViewModel2 : ViewModel() {
 
     // this instantly updates the metadata on the page
     private fun postPage(loadResponse: LoadResponse, apiRepository: APIRepository) {
-        _recommendations.postValue(loadResponse.recommendations ?: emptyList())
+        val recommendations = loadResponse.recommendations ?: emptyList()
+        if (AgeLimit.maxAge == null) _recommendations.postValue(recommendations)
+        else ioSafe { _recommendations.postValue(AgeLimit.filter(recommendations)) }
         _page.postValue(Resource.Success(loadResponse.toResultData(apiRepository)))
     }
 
@@ -2687,6 +2690,11 @@ class ResultViewModel2 : ViewModel() {
 
                 is Resource.Success -> {
                     if (!isActive) return@ioSafe
+                    if (!AgeLimit.allows(data.value)) {
+                        val text = context?.let { "${it.getString(R.string.desktop_sync_limit_title)}\n${it.getString(R.string.desktop_sync_limit_des)}" }
+                        _page.postValue(Resource.Failure(false, text.orEmpty()))
+                        return@ioSafe
+                    }
                     val loadResponse = ioWork {
                         applyMeta(data.value, currentMeta, currentSync).first
                     }

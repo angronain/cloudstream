@@ -15,6 +15,7 @@ import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.PairedDesktop
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.compose.ActionDialog
+import com.lagradost.cloudstream4.sync.StorageFailure
 import com.lagradost.cloudstream4.sync.SyncFailure
 import com.mihon.presentation.settings.Preference
 import com.mihon.presentation.settings.SearchableSettings
@@ -39,11 +40,23 @@ object SettingsDesktopSyncScreen : SearchableSettings {
             SyncFailure.Broken -> R.string.desktop_sync_broken
         }
 
+    @get:StringRes
+    private val StorageFailure.message: Int
+        get() = when (this) {
+            StorageFailure.Password -> R.string.desktop_sync_away_password
+            StorageFailure.Full -> R.string.desktop_sync_away_full
+            StorageFailure.Clock -> R.string.desktop_sync_away_clock
+            StorageFailure.OldApp -> R.string.desktop_sync_old_phone
+            else -> R.string.desktop_sync_away_failed
+        }
+
     @Composable
-    private fun status(computer: PairedDesktop, failure: SyncFailure?, syncing: Boolean): String {
+    private fun status(computer: PairedDesktop, failure: SyncFailure?, storageFailure: StorageFailure?, syncing: Boolean): String {
         val state = when {
             syncing -> stringResource(R.string.desktop_sync_syncing)
             failure != null -> stringResource(failure.message)
+            storageFailure != null -> stringResource(storageFailure.message)
+            computer.storage.isNotEmpty() -> stringResource(R.string.desktop_sync_away)
             else -> null
         }
         val last = if (computer.lastSync == 0L) null else stringResource(
@@ -56,6 +69,7 @@ object SettingsDesktopSyncScreen : SearchableSettings {
     override fun getPreferences(): List<Preference> {
         val computers by DesktopSync.computers.collectAsState()
         val failures by DesktopSync.failures.collectAsState()
+        val storageFailures by DesktopSync.storageFailures.collectAsState()
         val syncing by DesktopSync.syncing.collectAsState()
         val context = LocalContext.current
         val accounts = remember(computers) { DataStoreHelper.getAccounts(context) }
@@ -78,6 +92,20 @@ object SettingsDesktopSyncScreen : SearchableSettings {
             )
         }
 
+        var profilesOf by remember { mutableStateOf<String?>(null) }
+        profilesOf?.let { id -> DesktopProfilesDialog(id) { profilesOf = null } }
+
+        // Those that further profiles come from, and the ones that were not taken yet
+        val profiles = computers.filter { computer -> computer.person != null && (computer.offers.isNotEmpty() || computer.follows != true) }.map { computer ->
+            val offers = DesktopSync.offersOf(computer).map { it.profile.name }
+            Preference.PreferenceItem.TextPreference(
+                title = stringResource(R.string.desktop_sync_profiles_of_format, computer.name),
+                subtitle = if (offers.isEmpty()) null else stringResource(R.string.desktop_sync_profiles_new_format, offers.joinToString(", ")),
+                icon = painterResource(R.drawable.ic_outline_account_circle_24),
+                onClick = { profilesOf = computer.id }
+            )
+        }
+
         val paired = Preference.PreferenceGroup(
             title = stringResource(R.string.desktop_sync_computers),
             enabled = computers.isNotEmpty(),
@@ -87,11 +115,11 @@ object SettingsDesktopSyncScreen : SearchableSettings {
                 val names = listOf(computer.name, computer.profile).filter { it.isNotBlank() }.joinToString(", ")
                 Preference.PreferenceItem.TextPreference(
                     title = "$account ↔ $names",
-                    subtitle = status(computer, failures[computer.id], syncing),
+                    subtitle = status(computer, failures[computer.id], storageFailures[computer.id], syncing),
                     icon = painterResource(R.drawable.baseline_sync_24),
                     onClick = { removing = computer }
                 )
-            } + Preference.PreferenceItem.TextPreference(
+            } + profiles + Preference.PreferenceItem.TextPreference(
                 title = stringResource(R.string.desktop_sync_now),
                 enabled = !syncing,
                 icon = painterResource(R.drawable.baseline_sync_24),

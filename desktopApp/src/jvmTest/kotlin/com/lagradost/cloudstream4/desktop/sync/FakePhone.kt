@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream4.desktop.sync
 
 import com.lagradost.cloudstream4.sync.DesktopInfo
+import com.lagradost.cloudstream4.sync.OfferedProfile
 import com.lagradost.cloudstream4.sync.PairingKey
 import com.lagradost.cloudstream4.sync.PhoneBookmark
 import com.lagradost.cloudstream4.sync.PhoneEpisode
@@ -12,10 +13,18 @@ import com.lagradost.cloudstream4.sync.PhoneSession
 import com.lagradost.cloudstream4.sync.PhoneStore
 import com.lagradost.cloudstream4.sync.PhoneThumb
 import com.lagradost.cloudstream4.sync.PhoneTitle
+import com.lagradost.cloudstream4.sync.PhoneStorage
+import com.lagradost.cloudstream4.sync.StorageException
+import com.lagradost.cloudstream4.sync.StorageFailure
+import com.lagradost.cloudstream4.sync.StorageGrant
+import com.lagradost.cloudstream4.sync.StorageMemory
+import com.lagradost.cloudstream4.sync.SuggestedRows
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncList
+import com.lagradost.cloudstream4.sync.SyncProfile
 import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
+import com.lagradost.cloudstream4.sync.further
 import java.net.Socket
 
 /** The library of an Android account, with the numbers the app would give */
@@ -132,15 +141,66 @@ class FakePhone(private val clock: Long = 0) {
         val info = session.sync(paired, name, account, null, library) { key = paired }
         socket.awaitEnd()
         finish()
+        take(info)
         info
     }
 
     fun sync(address: SyncAddress): DesktopInfo = address.connect { socket ->
         library.collect()
-        val info = PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).sync(key!!, name, account, since, library)
+        val info = PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).sync(key!!, name, account, since, library, rows?.mark.orEmpty())
         socket.awaitEnd()
         finish()
+        take(info)
         info
+    }
+
+    /** For away from home, and what the phone knows of the files there */
+    var grant: StorageGrant? = null
+    var memory = StorageMemory()
+
+    /** What the computer said about the profile, at home or through the storage */
+    var person: SyncProfile? = null
+    var others: List<OfferedProfile> = emptyList()
+
+    /** What the computers suggest */
+    var rows: SuggestedRows? = null
+
+    /** Another account on the same device takes a profile that is on offer */
+    fun takeOver(offer: OfferedProfile, address: SyncAddress) = FakePhone(clock).also {
+        it.account = offer.profile.name
+        it.key = key!!.further(offer.id)
+        it.pairedAt = it.now()
+        it.library = PhoneLibrary(it.store, it.state, it.pairedAt, it::now)
+        it.sync(address)
+    }
+
+    fun checkPin(address: SyncAddress, pin: String) = address.connect { socket ->
+        PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).checkPin(key!!, name, pin)
+    }
+
+    private fun take(info: DesktopInfo) {
+        info.person?.let { person = it }
+        others = info.others
+        info.rows?.let { if (it.replaces(rows)) rows = it }
+        if (info.noStorage) grant = null else info.storage?.let { grant = it }
+    }
+
+    /** As DesktopSync does when the computer is not on the network */
+    fun syncAway() {
+        library.collect()
+        val storage = PhoneStorage(key!!, name, grant!!, memory, pairedAt, library, ::now, allowHttp = true)
+        try {
+            storage.sync()
+            grant = storage.grant
+        } catch (e: StorageException) {
+            grant = storage.grant.takeIf { e.failure != StorageFailure.Removed }
+            throw e
+        } finally {
+            storage.person?.let { person = it }
+            storage.rows?.let { if (it.replaces(rows)) rows = it }
+            library.apply()
+            memory = storage.memory
+        }
     }
 
     fun forget(address: SyncAddress) = address.connect { socket ->

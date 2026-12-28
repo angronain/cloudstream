@@ -29,6 +29,7 @@ import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.databinding.FragmentHomeHeadBinding
 import com.lagradost.cloudstream3.databinding.FragmentHomeHeadTvBinding
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugException
 import com.lagradost.cloudstream3.mvvm.logError
@@ -340,8 +341,16 @@ class HomeParentItemAdapterPreview(
 
         private val homeNonePadding: View = itemView.findViewById(R.id.home_none_padding)
 
+        private var shownItem: LoadResponse? = null
+        private var shownPosition = -1
+
         fun onSelect(item: LoadResponse, position: Int) {
             (binding as? FragmentHomeHeadTvBinding)?.apply {
+                // Called twice for the first one, and again each time the header scrolls back on screen
+                if (shownItem === item && shownPosition == position) return@apply
+                shownItem = item
+                shownPosition = position
+
                 homePreviewDescription.isGone = item.plot.isNullOrBlank()
                 homePreviewDescription.text = item.plot?.html() ?: ""
 
@@ -556,6 +565,11 @@ class HomeParentItemAdapterPreview(
 
             fun showAccountEditBox(context: Context): Boolean {
                 val currentAccount = DataStoreHelper.getCurrentAccount()
+                // From an account with an age limit this takes a PIN, the account screen asks for it
+                if (currentAccount != null && AccountProfiles.toEdit(currentAccount.keyIndex).isNotEmpty()) {
+                    activity?.showAccountSelectLinear()
+                    return true
+                }
                 return if (currentAccount != null) {
                     showAccountEditDialog(
                         context = context,

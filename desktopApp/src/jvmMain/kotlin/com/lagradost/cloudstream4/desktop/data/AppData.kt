@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWord
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,8 @@ data class SavedSource(
     val quality: Int = 0,
     val type: ExtractorLinkType = ExtractorLinkType.VIDEO,
     val headers: Map<String, String> = emptyMap(),
+    /** The extension it is from when that is not the title's own, which had no link that worked */
+    val extension: String? = null,
 ) {
     /** If [link] is the same source and quality, possibly with a fresh url */
     fun matches(link: ExtractorLink): Boolean = link.source == source && link.name == name && link.quality == quality
@@ -92,6 +95,8 @@ data class Position(
     val updatedAt: Long = System.currentTimeMillis(),
     /** The title this is an episode of, null when it was saved before this was kept. Phones only take what they can place for sure. */
     val mediaUrl: String? = null,
+    /** Where the intro ended, only when that is just before the place: going on a little earlier must not play it again */
+    val introEndMs: Long? = null,
 ) {
     val fraction: Float get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 
@@ -150,6 +155,19 @@ enum class PlayerKind { Internal, External }
 /** Which videos show pictures over the seek bar */
 enum class SeekPreviewMode { Off, Downloads, Always }
 
+/** When videos smaller than their place on the screen are drawn sharper, see SharpPicture */
+enum class SharpMode {
+    Off,
+    /** Not on battery, where it takes more than half a watt, and not while pictures are late because of it */
+    Automatic,
+    Always;
+
+    companion object {
+        /** On for the Macs with Apple Silicon, which do it with ease. Others are not measured, their owners can turn it on. */
+        val default: SharpMode get() = if (AppDirs.os == OperatingSystem.MacOS && System.getProperty("os.arch") == "aarch64") Automatic else Off
+    }
+}
+
 /** The lists bookmarks are sorted into, like in the Android app */
 enum class WatchList(private val english: String) {
     Watching("Watching"),
@@ -177,6 +195,8 @@ data class Settings(
     val jsdelivrProxy: Boolean = false,
     /** Where the app looks up site names, a DNS over HTTPS service gets around sites blocked by the internet provider */
     val dns: DnsProvider = DnsProvider.System,
+    /** Holds videos and downloads back while the internet is not reached through a VPN */
+    val vpnOnly: Boolean = false,
     /** The provider shown on the home page */
     val homeProvider: String? = null,
     val seekSeconds: Int = 10,
@@ -184,6 +204,14 @@ data class Settings(
     val seekPreviews: SeekPreviewMode = SeekPreviewMode.Always,
     /** Sources above this height are only played when nothing else works, 0 is no limit */
     val maxQuality: Int = 0,
+    /** Goes on a few seconds earlier after a break, more after a longer one */
+    val rewindAfterBreak: Boolean = true,
+    /** Asks before the next episode when several started by themselves and nobody seems to be there */
+    val askStillWatching: Boolean = true,
+    /** When no link of an extension works, goes on with the same title from another one */
+    val otherExtensions: Boolean = true,
+    /** Loads videos and downloads over a few connections at once, for hosts that give each one only so much speed */
+    val severalConnections: Boolean = true,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     /** How many of the next episodes are kept downloaded, for the shows where that is turned on */
@@ -202,6 +230,8 @@ data class Settings(
     val nightMode: Boolean = false,
     /** Decodes on the video chip of a Mac, see VideoDecoding. Other systems let VLC pick. */
     val hardwareDecoding: Boolean = true,
+    /** Draws 720p and 1080p sharper on a larger screen, on the graphics chip */
+    val sharpPicture: SharpMode = SharpMode.default,
     /** Subtitle text size in percent */
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
@@ -212,6 +242,10 @@ data class Settings(
     val subtitleLanguage: String = "",
     /** Language code of a second subtitle shown at the same time, for learning a language, empty is off */
     val secondSubtitleLanguage: String = "",
+    /** Translates subtitles on this computer when there are none in the wanted language */
+    val translateSubtitles: Boolean = false,
+    /** A click on a word of a subtitle shows what it means, once a dictionary was downloaded */
+    val wordLookup: Boolean = true,
     /** Lines up subtitles from another release with the video's speech */
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
@@ -224,6 +258,8 @@ data class Settings(
     val recommendations: Boolean = true,
     /** The extension recommendations open on, null is the Home source */
     val recommendationProvider: String? = null,
+    /** Shows the year in numbers on Home, once, in December and January */
+    val yearlyRecap: Boolean = true,
     /** The extension actor pages open titles on, null is the same as recommendations, [ALL_SOURCES] searches them all */
     val personProvider: String? = null,
     /** A folder shared between computers (iCloud Drive, Dropbox...) to sync the library through, empty is off */
@@ -253,28 +289,32 @@ data class ProfileSettings(
     val autoSubtitles: Boolean = true,
     val subtitleLanguage: String = "",
     val secondSubtitleLanguage: String = "",
+    val translateSubtitles: Boolean = false,
+    val wordLookup: Boolean = true,
     val autoSkipIntros: Boolean = false,
     val newEpisodeChecks: Boolean = true,
     val episodeAlerts: Boolean = true,
     val upcomingEpisodes: Boolean = true,
     val recommendations: Boolean = true,
+    val yearlyRecap: Boolean = true,
     val discordPresence: Boolean = false,
     val traktScrobble: Boolean = true,
     val aniListProgress: Boolean = true,
 )
 
 fun Settings.ofProfile() = ProfileSettings(
-    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, autoSkipIntros,
-    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, discordPresence, traktScrobble, aniListProgress,
+    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, translateSubtitles, wordLookup, autoSkipIntros,
+    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress,
 )
 
 /** The shared settings of [this] with those of a profile */
 fun Settings.with(own: ProfileSettings) = copy(
     homeProvider = own.homeProvider, recommendationProvider = own.recommendationProvider, personProvider = own.personProvider,
     nightMode = own.nightMode, autoSubtitles = own.autoSubtitles, subtitleLanguage = own.subtitleLanguage,
-    secondSubtitleLanguage = own.secondSubtitleLanguage, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
-    episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations,
+    secondSubtitleLanguage = own.secondSubtitleLanguage, translateSubtitles = own.translateSubtitles, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
+    episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations, yearlyRecap = own.yearlyRecap,
     discordPresence = own.discordPresence, traktScrobble = own.traktScrobble, aniListProgress = own.aniListProgress,
+    wordLookup = own.wordLookup,
 )
 
 /** Episodes of a show at the last check, and how many appeared since the user last watched it */
@@ -301,6 +341,9 @@ data class SyncSnapshot(
     val importedRatings: Map<String, ImportedRating> = emptyMap(),
     val dismissedRecommendations: Set<String> = emptySet(),
     val changes: Map<String, Long> = emptyMap(),
+    val watchLog: WatchLog = WatchLog(),
+    val ownLists: OwnLists = OwnLists(),
+    val savedWords: Map<String, SavedWord> = emptyMap(),
 )
 
 /**
@@ -328,6 +371,8 @@ object AppData {
     val history: StateFlow<List<WatchProgress>> = ofActive { it.history }
     /** The list of each bookmark, by url, bookmarks without one are in [WatchList.PlanToWatch] */
     val watchLists: StateFlow<Map<String, WatchList>> = ofActive { it.watchLists }
+    /** The lists the person made */
+    val ownLists: StateFlow<OwnLists> = ofActive { it.ownLists }
     /** Playback position per episode/movie data string, used to resume and show watched bars */
     val positions: StateFlow<Map<String, Position>> = ofActive { it.positions }
     /** Episode counts per show url, filled by the new episode checks */
@@ -338,6 +383,10 @@ object AppData {
     val importedRatings: StateFlow<Map<String, ImportedRating>> = ofActive { it.importedRatings }
     /** TMDB ids of recommendations the user is not interested in, "movie:1" or "tv:1" */
     val dismissedRecommendations: StateFlow<Set<String>> = ofActive { it.dismissedRecommendations }
+    /** What was watched when, for the statistics */
+    val watchLog: StateFlow<WatchLog> = ofActive { it.watchLog }
+    /** Words to remember, by [SavedWord.key] */
+    val savedWords: StateFlow<Map<String, SavedWord>> = ofActive { it.savedWords }
 
     fun updateSettings(transform: (Settings) -> Settings) = library.updateSettings(transform)
 

@@ -50,6 +50,8 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.search
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionUse
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.CancellationException
@@ -114,8 +116,8 @@ class SearchViewModel(private val scope: CoroutineScope) {
             providers.forEach { api ->
                 launch(Dispatchers.IO) {
                     val result = try {
-                        val items = UserActions.during(api, api.searchTimeoutMs ?: 30_000L, byPerson = providers.size == 1) {
-                            api.search(query, 1)
+                        val items = ExtensionHealth.shared.measure(api, ExtensionUse.Search, query, { it?.items.isNullOrEmpty() }) {
+                            UserActions.during(api, api.searchTimeoutMs ?: 30_000L, byPerson = providers.size == 1) { api.search(query, 1) }
                         }?.items.orEmpty()
                         ProviderResults(api.name, items.filter { item ->
                             filter.types == null || item.type == null || item.type in filter.types
@@ -181,7 +183,10 @@ fun SearchScreen(viewModel: SearchViewModel) {
                 }
             }
             // For who does not know what to search for
-            if (state.results.isEmpty() && state.pending == 0) WishLink()
+            if (state.results.isEmpty() && state.pending == 0) {
+                WishLink()
+                QuickSearchHint()
+            }
         }
         if (state.pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth())
 

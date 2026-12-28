@@ -64,6 +64,7 @@ import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordsScreen
 import com.lagradost.cloudstream4.desktop.sync.PhoneSync
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -75,7 +76,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
-private val Tab.icon: DrawableResource
+internal val Tab.icon: DrawableResource
     get() = when (this) {
         Tab.Home -> Res.drawable.home
         Tab.Search -> Res.drawable.search
@@ -165,7 +166,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
     val home = remember { HomeViewModel(scope) }
     val search = remember { SearchViewModel(scope) }
     // What it found is not for a profile that hides other genres now
-    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { WishViewModel(scope) }
+    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { TonightViewModel(scope) }
     val stateHolder = rememberSaveableStateHolder()
     val route = navigator.current
 
@@ -176,7 +177,11 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             when (route) {
                 is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
-                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
+                is Route.OwnList -> stateHolder.SaveableStateProvider(route.toString()) { OwnListScreen(route.id) }
+                is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
+                is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
+                Route.Words -> stateHolder.SaveableStateProvider(route.toString()) { WordsScreen() }
+                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { TonightScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
                         Tab.Home -> HomeScreen(home)
@@ -195,6 +200,10 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
         if (loadingPlugins) {
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
+        navigator.trailer?.let { TrailerPlayer(it) { navigator.trailer = null } }
+        OwnListsHost(navigator)
+        val snackbar = LocalSnackbar.current
+        QuickSearchDialog(home, extensions) { message -> scope.launch { snackbar.showSnackbar(message) } }
     }
     // The player takes over the whole window, or plays in its own window in picture-in-picture.
     // It stays at this one call site so moving between the two keeps the same playback going.

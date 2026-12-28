@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream3.utils
 
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.net.Uri
@@ -44,8 +46,9 @@ object ImageLoader {
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             .memoryCache {
-                MemoryCache.Builder().maxSizePercent(context, 0.1)//10 % of heap for mem-cache
-                    .strongReferencesEnabled(false)
+                // Without strong references a poster is gone as soon as its card leaves the screen, and is
+                // read and decoded again on the way back. A poster on a TV takes about 0.3 MB.
+                MemoryCache.Builder().maxSizeBytes(memoryCacheSize(largestHeapMb(context)))
                     .build()
             }
             .diskCache {
@@ -70,6 +73,18 @@ object ImageLoader {
                 setupCoilLogger()
             }
             .build()
+    }
+
+    private fun largestHeapMb(context: PlatformContext): Int =
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.largeMemoryClass ?: 128
+
+    /** 10% of the heap, but never over 32 MB: that is the posters of several screens, and boxes with 1 GB have no more to spare */
+    internal fun memoryCacheSize(heapMb: Int): Long =
+        (heapMb * 1024L * 1024L / 10).coerceAtMost(32L * 1024 * 1024)
+
+    /** Forgets the pictures of the menus, for when a video needs the memory. They are still on the disk. */
+    fun releaseMemory(context: Context) {
+        SingletonImageLoader.get(context).memoryCache?.clear()
     }
 
     /** DebugLogger on debug builds which won't slow down release builds & use EventListener for

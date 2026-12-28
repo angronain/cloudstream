@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import com.fasterxml.jackson.module.kotlin.convertValue
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.sync.Away
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,17 +39,20 @@ data class SyncFile(
     /** Tells if anything changed, whenever it was saved */
     fun contentHash(): Int = copy(main = main.copy(savedAt = 0), profiles = profiles.map { it.copy(library = it.library.copy(savedAt = 0)) }).hashCode()
 
-    fun write(file: File) {
+    fun write(file: File) = mapper.writeValue(file, toJson())
+
+    fun toJson(): ObjectNode {
         val root = mapper.valueToTree<ObjectNode>(main)
         root.set<JsonNode>("profile", mapper.valueToTree(profile))
         root.set<JsonNode>("profiles", mapper.valueToTree(profiles))
         root.set<JsonNode>("deletedProfiles", mapper.valueToTree(deleted))
-        mapper.writeValue(file, root)
+        return root
     }
 
     companion object {
-        fun read(file: File): SyncFile {
-            val root = mapper.readTree(file)
+        fun read(file: File): SyncFile = read(mapper.readTree(file))
+
+        fun read(root: JsonNode): SyncFile {
             return SyncFile(
                 mapper.convertValue(root),
                 // A profile that cannot be read does not keep the others from syncing
@@ -94,6 +98,8 @@ object Sync {
 
     /** Starts syncing in the background if a folder is set, call again after changing the folder */
     fun start() {
+        // The other way between computers, which starts and stops by itself
+        Away.start()
         job?.cancel()
         seen.clear()
         lastWritten = null

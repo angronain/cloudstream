@@ -213,9 +213,10 @@ class WebPagesTest {
         override val name = "Fake"
         override fun userAgent() = "Fake/1"
         override fun knownUserAgent() = "Fake/1"
-        override suspend fun cookies() = emptyList<PageCookie>()
-        override suspend fun setCookie(cookie: PageCookie) = Unit
-        override suspend fun removeCookies(which: (PageCookie) -> Boolean) = Unit
+        override suspend fun cookies(owner: String) = emptyList<PageCookie>()
+        override suspend fun setCookie(owner: String, cookie: PageCookie) = Unit
+        override suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean) = Unit
+        override suspend fun forgetAll() = Unit
         override fun shutdown() = Unit
         override fun open(options: PageOptions, events: PageEvents) = object : WebPage {
             override fun load(url: String, headers: Map<String, String>) {

@@ -41,7 +41,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+// Every text here can be scrolled to and marked by the quick search
+import com.lagradost.cloudstream4.desktop.ui.SettingText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
@@ -75,6 +76,7 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordSettings
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
@@ -218,6 +220,7 @@ fun SettingsScreen() {
                 tr("Listens to the video and moves subtitles made for another release onto the speech. The Subtitles menu can sync again or change the delay by hand."),
                 settings.autoSyncSubtitles,
             ) { on -> AppData.updateSettings { it.copy(autoSyncSubtitles = on) } }
+            TranslationSettings()
             // Known once VLC runs, some builds of it lack what this needs
             if (!Vlc.isStarted || NightMode.isSupported) SwitchRow(
                 tr("Night mode for sound"),
@@ -229,6 +232,7 @@ fun SettingsScreen() {
                 tr("Uses much less power and keeps 4K smooth. Turn it off if the picture has errors, it counts from the next video on."),
                 settings.hardwareDecoding,
             ) { on -> AppData.updateSettings { it.copy(hardwareDecoding = on) } }
+            SharpPictureSetting(settings.sharpPicture)
             Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 2160, 1080, 720, 480).forEach { quality ->
@@ -242,10 +246,30 @@ fun SettingsScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SwitchRow(
+                tr("Carry on with another extension"),
+                tr("When none of an extension's links play, looks for the same movie or episode in your other extensions and goes on from the same place. If it is not sure, it lets you pick."),
+                settings.otherExtensions,
+            ) { on -> AppData.updateSettings { it.copy(otherExtensions = on) } }
+            SwitchRow(
+                tr("Load faster with several connections"),
+                tr("Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help."),
+                settings.severalConnections,
+            ) { on -> AppData.updateSettings { it.copy(severalConnections = on) } }
+            SwitchRow(
                 tr("Skip intros automatically"),
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
                 settings.autoSkipIntros,
             ) { on -> AppData.updateSettings { it.copy(autoSkipIntros = on) } }
+            SwitchRow(
+                tr("Go back a little after a break"),
+                tr("Resumes a few seconds earlier when you were away for a while, up to 30 seconds after several days."),
+                settings.rewindAfterBreak,
+            ) { on -> AppData.updateSettings { it.copy(rewindAfterBreak = on) } }
+            SwitchRow(
+                tr("Ask if you are still watching"),
+                tr("When several episodes started by themselves and nobody touched anything for two hours, or four on a TV, the next one waits."),
+                settings.askStillWatching,
+            ) { on -> AppData.updateSettings { it.copy(askStillWatching = on) } }
             Text(tr("Seek {0} seconds with the arrow keys", settings.seekSeconds), style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(5, 10, 15, 30).forEach { seconds ->
@@ -276,6 +300,8 @@ fun SettingsScreen() {
                 )
             }
         }
+
+        Section(tr("Words")) { WordSettings() }
 
         Section(tr("Downloads")) {
             OutlinedTextField(
@@ -328,6 +354,8 @@ fun SettingsScreen() {
             }
         }
 
+        Section(tr("Privacy")) { PrivacySettings() }
+
         Section(tr("Library")) {
             val checking by NewEpisodes.checking.collectAsState()
             SwitchRow(
@@ -356,6 +384,11 @@ fun SettingsScreen() {
                 AppData.updateSettings { it.copy(upcomingEpisodes = value) }
                 if (value) Upcoming.refreshIfDue()
             }
+            SwitchRow(
+                tr("Yearly recap"),
+                tr("Your year in numbers, once on Home in December or January. The statistics are always in the profile menu"),
+                settings.yearlyRecap,
+            ) { value -> AppData.updateSettings { it.copy(yearlyRecap = value) } }
         }
 
         Section(tr("Recommendations")) {
@@ -476,6 +509,8 @@ fun SettingsScreen() {
                 )
             }
         }
+
+        Section(tr("Sync away from home")) { AwaySyncSettings() }
 
         Section(tr("Phones and TVs")) { PhoneSyncSettings() }
 

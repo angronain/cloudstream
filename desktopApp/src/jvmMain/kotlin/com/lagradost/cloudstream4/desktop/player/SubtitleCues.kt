@@ -15,7 +15,7 @@ data class SubtitleCue(val startMs: Long, val endMs: Long, val text: AnnotatedSt
 
 /** The lines of a subtitle file, for finding the ones to show at a time. A line is gone at the millisecond it ends. */
 class SubtitleCues(cues: List<SubtitleCue>) {
-    private val cues = cues.sortedBy { it.startMs }
+    val cues: List<SubtitleCue> = cues.sortedBy { it.startMs }
 
     /** The last end of all lines up to each one. Lines overlap, and a long one can start well before the ones after it. */
     private val lastEnds = LongArray(this.cues.size).also { ends ->
@@ -45,6 +45,11 @@ class SubtitleCues(cues: List<SubtitleCue>) {
         }
         return shown.asReversed()
     }
+
+    /** The line that ended last before [ms], null when there was none yet */
+    fun before(ms: Long): SubtitleCue? = (startedBy(ms) - 1 downTo maxOf(0, startedBy(ms) - 20)).map { cues[it] }.filter { it.endMs <= ms }.maxByOrNull { it.endMs }
+
+    fun texts(): Sequence<String> = cues.asSequence().map { it.text.text }
 
     /** When the lines shown at [ms] change next, null after the last one */
     fun nextChange(ms: Long): Long? =

@@ -17,14 +17,25 @@ import com.lagradost.cloudstream3.ui.result.getId
 import com.lagradost.cloudstream3.utils.AppUtils.parseJson
 import com.lagradost.cloudstream3.utils.AppUtils.toJson
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream4.sync.DesktopInfo
+import com.lagradost.cloudstream4.sync.KnownPins
+import com.lagradost.cloudstream4.sync.OfferedProfile
 import com.lagradost.cloudstream4.sync.PairingKey
 import com.lagradost.cloudstream4.sync.PhoneLibrary
 import com.lagradost.cloudstream4.sync.PhoneSession
+import com.lagradost.cloudstream4.sync.PhoneStorage
 import com.lagradost.cloudstream4.sync.PhoneTitle
+import com.lagradost.cloudstream4.sync.PinAnswer
+import com.lagradost.cloudstream4.sync.StorageFailure
+import com.lagradost.cloudstream4.sync.StorageGrant
+import com.lagradost.cloudstream4.sync.SuggestedRows
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncException
 import com.lagradost.cloudstream4.sync.SyncFailure
+import com.lagradost.cloudstream4.sync.SyncPin
+import com.lagradost.cloudstream4.sync.SyncProfile
 import com.lagradost.cloudstream4.sync.SyncTitle
+import com.lagradost.cloudstream4.sync.further
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +57,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /** A computer whose desktop app one of the accounts syncs with */
 @Serializable
@@ -65,6 +78,16 @@ data class PairedDesktop(
     /** False until a sync was finished, also after a backup was put back */
     @SerialName("synced") val synced: Boolean = false,
     @SerialName("lastSync") val lastSync: Long = 0,
+    /** The storage to sync with away from home, with its password and key. See [KeyBox], empty if there is none. */
+    @SerialName("storage") val storage: String = "",
+    /** How the profile is there: its name, picture, age limit and who has a PIN. Null from an older app. */
+    @SerialName("person") val person: SyncProfile? = null,
+    /** Further profiles this device may have, which no account has taken yet */
+    @SerialName("offers") val offers: List<OfferedProfile> = emptyList(),
+    /** Whether the account has the profile's name and picture. Null until that is clear or somebody said so. */
+    @SerialName("follows") val follows: Boolean? = null,
+    /** The computer said it does not know this device anymore */
+    @SerialName("forgotten") val forgotten: Boolean = false,
 ) {
     val address get() = SyncAddress(host, port)
 }
@@ -75,6 +98,7 @@ private data class PairedDesktops(@SerialName("computers") val computers: List<P
 /**
  * Keeps the library of an account the same as that of a profile in the desktop app, over the home network. It only runs
  * while the app is open: when it opens, a moment after the library changed, every few minutes, and once when it closes.
+ * When the computer is not there the same goes through its storage on the internet, if it has one, see [DesktopStorage].
  */
 object DesktopSync {
     /** The desktop app is only made by this fork */
@@ -114,6 +138,15 @@ object DesktopSync {
     private val _failures = MutableStateFlow<Map<String, SyncFailure>>(emptyMap())
     val failures: StateFlow<Map<String, SyncFailure>> = _failures.asStateFlow()
 
+    private val storage = DesktopStorage({ folder })
+
+    /** What is wrong with the storage of a computer, only what is worth saying */
+    private val _storageFailures = MutableStateFlow<Map<String, StorageFailure>>(emptyMap())
+    val storageFailures: StateFlow<Map<String, StorageFailure>> = _storageFailures.asStateFlow()
+
+    /** Computers that did not answer the last time */
+    private val away: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
+
     private val _syncing = MutableStateFlow(false)
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
 
@@ -122,6 +155,14 @@ object DesktopSync {
             val name = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
             return if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else name
         }
+
+    /** The PINs that were typed here, see [AccountProfiles.check] */
+    internal val pins by lazy {
+        KnownPins(
+            folder?.let { File(it, "pins.json") }?.takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() },
+            KeyBox::seal, KeyBox::open, { write("pins.json", it) },
+        )
+    }
 
     private fun readComputers(): List<PairedDesktop> = try {
         folder?.let { File(it, "computers.json") }?.takeIf { it.exists() }?.let { parseJson<PairedDesktops>(it.readText()).computers }.orEmpty()
@@ -139,8 +180,37 @@ object DesktopSync {
     }
 
     private fun change(transform: (List<PairedDesktop>) -> List<PairedDesktop>) {
+        val limit = AgeLimit.maxAge
         _computers.update(transform)
         write("computers.json", PairedDesktops(_computers.value).toJson())
+        // What is on the screen was chosen for another age
+        if (AgeLimit.maxAge != limit) {
+            MainActivity.reloadHomeEvent(true)
+            MainActivity.bookmarksUpdatedEvent(true)
+            MainActivity.reloadLibraryEvent(true)
+        }
+    }
+
+    // What the computers suggest
+
+    private fun rowsFile(account: Int) = "rows_$account.json"
+    private val suggestions = HashMap<Int, SuggestedRows?>()
+
+    /** For the profile of an account, null for one that syncs with nothing or has none yet */
+    fun suggestions(account: Int): SuggestedRows? {
+        if (!isAvailable || _computers.value.none { it.account == account && !it.forgotten }) return null
+        return synchronized(suggestions) {
+            suggestions.getOrPut(account) { folder?.let { File(it, rowsFile(account)) }?.takeIf { it.exists() }?.let { file -> runCatching { file.readText() }.getOrNull() }?.let(SuggestedRows::read) }
+        }
+    }
+
+    private fun suggested(account: Int, rows: SuggestedRows) {
+        synchronized(suggestions) {
+            if (!rows.replaces(suggestions(account))) return
+            suggestions[account] = rows
+            write(rowsFile(account), rows.text())
+        }
+        if (account == DataStoreHelper.selectedKeyIndex) SuggestedHome.changed(true)
     }
 
     // Libraries
@@ -164,6 +234,8 @@ object DesktopSync {
         libraries.remove(account)
         saved.remove(account)
         folder?.let { File(it, libraryFile(account)).delete() }
+        synchronized(suggestions) { suggestions.remove(account) }
+        folder?.let { File(it, rowsFile(account)).delete() }
     }
 
     /** Shows what the sync changed, if it was in the account in use */
@@ -201,6 +273,7 @@ object DesktopSync {
     fun libraryChanged() {
         if (!isAvailable || _computers.value.isEmpty()) return
         changed = true
+        _computers.value.forEach { storage.changed(it.id) }
         wake.trySend(Unit)
     }
 
@@ -208,11 +281,12 @@ object DesktopSync {
         if (!isAvailable) return
         loop?.cancel()
         loop = scope.launch {
+            CloudStreamApp.context?.let { context -> runCatching { AccountProfiles.drawMissing(context) }.onFailure { logError(it) } }
             delay(AFTER_START_MS)
             while (true) {
                 if (_computers.value.isNotEmpty()) syncAll()
                 // Nobody answered: the computer is off, a change is no reason to look for it again right away
-                if (_failures.value.isNotEmpty()) {
+                if (away.isNotEmpty()) {
                     delay(EVERY_MS)
                     continue
                 }
@@ -230,10 +304,13 @@ object DesktopSync {
         loop?.cancel()
         loop = null
         // Android gives a closed app a moment, if that is too short the next start syncs it
-        if (changed && _computers.value.isNotEmpty()) scope.launch { syncAll(pages = false) }
+        if (changed && _computers.value.isNotEmpty()) scope.launch { syncAll(closing = true) }
     }
 
-    fun syncNow() = scope.launch { syncAll() }
+    fun syncNow() = scope.launch {
+        _computers.value.forEach { storage.reset(it.id) }
+        syncAll()
+    }
 
     private fun isHomeNetwork(context: Context): Boolean {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -241,19 +318,136 @@ object DesktopSync {
         return network.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || network.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    private suspend fun syncAll(pages: Boolean = true) = mutex.withLock {
+    private suspend fun syncAll(closing: Boolean = false) = mutex.withLock {
         val context = CloudStreamApp.context ?: return@withLock
         _syncing.value = true
         try {
             _computers.value.forEach { computer ->
-                val failure = if (!isHomeNetwork(context)) SyncFailure.Unreachable else sync(context, computer)
-                // Pages are only loaded for a computer that answered, so nothing is looked up away from home
-                if (failure == null && pages && loadPages(computer.account)) sync(context, _computers.value.firstOrNull { it.id == computer.id } ?: return@forEach)
+                // There is no time to look for a computer that was not there before, when there is another way
+                val home = when {
+                    !isHomeNetwork(context) || (closing && computer.id in away && computer.storage.isNotEmpty()) -> SyncFailure.Unreachable
+                    else -> sync(context, computer)
+                }
+                if (home == null) away -= computer.id else away += computer.id
+                var answered = home == null
+                val failure = if (home == null) null else syncStorage(computer.id, home, closing) { answered = true }
+                // Pages are only loaded when something answered, so nothing is looked up without a use
+                if (answered && !closing && loadPages(computer.account, if (home == null) PAGES_PER_SYNC else pagesAway(context))) {
+                    val current = _computers.value.firstOrNull { it.id == computer.id } ?: return@forEach
+                    if (home == null) sync(context, current) else {
+                        // What was found out by that is for the others as well
+                        storage.changed(computer.id)
+                        syncStorage(computer.id, home, closing = true)
+                    }
+                }
                 _failures.update { if (failure == null) it - computer.id else it + (computer.id to failure) }
             }
         } finally {
             _syncing.value = false
         }
+    }
+
+    /** They are loaded over someone's data plan */
+    private fun pagesAway(context: Context): Int =
+        if ((context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.isActiveNetworkMetered != false) PAGES_PER_SYNC / 5 else PAGES_PER_SYNC
+
+    /** Syncs through the storage that the computer uses as well. Gives back what to say about it, [home] if there is none. */
+    private suspend fun syncStorage(id: String, home: SyncFailure, closing: Boolean, worked: () -> Unit = {}): SyncFailure? = withContext(Dispatchers.IO) {
+        val computer = _computers.value.firstOrNull { it.id == id } ?: return@withContext home
+        if (home == SyncFailure.OldDesktop || home == SyncFailure.OldPhone) return@withContext home
+        val grant = computer.grant() ?: return@withContext home
+        // Not the time for it, which is no failure
+        if (!storage.isDue(id, closing)) return@withContext null
+        val key = computer.pairingKey() ?: return@withContext SyncFailure.NotPaired
+        try {
+            changed = false
+            val result = storage.sync(key, deviceName, grant, computer.since, library(computer.account), { suggested(computer.account, it) }) {
+                val different = library(computer.account).apply()
+                save(computer.account)
+                if (different) show(computer.account)
+            }
+            if (result.failure == null) worked() else changed = true
+            val now = System.currentTimeMillis()
+            change { list ->
+                list.map {
+                    if (it.id != id) it else it.with(result.person).copy(
+                        storage = if (result.grant == grant) it.storage else result.grant.sealed(),
+                        lastSync = if (result.failure == null) now else it.lastSync,
+                    )
+                }
+            }
+            _storageFailures.update { if (result.isWorthSaying && result.failure != null) it + (id to result.failure) else it - id }
+            if (result.grant == null) home else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logError(e)
+            changed = true
+            null
+        }
+    }
+
+    private fun PairedDesktop.grant(): StorageGrant? = storage.takeIf { it.isNotEmpty() }?.let(KeyBox::open)?.let { StorageGrant.read(it.toString(Charsets.UTF_8)) }
+    private fun StorageGrant?.sealed(): String = if (this == null) "" else KeyBox.seal(text().toByteArray())
+
+    /** With the storage the computer told about. It decides, so without one an earlier one is gone. */
+    private fun PairedDesktop.with(info: DesktopInfo): PairedDesktop {
+        val given = info.storage
+        val next = if (info.noStorage) "" else if (given == null || given == grant()) storage else given.sealed()
+        if (next != this.storage) {
+            DesktopSync.storage.reset(id)
+            _storageFailures.update { it - id }
+        }
+        return copy(name = info.name, profile = info.profile, storage = next, offers = info.others, forgotten = false).with(info.person)
+    }
+
+    /** With what is new about its profile, null if nothing is. The account gets the name and picture if it has them from there. */
+    private fun PairedDesktop.with(news: SyncProfile?): PairedDesktop {
+        if (news == null) return this
+        val context = CloudStreamApp.context ?: return copy(person = news)
+        val follows = follows ?: DataStoreHelper.getAccounts(context).firstOrNull { it.keyIndex == account }?.let { AccountProfiles.isNamedLike(context, it, news) }?.takeIf { it }
+        // One account can have several computers, which may each call it something else
+        val first = _computers.value.firstOrNull { it.account == account && it.follows == true }?.id
+        if (follows == true && (first == null || first == id)) runCatching { AccountProfiles.follow(account, news) }.onFailure { logError(it) }
+        return copy(person = news, follows = follows)
+    }
+
+    /** What is really on offer: not a profile that an account here has already */
+    fun offersOf(computer: PairedDesktop): List<OfferedProfile> = computer.offers.filter { offer -> _computers.value.none { it.id == offer.id || offer.profile.isSame(it.person) } }
+
+    /** Gives an account the name and picture of its profile from now on, or leaves it its own */
+    fun setFollows(id: String, follows: Boolean) {
+        change { list -> list.map { if (it.id == id) it.copy(follows = follows) else it } }
+        if (follows) _computers.value.firstOrNull { it.id == id }?.let { computer -> computer.person?.let { AccountProfiles.follow(computer.account, it) } }
+    }
+
+    /** Somebody changed the account here, which then keeps what they chose */
+    fun accountEdited(account: Int) {
+        if (isAvailable && _computers.value.any { it.account == account && it.follows != false }) change { list -> list.map { if (it.account == account) it.copy(follows = false) else it } }
+    }
+
+    /** Has a computer that one of [accounts] syncs with look at a PIN, if [openers] are known there. Null if none can be reached. */
+    internal suspend fun askAboutPin(pin: String, openers: List<SyncPin>, accounts: List<Int>): PinAnswer? = withContext(Dispatchers.IO) {
+        val context = CloudStreamApp.context ?: return@withContext null
+        if (!isHomeNetwork(context)) return@withContext null
+        // Each computer once, or one mistake would count as two there
+        val computers = _computers.value.filter { computer ->
+            val person = computer.person
+            computer.account in accounts && person != null && openers.any { it == person.pin || (person.maxAge != null && it in person.guardians) }
+        }.distinctBy { it.person?.computer }
+        val answers = computers.mapNotNull { computer ->
+            val key = computer.pairingKey() ?: return@mapNotNull null
+            fun ask(address: SyncAddress) = try {
+                address.connect { PhoneSession(it.getInputStream(), it.getOutputStream()).checkPin(key, deviceName, pin) }
+            } catch (e: Exception) {
+                logError(e)
+                null
+            }
+            ask(computer.address) ?: withTimeoutOrNull(6_000) {
+                DesktopFinder.find(context).mapNotNull { desktop -> desktop.address.takeIf { it != computer.address }?.let(::ask) }.firstOrNull()
+            }
+        }
+        answers.firstOrNull { it.profiles.isNotEmpty() } ?: answers.maxByOrNull { it.waitMs }
     }
 
     /** Null if it worked */
@@ -277,14 +471,17 @@ object DesktopSync {
             val info = address.connect { socket ->
                 library.collect()
                 PhoneSession(socket.getInputStream(), socket.getOutputStream())
-                    .sync(key, deviceName, accountName(computer.account), computer.since.takeIf { computer.synced }, library)
+                    .sync(key, deviceName, accountName(computer.account), computer.since.takeIf { computer.synced }, library, suggestions(computer.account)?.mark.orEmpty())
             }
-            finished(computer.copy(name = info.name, profile = info.profile, host = address.host, port = address.port))
+            finished(computer.with(info).copy(host = address.host, port = address.port))
+            info.rows?.let { suggested(computer.account, it) }
             null
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncException) {
             changed = true
+            // Anybody on the network could say that, but whoever can do so also gets around a limit in easier ways
+            if (e.failure == SyncFailure.NotPaired && computer.person != null && !computer.forgotten) change { list -> list.map { if (it.id == computer.id) it.copy(forgotten = true) else it } }
             e.failure
         } catch (e: Exception) {
             logError(e)
@@ -300,7 +497,7 @@ object DesktopSync {
         change { list ->
             list.map {
                 // Not synced yet if a backup was put back meanwhile
-                if (it.id == computer.id) computer.copy(since = it.since, synced = it.since == computer.since, lastSync = System.currentTimeMillis()) else it
+                if (it.id == computer.id) computer.copy(since = it.since, follows = it.follows ?: computer.follows, synced = it.since == computer.since, lastSync = System.currentTimeMillis()) else it
             }
         }
         save(computer.account)
@@ -308,10 +505,10 @@ object DesktopSync {
     }
 
     /** Loads the pages of titles whose episode cannot be placed without them, a few at a time. True if it found any. */
-    private suspend fun loadPages(account: Int): Boolean {
+    private suspend fun loadPages(account: Int, most: Int): Boolean {
         val now = System.currentTimeMillis()
         val library = library(account)
-        val titles = library.waiting().filter { (pageTries[it.url] ?: 0) < now - PAGE_AGAIN_MS }.take(PAGES_PER_SYNC)
+        val titles = library.waiting().filter { (pageTries[it.url] ?: 0) < now - PAGE_AGAIN_MS }.take(most)
         var found = false
         var different = false
         for (title in titles) {
@@ -361,7 +558,7 @@ object DesktopSync {
                     library.collect()
                     session.sync(key, deviceName, accountName(account), null, library) { info ->
                         // The desktop app knows this device from here on, so it is kept even if the rest fails
-                        val computer = PairedDesktop(key.id, info.name, info.profile, account, address.host, address.port, KeyBox.seal(key.secret + key.storageKey), now)
+                        val computer = PairedDesktop(key.id, info.name, info.profile, account, address.host, address.port, KeyBox.seal(key.secret + key.storageKey), now).with(info)
                         change { it + computer }
                         paired = computer
                     }
@@ -378,14 +575,51 @@ object DesktopSync {
         }
     }
 
+    /**
+     * Takes a profile that [computer] has on offer: from now on [account] syncs with it, which keeps all it has. Null
+     * makes a new account for it. Null if it worked, otherwise nothing changed.
+     */
+    suspend fun take(computer: PairedDesktop, offer: OfferedProfile, account: Int?): SyncFailure? = withContext(Dispatchers.IO) {
+        val context = CloudStreamApp.context ?: return@withContext SyncFailure.Broken
+        val key = computer.pairingKey()?.further(offer.id) ?: return@withContext SyncFailure.NotPaired
+        mutex.withLock {
+            // Two profiles of one computer in one account would be mixed for good
+            if (_computers.value.any { it.id == offer.id || (account != null && it.account == account && it.person?.computer == offer.profile.computer) }) return@withLock SyncFailure.Broken
+            val new = if (account == null) AccountProfiles.accountFor(context, offer.profile) else null
+            val index = account ?: new!!.keyIndex
+            if (_computers.value.none { it.account == index }) forgetLibrary(index)
+            new?.let(AccountProfiles::save)
+            val taken = PairedDesktop(
+                key.id, computer.name, offer.profile.name, index, computer.host, computer.port, KeyBox.seal(key.secret + key.storageKey), System.currentTimeMillis(),
+                person = offer.profile, follows = if (new != null) true else null,
+            )
+            change { it + taken }
+            val failure = sync(context, taken)
+            if (failure != null) {
+                change { list -> list.filterNot { it.id == taken.id } }
+                if (_computers.value.none { it.account == index }) forgetLibrary(index)
+                if (new != null) {
+                    DataStoreHelper.accounts = DataStoreHelper.accounts.filterNot { it.keyIndex == index }.toTypedArray()
+                    MainActivity.reloadAccountEvent(true)
+                }
+            }
+            wake.trySend(Unit)
+            failure
+        }
+    }
+
     /** Also tells the computer, if it can be reached */
     fun remove(computer: PairedDesktop) {
         change { list -> list.filterNot { it.id == computer.id } }
         _failures.update { it - computer.id }
+        _storageFailures.update { it - computer.id }
+        away -= computer.id
+        storage.forget(computer.id)
         if (_computers.value.none { it.account == computer.account }) forgetLibrary(computer.account)
         scope.launch {
             val key = computer.pairingKey() ?: return@launch
             runCatching { computer.address.connect { PhoneSession(it.getInputStream(), it.getOutputStream()).forget(key, deviceName) } }
+            computer.grant()?.let { PhoneStorage.leave(key, it) }
         }
     }
 
@@ -402,6 +636,7 @@ object DesktopSync {
         val now = System.currentTimeMillis()
         _computers.value.map { it.account }.distinct().forEach(::forgetLibrary)
         change { list -> list.map { it.copy(since = now, synced = false) } }
+        _computers.value.forEach { storage.forgetMarks(it.id) }
         libraryChanged()
     }
 }

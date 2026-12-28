@@ -108,6 +108,7 @@ import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.SyncWatchType
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.account.AccountHelper.showAccountSelectLinear
+import com.lagradost.cloudstream3.ui.account.SettingsLock
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_NAVIGATE_TO
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.ui.library.LibraryViewModel
@@ -865,9 +866,11 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     /** kinda dirty, however it signals that we should use the watch status as sync or not*/
     var isLocalList: Boolean = false
     override fun onCreateView(name: String, context: Context, attrs: AttributeSet): View? {
-
-        viewModel = ViewModelProvider(this)[ResultViewModel2::class.java]
-        syncViewModel = ViewModelProvider(this)[SyncViewModel::class.java]
+        // Android calls this for nearly every view that is inflated, looking them up once is enough
+        if (!::syncViewModel.isInitialized) {
+            viewModel = ViewModelProvider(this)[ResultViewModel2::class.java]
+            syncViewModel = ViewModelProvider(this)[SyncViewModel::class.java]
+        }
 
         return super.onCreateView(name, context, attrs)
     }
@@ -1705,6 +1708,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         navController.addOnDestinationChangedListener { _: NavController, navDestination: NavDestination, bundle: Bundle? ->
             // Intercept search and add a query
             updateNavBar(navDestination)
+            SettingsLock.opened(this, navController, navDestination, bundle)
             if (navDestination.matchDestination(R.id.navigation_search) && !nextSearchQuery.isNullOrBlank()) {
                 bundle?.apply {
                     this.putString(SearchFragment.SEARCH_QUERY, nextSearchQuery)
@@ -2035,7 +2039,8 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             migrateResumeWatching()
         }
 
-        main {
+        // Asks another app of the system and waits for its answer, so not on the main thread
+        ioSafe {
             val channelId =
                 TvChannelUtils.getChannelId(this@MainActivity, getString(R.string.app_name))
             if (channelId == null) {

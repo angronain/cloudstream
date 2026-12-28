@@ -42,9 +42,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.desktopsync.DesktopFinder
 import com.lagradost.cloudstream3.desktopsync.DesktopSync
 import com.lagradost.cloudstream3.desktopsync.FoundDesktop
+import com.lagradost.cloudstream3.desktopsync.PairedDesktop
+import com.lagradost.cloudstream3.ui.account.ProfilePinDialog
 import com.lagradost.cloudstream3.ui.settings.SettingsDesktopSyncScreen.message
 import com.lagradost.cloudstream3.utils.DataStoreHelper
 import com.lagradost.cloudstream4.compose.BlackButton
@@ -54,6 +57,7 @@ import com.lagradost.cloudstream4.compose.rounded
 import com.lagradost.cloudstream4.sync.PairingCode
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncFailure
+import com.lagradost.cloudstream4.sync.SyncPin
 import kotlinx.coroutines.launch
 
 private enum class PairingStep { Account, Computer, Address, Code, Done }
@@ -64,7 +68,7 @@ fun DesktopPairingDialog(dismiss: () -> Unit) {
     val context = LocalContext.current
     // Somebody else's account with a PIN is not for whoever is using this one
     val accounts = remember {
-        DataStoreHelper.getAccounts(context).filter { it.lockPin == null || it.keyIndex == DataStoreHelper.selectedKeyIndex }
+        DataStoreHelper.getAccounts(context).filter { !AccountProfiles.hasLock(it) || it.keyIndex == DataStoreHelper.selectedKeyIndex }
     }
     var account by remember { mutableStateOf(accounts.firstOrNull { it.keyIndex == DataStoreHelper.selectedKeyIndex } ?: accounts.first()) }
     var step by remember { mutableStateOf(if (accounts.size > 1) PairingStep.Account else PairingStep.Computer) }
@@ -75,6 +79,16 @@ fun DesktopPairingDialog(dismiss: () -> Unit) {
     var failure by remember { mutableStateOf<SyncFailure?>(null) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var paired by remember { mutableStateOf<PairedDesktop?>(null) }
+    /** Typed once at home the PIN can be asked for without the computer */
+    var pin by remember { mutableStateOf<SyncPin?>(null) }
+    var profiles by remember { mutableStateOf(false) }
+
+    pin?.let { opener -> ProfilePinDialog(listOf(opener), account.keyIndex, { pin = null }) { pin = null } }
+    paired?.takeIf { profiles }?.let {
+        DesktopProfilesDialog(it.id, dismiss)
+        return
+    }
 
     if (step == PairingStep.Computer) LaunchedEffect(Unit) {
         DesktopFinder.find(context).collect { desktop -> if (found.none { it.address == desktop.address }) found += desktop }
@@ -87,7 +101,11 @@ fun DesktopPairingDialog(dismiss: () -> Unit) {
         scope.launch {
             failure = DesktopSync.pair(to, code, account.keyIndex)
             busy = false
-            if (failure == null) step = PairingStep.Done
+            if (failure == null) {
+                step = PairingStep.Done
+                paired = DesktopSync.computers.value.lastOrNull { it.account == account.keyIndex && it.address == to }
+                pin = paired?.person?.pin
+            }
         }
     }
 
@@ -162,7 +180,11 @@ fun DesktopPairingDialog(dismiss: () -> Unit) {
                         }
                     }
 
-                    PairingStep.Done -> Text(stringResource(R.string.desktop_sync_done_des), Modifier.fillMaxWidth())
+                    PairingStep.Done -> {
+                        Text(stringResource(R.string.desktop_sync_done_des), Modifier.fillMaxWidth())
+                        val offers = paired?.let(DesktopSync::offersOf).orEmpty().map { it.profile.name }
+                        if (offers.isNotEmpty()) Choice(stringResource(R.string.desktop_sync_profiles_new_format, offers.joinToString(", ")), first = true) { profiles = true }
+                    }
                 }
             }
         },
@@ -180,7 +202,7 @@ fun DesktopPairingDialog(dismiss: () -> Unit) {
 }
 
 @Composable
-private fun Typed(text: String, spoken: String = text, dim: Boolean = false) = Text(
+internal fun Typed(text: String, spoken: String = text, dim: Boolean = false) = Text(
     text,
     Modifier.semantics {
         contentDescription = spoken
@@ -191,7 +213,7 @@ private fun Typed(text: String, spoken: String = text, dim: Boolean = false) = T
 )
 
 @Composable
-private fun Choice(text: String, details: String? = null, first: Boolean = false, onClick: () -> Unit) {
+internal fun Choice(text: String, details: String? = null, first: Boolean = false, onClick: () -> Unit) {
     val focus = remember { FocusRequester() }
     Column(
         Modifier.fillMaxWidth().focusRequester(focus).focusOutline().rounded().clickable(role = Role.Button, onClick = onClick).padding(12.dp)
@@ -205,7 +227,7 @@ private fun Choice(text: String, details: String? = null, first: Boolean = false
 
 /** Number keys on the screen. A remote reaches them all with its arrows, and one with number keys can use those. */
 @Composable
-private fun Keys(extra: List<Char>, enabled: Boolean, onDelete: () -> Unit, onKey: (Char) -> Unit) {
+internal fun Keys(extra: List<Char>, enabled: Boolean, onDelete: () -> Unit, onKey: (Char) -> Unit) {
     val focus = remember { FocusRequester() }
     val delete = stringResource(R.string.delete)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }

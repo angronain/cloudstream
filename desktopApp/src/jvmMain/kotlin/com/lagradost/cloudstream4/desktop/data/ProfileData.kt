@@ -5,8 +5,11 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream4.desktop.downloads.FollowedShows
+import com.lagradost.cloudstream4.desktop.failover.OtherSources
 import com.lagradost.cloudstream4.desktop.notify.EpisodeAlerts
 import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWord
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWords
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -78,6 +81,16 @@ class ProfileData internal constructor(
         _watchLists.persist("watchLists") { it + (entry.url to list) }
     }
 
+    /** The lists the person made, apart from [watchLists] */
+    private val _ownLists = MutableStateFlow(store.get("ownLists", OwnLists()))
+    val ownLists: StateFlow<OwnLists> = _ownLists.asStateFlow()
+
+    /** [change] gets the time to stamp with */
+    fun updateOwnLists(change: OwnLists.(now: Long) -> OwnLists) = synchronized(lock) {
+        val next = _ownLists.value.change(System.currentTimeMillis())
+        if (next != _ownLists.value) _ownLists.persist("ownLists") { next }
+    }
+
     /** Playback position per episode/movie data string, used to resume and show watched bars */
     private val _positions = MutableStateFlow(store.get("positions", emptyMap<String, Position>()))
     val positions: StateFlow<Map<String, Position>> = _positions.asStateFlow()
@@ -101,7 +114,7 @@ class ProfileData internal constructor(
     fun showSource(mediaUrl: String): SavedSource? = _history.value.firstOrNull { it.media.url == mediaUrl }?.source
 
     /** Keeps one history entry per show, the most recently watched episode, newest first */
-    fun saveProgress(progress: WatchProgress, source: SavedSource? = null) {
+    fun saveProgress(progress: WatchProgress, source: SavedSource? = null, introEndMs: Long? = null) {
         WatchHabits.add(_watchHabits.value, progress)?.let { habits -> _watchHabits.persist("watchHabits") { habits } }
         // Watching the show again means its new episodes were seen
         clearNewEpisodes(progress.media.url)
@@ -114,7 +127,7 @@ class ProfileData internal constructor(
             // LinkedHashMap keeps insertion order, so the oldest entries are dropped first
             val next = LinkedHashMap(map)
             val previous = next.remove(key)
-            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source, mediaUrl = progress.media.url).withoutStaleSource()
+            next[key] = Position(progress.positionMs, progress.durationMs, source ?: previous?.source, progress.updatedAt, progress.media.url, introEndMs).withoutStaleSource()
             if (next.size > 5000) next.keys.take(next.size - 5000).forEach { next.remove(it) }
             next
         }
@@ -209,6 +222,8 @@ class ProfileData internal constructor(
         map + ratings.associateBy { it.key }
     }
 
+    fun removeImportedRating(key: String) = _importedRatings.persist("importedRatings") { it - key }
+
     fun clearImportedRatings(source: String) = _importedRatings.persist("importedRatings") { map ->
         map.filterValues { it.source != source }
     }
@@ -218,6 +233,36 @@ class ProfileData internal constructor(
     val dismissedRecommendations: StateFlow<Set<String>> = _dismissedRecommendations.asStateFlow()
 
     fun dismissRecommendation(id: String) = _dismissedRecommendations.persist("dismissedRecommendations") { it + id }
+
+    /** What was watched when, for the statistics. Clearing the history, as to tidy up Home, leaves it as it is */
+    private val _watchLog = MutableStateFlow(store.get("watchLog", WatchLog()))
+    val watchLog: StateFlow<WatchLog> = _watchLog.asStateFlow()
+
+    internal fun updateWatchLog(change: (WatchLog) -> WatchLog) = _watchLog.persist("watchLog") { log ->
+        // From here on it counts, of everything before only the number is known
+        val known = if (log == WatchLog()) log.copy(before = _positions.value.values.count { it.isFinished }) else log
+        change(known)
+    }
+
+    /** Takes [dismissRecommendation] back */
+    fun allowRecommendation(id: String) = _dismissedRecommendations.persist("dismissedRecommendations") { it - id }
+
+    /** Titles they saw and would watch again, by the same ids. They can come up when choosing what to watch tonight */
+    private val _watchAgain = MutableStateFlow(store.get("watchAgain", emptySet<String>()))
+    val watchAgain: StateFlow<Set<String>> = _watchAgain.asStateFlow()
+
+    fun setWatchAgain(id: String, again: Boolean) = _watchAgain.persist("watchAgain") { if (again) it + id else it - id }
+    /** Words to remember, by [SavedWord.key] */
+    private val _savedWords = MutableStateFlow(store.get("savedWords", emptyMap<String, SavedWord>()))
+    val savedWords: StateFlow<Map<String, SavedWord>> = _savedWords.asStateFlow()
+
+    /** Adds [word], or puts it in place of what was known of it */
+    fun saveWord(word: SavedWord) = _savedWords.persist("savedWords") { SavedWords.add(it, word) }
+
+    fun removeWord(key: String) {
+        changed(SavedWords.changeKey(key))
+        _savedWords.persist("savedWords") { it - key }
+    }
 
     fun removeHistory(url: String) {
         changed("history:$url")
@@ -231,7 +276,7 @@ class ProfileData internal constructor(
 
     /**
      * When each bookmark last changed or thumb last changed and when ratings and history entries were removed,
-     * by "bookmark:url", "thumb:url", "rating:url" and "history:url". Syncing needs them to tell a removal on one computer from an addition on another.
+     * by "bookmark:url", "thumb:url", "rating:url", "history:url" and "word:key" for deleted words. Syncing needs them to tell a removal on one computer from an addition on another.
      */
     private val _changes = MutableStateFlow(store.get("changes", emptyMap<String, Long>()))
 
@@ -254,6 +299,12 @@ class ProfileData internal constructor(
     /** The shows whose next episodes are downloaded by themselves */
     internal val followedShows = FollowedShows(downloadStore)
 
+    /** Where else its shows play when their own extension fails */
+    internal val otherSources = OtherSources(store)
+
+    /** What was opened from the quick search and when */
+    internal val quickUses = QuickUses(store)
+
     /** Its sign in to Trakt and AniList, with what is sent there */
     val trakt: TraktSession by lazy { TraktSession(this) }
     val aniList: AniListSession by lazy { AniListSession(this) }
@@ -261,7 +312,8 @@ class ProfileData internal constructor(
     /** The library, to send to another device */
     internal fun syncSnapshot(deviceId: String, deviceName: String) = SyncSnapshot(
         deviceId, deviceName, System.currentTimeMillis(), _bookmarks.value, _watchLists.value, _ratings.value, _history.value,
-        _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value,
+        _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value, _watchLog.value,
+        _ownLists.value, _savedWords.value,
     )
 
     /** Takes what changed on another computer: for each title, whichever side changed it last wins */
@@ -331,6 +383,9 @@ class ProfileData internal constructor(
 
         val imported = remote.importedRatings + _importedRatings.value
         val dismissed = _dismissedRecommendations.value + remote.dismissedRecommendations
+        val watchLog = _watchLog.value.merge(remote.watchLog)
+        val ownLists = _ownLists.value.merge(remote.ownLists)
+        val savedWords = SavedWords.merge(_savedWords.value, remote.savedWords) { maxOf(time(it), remoteTime(it)) }
 
         if (ordered != _bookmarks.value) _bookmarks.persist("bookmarks") { ordered }
         if (keptLists != _watchLists.value) _watchLists.persist("watchLists") { keptLists }
@@ -339,6 +394,9 @@ class ProfileData internal constructor(
         if (positions != _positions.value) _positions.persist("positions") { positions }
         if (imported != _importedRatings.value) _importedRatings.persist("importedRatings") { imported }
         if (dismissed != _dismissedRecommendations.value) _dismissedRecommendations.persist("dismissedRecommendations") { dismissed }
+        if (watchLog != _watchLog.value) _watchLog.persist("watchLog") { watchLog }
+        if (ownLists != _ownLists.value) _ownLists.persist("ownLists") { ownLists }
+        if (savedWords != _savedWords.value) _savedWords.persist("savedWords") { savedWords }
         remoteChanges.forEach { (key, at) -> if (at > time(key)) changes[key] = at }
         if (changes != _changes.value) _changes.persist("changes") { changes }
     }
@@ -356,7 +414,11 @@ class ProfileData internal constructor(
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
+            "watchLog" to _watchLog,
+            "watchAgain" to _watchAgain,
             "watchHabits" to _watchHabits,
+            "ownLists" to _ownLists,
+            "savedWords" to _savedWords,
         )
     }
 
@@ -364,7 +426,8 @@ class ProfileData internal constructor(
 
     /** Replaces what is in the backup, already read by [readBackup] */
     internal fun restore(values: Map<String, Any>): Unit = synchronized(lock) {
-        values.forEach { (key, value) ->
+        values.forEach { (key, saved) ->
+            val value = if (saved is OwnLists) saved.restoredOver(_ownLists.value) else saved
             @Suppress("UNCHECKED_CAST")
             (backupFlows.getValue(key) as MutableStateFlow<Any?>).value = value
             store.set(key, value)
@@ -389,7 +452,11 @@ class ProfileData internal constructor(
             "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
             "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
             "dismissedRecommendations" to object : TypeReference<Set<String>>() {},
+            "watchLog" to object : TypeReference<WatchLog>() {},
+            "watchAgain" to object : TypeReference<Set<String>>() {},
             "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
+            "ownLists" to object : TypeReference<OwnLists>() {},
+            "savedWords" to object : TypeReference<Map<String, SavedWord>>() {},
         )
     }
 }

@@ -12,6 +12,8 @@ data class TitleInfo(
     val year: Int? = null,
     val imdbId: String? = null,
     val country: String? = null,
+    /** The language it was made in, as TMDB says it */
+    val language: String? = null,
 ) {
     fun query(language: String, season: Int?, episode: Int?) = SubtitleQuery(name, language, season, episode, year, imdbId, country)
 }
@@ -55,7 +57,7 @@ object TitleLookup {
         // An extension's year for a show can be the latest season's, it is only sure for movies
         val unknown = TitleInfo(parts.name, year.takeIf { movie == true || media.year == null }, country = parts.country)
         fun info(match: TitleCandidate, imdbId: String?) =
-            TitleInfo(parts.name, match.year ?: unknown.year, imdbId, match.countries.firstOrNull() ?: parts.country)
+            TitleInfo(parts.name, match.year ?: unknown.year, imdbId, match.countries.firstOrNull() ?: parts.country, match.language)
 
         media.imdbId?.takeIf { Regex("""tt\d{5,}""").matches(it) }?.let { imdbId ->
             return attempt { source.byImdbId(imdbId) }?.let { info(it, imdbId) } ?: unknown.copy(imdbId = imdbId)

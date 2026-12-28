@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.LoadResponse.Companion.getMalId
 import com.lagradost.cloudstream3.LoadResponse.Companion.getTMDbId
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.TvType
+import com.lagradost.cloudstream4.desktop.failover.KnownPages
 import java.util.concurrent.ConcurrentHashMap
 
 /** What an extension says about a title besides its name: its year and its ids on other sites */
@@ -61,6 +62,7 @@ object KnownTitles {
         val ids = response.titleIds()
         titles[url] = ids
         AniList.remember(url, ids)
+        KnownPages.remember(url, response)
     }
 
     fun of(url: String): TitleIds? = titles[url]

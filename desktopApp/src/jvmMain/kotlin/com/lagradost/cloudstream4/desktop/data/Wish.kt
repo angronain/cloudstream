@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.data
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import java.util.Locale
 
 /** Titles of all of [genres] with any of [keywords], ids of TMDB. The lower [weight], the less sure it is what was meant */
@@ -219,7 +220,11 @@ data class Wish(
     /** What was not wanted, where TMDB has no way to leave it out. Only to say so */
     val ignored: List<String> = emptyList(),
 ) {
+    @get:JsonIgnore
     val isEmpty: Boolean get() = this == Wish(ignored = ignored)
+
+    /** Only what is wanted, what is not is a [HardNo] */
+    fun wanted() = copy(withoutMoods = emptySet(), withoutGenres = emptySet(), withoutTopics = emptySet(), withoutLanguages = emptySet())
 
     /** With what [other] adds, which also replaces what there can only be one of */
     operator fun plus(other: Wish) = Wish(

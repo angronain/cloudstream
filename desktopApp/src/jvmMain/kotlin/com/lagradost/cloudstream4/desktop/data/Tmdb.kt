@@ -98,13 +98,14 @@ object Tmdb {
         @JsonProperty("backdrop_path") val backdropPath: String? = null,
         @JsonProperty("original_title") val originalTitle: String? = null,
         @JsonProperty("original_name") val originalName: String? = null,
+        @JsonProperty("original_language") val originalLanguage: String? = null,
         @JsonProperty("origin_country") val countries: List<String>? = null,
         @JsonProperty("external_ids") val externalIds: ExternalIds? = null,
         @JsonProperty("vote_count") val votes: Int = 0,
     ) {
         fun toCandidate(movie: Boolean) = TitleCandidate(
             id, movie, listOfNotNull(title ?: name, originalTitle ?: originalName).distinct(),
-            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(), votes,
+            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(), votes, originalLanguage,
         )
 
         fun toTitle(movie: Boolean) = TmdbTitle(
@@ -121,6 +122,10 @@ object Tmdb {
             "zh" -> "zh-CN"
             else -> "en-US"
         }
+
+    /** The answer to a request of another file, [path] like "movie/1" */
+    internal suspend fun text(path: String, params: Map<String, String> = emptyMap()): String =
+        app.get("$HOST/$path", params = mapOf("api_key" to API_KEY) + params).text
 
     private suspend fun page(path: String, params: Map<String, String> = emptyMap()): List<Result> {
         val text = app.get("$HOST/$path", params = mapOf("api_key" to API_KEY, "language" to language) + params).text

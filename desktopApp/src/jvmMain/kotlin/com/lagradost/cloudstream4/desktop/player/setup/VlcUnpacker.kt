@@ -26,7 +26,7 @@ internal interface VlcUnpacker {
 }
 
 /** A tool of the system, stopped when the coroutine is cancelled */
-private suspend fun tool(vararg command: String, environment: Map<String, String> = emptyMap()): Pair<Int, String> = runInterruptible(Dispatchers.IO) {
+internal suspend fun tool(vararg command: String, environment: Map<String, String> = emptyMap()): Pair<Int, String> = runInterruptible(Dispatchers.IO) {
     val output = File.createTempFile("vlc-setup", ".txt")
     try {
         val nothing = File(if (File("/dev/null").exists()) "/dev/null" else "NUL")

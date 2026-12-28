@@ -4,11 +4,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.player.HlsPlaylist
+import com.lagradost.cloudstream4.desktop.net.StreamClients
+import com.lagradost.cloudstream4.desktop.net.Use
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -210,7 +211,7 @@ class SeekPreviews internal constructor(
             val host = link.url.toHttpUrlOrNull()?.host ?: return null
             if (host in singleConnection) return null
             // The headers and the client the player's proxy uses, so the host sees nothing new
-            val net = PreviewFetcher(app.baseClient, HlsPlaylist.requestHeaders(link.headers, link.referer))
+            val net = PreviewFetcher(StreamClients.usual(Use.Playback), HlsPlaylist.requestHeaders(link.headers, link.referer))
             return SeekPreviews(false, lengthMs, PreviewGuard(isLocal = false), VlcPreviewDecoder(), net, host) {
                 streamSource(net, link.url, link.type == ExtractorLinkType.M3U8, lengthMs)
             }

@@ -61,6 +61,8 @@ internal object WebPages {
 
         override fun isUiThread() = SwingUtilities.isEventDispatchThread()
 
+        override fun owner(): Any = UserActions.ownerOf(UserActions.callingExtension())
+
         override suspend fun search(request: Request, search: WebPageSearch, requestCallBack: (Request) -> Boolean): Pair<Request?, List<Request>> {
             val engine = engine() ?: return null to emptyList()
             return PageSearch(request, search, requestCallBack).run(engine)
@@ -82,7 +84,7 @@ internal class PageSearch(private val request: Request, private val search: WebP
     suspend fun run(engine: WebEngine): Pair<Request?, List<Request>> {
         val url = request.url.toString()
         val finished = withTimeoutOrNull(search.timeout) {
-            WebPages.withPage(engine, PageOptions(search.userAgent, loadPictures = false), this@PageSearch) {
+            WebPages.withPage(engine, PageOptions(search.userAgent, loadPictures = false, owner = search.owner as? String ?: ""), this@PageSearch) {
                 page = it
                 it.load(url, request.headers.toMap())
                 done.await()

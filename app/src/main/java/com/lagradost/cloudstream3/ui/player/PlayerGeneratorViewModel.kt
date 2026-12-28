@@ -10,6 +10,7 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.launchSafe
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safeApiCall
+import com.lagradost.cloudstream3.ui.player.source_priority.ChipDecoding
 import com.lagradost.cloudstream3.ui.player.source_priority.ProfileSettings
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper.getLinkPriority
@@ -112,6 +113,12 @@ data class VideoState(
         }.sortedBy {
             // negative because we want to sort highest quality first
             -it.priority
+        }.let { sorted ->
+            ChipDecoding.chipFirst(
+                sorted,
+                { it.priority },
+                { ChipDecoding.knownResolution(it.link.first) },
+                { ChipDecoding.isSlow(it.link.first) })
         }.also { value -> sortedLinks[qualityProfile] = value }
     }
 

@@ -85,6 +85,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.type
@@ -132,11 +134,17 @@ import com.lagradost.cloudstream4.desktop.generated.resources.pip
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.replay
 import com.lagradost.cloudstream4.desktop.generated.resources.skip_next
+import com.lagradost.cloudstream4.desktop.generated.resources.search
 import com.lagradost.cloudstream4.desktop.generated.resources.sources
 import com.lagradost.cloudstream4.desktop.generated.resources.speed
 import com.lagradost.cloudstream4.desktop.generated.resources.subtitles
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_mute
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
+import com.lagradost.cloudstream4.desktop.failover.OtherMatch
+import com.lagradost.cloudstream4.desktop.failover.WantedTitle
+import com.lagradost.cloudstream4.desktop.failover.endedEarly
+import com.lagradost.cloudstream4.desktop.player.picture.rememberSharpPicture
+import com.lagradost.cloudstream4.desktop.player.picture.sharpened
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
@@ -147,13 +155,20 @@ import com.lagradost.cloudstream4.desktop.player.SleepInhibitor
 import com.lagradost.cloudstream4.desktop.player.SleepMode
 import com.lagradost.cloudstream4.desktop.player.SleepPlayer
 import com.lagradost.cloudstream4.desktop.player.SleepTimer
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
+import com.lagradost.cloudstream4.desktop.player.StillWatching
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.SubtitleSync
+import com.lagradost.cloudstream4.desktop.player.translate.TranslationSource
 import com.lagradost.cloudstream4.desktop.player.NowPlaying
 import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.net.Use
+import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.Toolkit
@@ -178,7 +193,7 @@ private val hiddenCursor by lazy {
     )
 }
 
-private fun formatTime(ms: Long): String {
+internal fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val hours = total / 3600
     val minutes = (total % 3600) / 60
@@ -199,10 +214,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var prefetched by remember { mutableStateOf<PlayerViewModel?>(null) }
     val expected = remember(route) { expectedLength(route.media, playable) }
     val viewModel = remember(route) {
-        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url, expected)
+        prefetched?.takeIf { it.data == playable.data } ?: PlayerViewModel(scope, route.media.apiName, playable.data, route.media.url, expected, WantedTitle.of(route.media, playable))
     }
     val state by viewModel.state.collectAsState()
     LaunchedEffect(viewModel) { viewModel.loadLinksOnce() }
+    DisposableEffect(viewModel) { onDispose { viewModel.close() } }
 
     val hasNext = route.index + 1 < route.playlist.size
     val playNext = {
@@ -237,10 +253,12 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val windowState = LocalWindowState.current
     DisposableEffect(engine) {
         onDispose {
+            StreamProxy.endPlayback()
             engine.release()
             if (windowState?.placement == WindowPlacement.Fullscreen) windowState.placement = WindowPlacement.Floating
         }
     }
+    val waitsForVpn = rememberVpnHold(engine, isLocal = state.selectedLink?.url?.startsWith("file:") != false)
     val cast = remember(engine) { CastController(engine, scope) }
     DisposableEffect(cast) { onDispose { cast.release() } }
 
@@ -249,17 +267,20 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // The link and episode the engine's clock belongs to, it is kept between episodes and links
     var engineEpisode by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf<ExtractorLink?>(null) }
+    // The other extension that link is from
+    var playingFrom by remember { mutableStateOf<String?>(null) }
     var startedAtMs by remember { mutableStateOf(0L) }
 
     /** If the engine plays the movie or episode itself, and not a short clip a host shows in place of a removed video */
     fun isReal(): Boolean = engine.lengthMs > 0 && engineEpisode == playable.data &&
         playing?.let { !viewModel.isTooShort(it, engine.lengthMs) } == true
 
-    // Where the user is, whatever the links tried on the way do
-    val place = remember(playable.data) {
+    // Where the user is, whatever the links tried on the way do. After a break it goes on a little earlier.
+    val breaks = remember(playable.data) {
         val stored = library.positions.value[playable.data]?.takeIf { it.fraction < 0.95f && !expected.isTooShort(it.durationMs) }
-        ResumePlace(stored?.positionMs ?: 0L)
+        breaksOf(stored, settings.rewindAfterBreak, route.media.type)
     }
+    val place = remember(breaks) { ResumePlace(breaks.startMs) }
 
     /** Streams that never say their length count once they played for longer than a placeholder lasts */
     fun followsVideo(): Boolean = isReal() ||
@@ -267,14 +288,24 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     LaunchedEffect(place) {
         snapshotFlow { engine.timeMs }.collect { if (followsVideo()) place.watched(it) }
     }
-    val currentOnSeek by rememberUpdatedState { ms: Long -> if (followsVideo()) place.sought(ms) }
+    val currentOnSeek by rememberUpdatedState { ms: Long ->
+        if (followsVideo()) {
+            place.sought(ms)
+            breaks.sought(ms, System.currentTimeMillis())
+        }
+    }
     DisposableEffect(engine) {
         engine.onSeek = { currentOnSeek(it) }
         onDispose { engine.onSeek = null }
     }
 
+    CountWatching(library, route, playable, engine, ::followsVideo)
+
+    // Intro and credits of the episode, once the length is known since the times have to fit it
+    var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
+
     fun saveProgress() {
-        if (!isReal()) return
+        if (!isReal() || breaks.isSeenAlready(place.positionMs)) return
         library.saveProgress(
             WatchProgress(
                 media = route.media,
@@ -284,10 +315,26 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 episode = playable.episode,
                 positionMs = place.positionMs.coerceAtMost(engine.lengthMs),
                 durationMs = engine.lengthMs,
+                updatedAt = breaks.lastWatchedAt ?: System.currentTimeMillis(),
             ),
             // Downloads are found again without a source
-            source = playing?.takeUnless { it.url.startsWith("file:") }?.let(SavedSource::from),
+            source = playing?.takeUnless { it.url.startsWith("file:") }?.let { SavedSource.from(it).copy(extension = playingFrom) },
+            introEndMs = introEndBefore(skipStamps, place.positionMs),
         )
+    }
+
+    // Several episodes started by themselves and nobody seems to be there: the next one waits for an answer
+    var asksStillWatching by remember(route) { mutableStateOf(false) }
+    fun goOn() {
+        asksStillWatching = false
+        StillWatching.shared.sign()
+        playNext()
+    }
+    NoticePerson(engine, StillWatching.shared)
+    val currentOnControl by rememberUpdatedState { asksStillWatching.also { if (it) goOn() } }
+    DisposableEffect(engine) {
+        engine.onControl = { currentOnControl() }
+        onDispose { engine.onControl = null }
     }
 
     // The previous episode stops while the next one's links load, instead of playing on under them
@@ -298,7 +345,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var linkHere by remember { mutableStateOf<ExtractorLink?>(null) }
     fun playHere(link: ExtractorLink, startMs: Long) {
         linkHere = link
-        engine.play(link.playbackUrl(), startMs)
+        StreamProxy.endPlayback()
+        engine.play(link.playbackUrl(ahead = true), startMs)
         link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
     }
     fun castMedia(link: ExtractorLink) = CastMedia(
@@ -307,14 +355,20 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
         val link = state.selectedLink ?: return@LaunchedEffect
+        if (!link.url.startsWith("file:")) VpnGuard.awaitAllowed(Use.Playback)
         engineEpisode = playable.data
         playing = link
+        playingFrom = viewModel.state.value.origins[link.url]
         startedAtMs = if (route.media.type == TvType.Live) 0L else place.opened()
         if (cast.open(castMedia(link), startedAtMs)) linkHere = null else playHere(link, startedAtMs)
     }
+    // Up here because the picture-in-picture window shows a translation too, and the TV gives it back
+    val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
+    DisposableEffect(first) { onDispose { first.cancel() } }
     // Back from the TV: the video here is still open unless the TV played another one
     cast.onReturn = { positionMs, play ->
-        val link = viewModel.state.value.selectedLink
+        // A TV turned off during the question leaves the episode finished
+        val link = viewModel.state.value.selectedLink.takeUnless { asksStillWatching }
         if (link != null && link === linkHere) {
             engine.seekTo(positionMs)
             if (play) engine.setPaused(false)
@@ -330,7 +384,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (subtitle != null) scope.launch {
                 snapshotFlow { engine.lengthMs > 0 }.first { it }
                 if (linkHere === link && engine.addSubtitleFile(subtitle)) engine.changeSubtitleDelay(delayMs)
-            }
+            } else if (first.translation != null) engine.changeSubtitleDelay(delayMs)
         }
     }
 
@@ -346,16 +400,23 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // A source that fails moves on to the next one, saying so for a few seconds
     var sourceNotice by remember { mutableStateOf<String?>(null) }
     fun fallBack(placeholderMs: Long? = null) {
-        val failed = viewModel.state.value.selectedLink?.label() ?: return
+        val failed = viewModel.state.value.run { selectedLink?.let(::labelOf) } ?: return
         if (!viewModel.nextLink(placeholderMs)) return
-        val next = viewModel.state.value.selectedLink?.label()
+        val next = viewModel.state.value.run { selectedLink?.let(::labelOf) }
         // Nothing replaces it yet, a placeholder or a stalled stream would go on under the loading text
         if (next == null) engine.stop()
+        // The text in the middle says so, and where it goes on after that
+        if (next == null && viewModel.state.value.elsewhere.isLooking) return
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
         scope.launch {
             delay(6_000)
             sourceNotice = null
         }
+    }
+    LaunchedEffect(viewModel, state.elsewhere.nothingIn) {
+        sourceNotice = tr("{0} has no link that plays", state.elsewhere.nothingIn ?: return@LaunchedEffect)
+        delay(6_000)
+        sourceNotice = null
     }
     LaunchedEffect(engine.hasError) {
         if (engine.hasError) fallBack()
@@ -373,6 +434,18 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     LaunchedEffect(viewModel, playing, real) {
         if (real) viewModel.settled()
     }
+    val continuing = rememberContinuing(viewModel, state.continuingWith, accepted)
+    // Another extension takes over from the same place, the picture does not go on under the loading text
+    fun goBack() {
+        saveProgress()
+        engine.stop()
+        viewModel.goBack()
+    }
+    fun playFrom(match: OtherMatch) {
+        saveProgress()
+        engine.stop()
+        viewModel.playFrom(match)
+    }
     // A stalled stream never reports an error, it just buffers forever: move on when the time stops advancing
     LaunchedEffect(state.selectedLink) {
         state.selectedLink ?: return@LaunchedEffect
@@ -382,7 +455,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         while (true) {
             delay(1_000)
             // Paused by the user, not stuck. A TV that cannot play the video says so itself.
-            if (engine.remote != null || !engine.isPlaying && !engine.isBuffering) {
+            if (engine.remote != null || VpnGuard.blocks(Use.Playback) || !engine.isPlaying && !engine.isBuffering) {
                 stalledSeconds = 0
                 continue
             }
@@ -406,14 +479,26 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (prefetched?.data != next.data) {
             // Saved first, so the next episode prefers the source playing now
             saveProgress()
-            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
+            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next), WantedTitle.of(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
         }
     }
 
-    // Intro and credits of the episode, once the length is known since the times have to fit it
-    var skipStamps by remember(route) { mutableStateOf(emptyList<SkipStamp>()) }
     LaunchedEffect(route, real) {
         if (real) skipStamps = withContext(Dispatchers.IO) { SkipTimes.find(route.media, playable, engine.lengthMs) }
+    }
+    RewindAfterPause(
+        engine, breaks, state.selectedLink, introEnd = { introEndBefore(skipStamps, it) },
+        goesBack = { settings.rewindAfterBreak && isReal() && route.media.type != TvType.Live && viewModel.state.value.health[playing?.url]?.live != true },
+    )
+    LaunchedEffect(breaks, accepted) {
+        if (!accepted || sourceNotice != null) return@LaunchedEffect
+        val notice = rewindNotice(breaks) ?: return@LaunchedEffect
+        sourceNotice = notice
+        try {
+            delay(4_000)
+        } finally {
+            if (sourceNotice == notice) sourceNotice = null
+        }
     }
     val autoSkip = remember(route) { AutoSkip() }
     var skippedNotice by remember(route) { mutableStateOf<SkipStamp?>(null) }
@@ -444,16 +529,45 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
         isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
     )
+    // Where the last link that ended too early did
+    var cutOffAt by remember(route) { mutableStateOf<Long?>(null) }
     LaunchedEffect(engine.hasFinished) {
         if (engine.hasFinished && previews?.cutOff(engine.timeMs, isRunning = true, hasFinished = true) == true) {
             reopen()
+            return@LaunchedEffect
+        }
+        // To VLC a host that stops sending is the end of the video. The next link goes on from there
+        val isStream = engine.remote == null && playing?.url?.startsWith("file:") == false && route.media.type != TvType.Live
+        // Cut off because the VPN went off, which is no fault of the link
+        if (engine.hasFinished && isStream && VpnGuard.blocks(Use.Playback) && endedEarly(engine.timeMs, engine.lengthMs)) {
+            saveProgress()
+            VpnGuard.awaitAllowed(Use.Playback)
+            reopen()
+            return@LaunchedEffect
+        }
+        if (engine.hasFinished && settings.otherExtensions && isStream && isReal() && endedEarly(engine.timeMs, engine.lengthMs, cutOffAt)) {
+            cutOffAt = engine.timeMs
+            AppLog.log("Player: the video ended at ${engine.timeMs / 1000}s of ${engine.lengthMs / 1000}s")
+            saveProgress()
+            fallBack()
             return@LaunchedEffect
         }
         // The end of a placeholder is not the end of the episode
         if (engine.hasFinished && (engine.lengthMs <= 0 || isReal())) {
             saveProgress()
             val asleep = SleepTimer.shared.episodeEnded()
-            if (hasNext && !nextCancelled && !asleep) playNext()
+            if (hasNext && !nextCancelled && !asleep) {
+                asksStillWatching = settings.askStillWatching && StillWatching.shared.asks(onTv = engine.remote != null)
+                if (asksStillWatching) {
+                    AppLog.log("Player: nobody was there for a while, the next episode waits")
+                    // By the time someone answers its links may no longer work
+                    prefetched?.close()
+                    prefetched = null
+                } else {
+                    StillWatching.shared.nextStartedByItself()
+                    playNext()
+                }
+            }
         }
     }
     // The effects below outlive episode changes, so they must save the episode playing now
@@ -579,6 +693,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         SideEffect { engine.renderFrames = visible }
     }
 
+    // Remembers what was translated when another source is picked
+    val translation = remember(viewModel) { PlayerTranslation(route.media, engine, scope) }
     // Kept here, the picture-in-picture window shows it too
     val second = remember(viewModel, state.selectedLink) { SecondSubtitle() }
     DisposableEffect(second) { onDispose { second.cancel() } }
@@ -588,6 +704,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         PipWindow(
             engine = engine,
             second = second,
+            first = first,
             title = playable.title,
             seekMs = settings.seekSeconds * 1000L,
             onExpand = {
@@ -599,6 +716,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 }
             },
             onClose = navigator::closePip,
+            asksStillWatching = asksStillWatching,
         )
         return
     }
@@ -624,6 +742,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
     fun toggleFullscreen() {
@@ -636,14 +755,17 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     var searchingSubtitles by remember { mutableStateOf(false) }
     // Which of the two subtitles the search is for
     var searchingSecond by remember { mutableStateOf(false) }
+    var showsOthers by remember(viewModel) { mutableStateOf(false) }
+    fun lookElsewhere() {
+        showsOthers = true
+        viewModel.lookElsewhere()
+    }
 
-    val first = remember(viewModel, state.selectedLink) { FirstSubtitle(engine) }
     var subtitleNotice by remember(viewModel, state.selectedLink) { mutableStateOf<String?>(null) }
     // One url for both subtitles, so the audio taken to sync one also serves the other
     val listenUrl = remember(viewModel, state.selectedLink) { lazy { state.selectedLink?.playbackUrl() } }
     // Subtitle sites that failed, one over its daily limit is not asked again for the second subtitle
     val siteFailures = remember(viewModel, state.selectedLink) { HashMap<String, Int>() }
-    DisposableEffect(first) { onDispose { first.cancel() } }
     fun showSubtitleNotice(text: String?, forMs: Long = 4_000) {
         subtitleNotice = text
         if (text != null) scope.launch {
@@ -705,8 +827,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
     }
-    /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does */
-    fun showSubtitle(slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, fetch: (suspend () -> SubtitleFile?)? = null) {
+    /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does, and goes on with [orElse] */
+    fun showSubtitle(
+        slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, orElse: () -> Unit = {}, fetch: (suspend () -> SubtitleFile?)? = null,
+    ) {
         slot.cancel()
         slot.loadJob = scope.launch {
             if (!quiet) subtitleNotice = tr("Loading subtitle…")
@@ -719,7 +843,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     AppLog.log("Subtitles: ${subtitle.lang} could not be downloaded")
                     continue
                 }
+                val translation = slot.translation
+                slot.translation = null
                 val added = slot.show(local)
+                if (!added) slot.translation = translation
                 AppLog.log("Subtitles: ${subtitle.lang} ${if (added) "shown" else "refused"}, ${SubtitleSync.cues(local).size} lines")
                 if (added) {
                     slot.active = subtitle
@@ -731,7 +858,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     return@launch
                 }
             }
-            if (quiet) return@launch
+            if (quiet) return@launch orElse()
             showSubtitleNotice(tr("Could not load this subtitle. Try another file."), 5_000)
         }.also { job -> job.invokeOnCompletion { if (it != null) AppLog.log("Subtitles: loading stopped, ${it.message}") } }
     }
@@ -755,6 +882,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         first.cancel()
         subtitleNotice = null
         first.active = null
+        first.translation = null
         first.file = null
         engine.selectSubtitle(id)
         if (!byUser) return
@@ -765,6 +893,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     /** The best subtitle in [language] on the subtitle sites, added to the menu */
     suspend fun findOnline(language: String): SubtitleFile? {
         val query = TitleLookup.find(route.media).query(language, playable.season, playable.episode)
+        translation.searchedOnline += language
         val found = SubtitleRanking.sort(SubtitleProviders.search(query), state.selectedLink?.let(SubtitleRanking::release))
         AppLog.log("Subtitles: ${found.size} found on subtitle sites (${found.groupingBy { it.provider }.eachCount()})")
         return SubtitleRanking.worthTrying(found, 5, siteFailures).firstNotNullOfOrNull { subtitle ->
@@ -780,11 +909,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
 
+    val isLocal = state.selectedLink?.url?.startsWith("file:") == true
+    fun translator(byUser: Boolean) = PlayerTranslation.Player(
+        state.subtitles, viewModel::downloadSubtitle, if (isLocal && !byUser) null else ::findOnline,
+        show = { slot, subtitle -> showSubtitle(slot, listOf(subtitle)) }, sync = { syncSubtitle(it, manual = false) },
+        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) },
+    )
+    PlayerTranslationEffects(translation, engine, first, second, translator(byUser = true))
+    /** A real subtitle in [language] is better than a translation */
+    fun hasSubtitle(language: String) = state.subtitles.any { SubtitleLanguage.matches(language, it.lang, it.langTag) } ||
+        engine.subtitleTracks.any { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }
+
     // Subtitles in the user's language once the video plays: the video's own, else the extension's, else the subtitle sites
     var subtitlesChosen by remember(viewModel, state.selectedLink) { mutableStateOf(false) }
     LaunchedEffect(viewModel, state.selectedLink, state.subtitles, engine.subtitleTracks, accepted, state.isLoadingLinks) {
         if (subtitlesChosen || state.selectedLink == null || !accepted) return@LaunchedEffect
-        if (first.active != null || first.loadJob?.isActive == true) {
+        if (first.active != null || first.translation != null || first.loadJob?.isActive == true) {
             subtitlesChosen = true
             return@LaunchedEffect
         }
@@ -804,9 +944,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         subtitlesChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension")
-        val local = state.selectedLink?.url?.startsWith("file:") == true
-        // The files are tried, then the subtitle sites when none of them loads
-        showSubtitle(first, files, quiet = true, fetch = if (local) null else suspend { findOnline(language) })
+        // The files are tried, then the subtitle sites when none of them loads, and last a translation
+        showSubtitle(
+            first, files, quiet = true, orElse = { translation.instead(first, language, translator(byUser = false)) },
+            fetch = if (isLocal) null else suspend { findOnline(language) },
+        )
     }
 
     // Then the second one the same way, if one is wanted. The first one goes first: its language is left out here,
@@ -815,7 +957,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (second.isChosen || state.selectedLink == null || !accepted || !subtitlesChosen || engine.remote != null) return@LaunchedEffect
         while (first.loadJob?.isActive == true) first.loadJob?.join()
         if (second.isChosen) return@LaunchedEffect
-        val shown = first.active?.let { SubtitleLanguage.codeOf(it.lang, it.langTag) }
+        val shown = first.translation?.language ?: first.active?.let { SubtitleLanguage.codeOf(it.lang, it.langTag) }
             ?: engine.subtitleTracks.firstOrNull { it.id >= 0 && it.id == engine.subtitleTrack }?.let { SubtitleLanguage.codeOf(it.name, null) }
         val language = SubtitleLanguage.wantedSecond(route.media.url, shown)
         if (language == null) {
@@ -826,8 +968,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         second.isChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension for the second one")
-        val local = state.selectedLink?.url?.startsWith("file:") == true
-        showSubtitle(second, files, quiet = true, fetch = if (local) null else suspend { findOnline(language) })
+        showSubtitle(
+            second, files, quiet = true, orElse = { translation.instead(second, language, translator(byUser = false)) },
+            fetch = if (isLocal) null else suspend { findOnline(language) },
+        )
     }
 
     // Two-finger swipes: horizontal seeks, vertical changes the volume. One direction is kept per swipe.
@@ -882,7 +1026,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             .background(Color.Black)
             .focusRequester(focus)
             .focusable()
-            .onPointerEvent(PointerEventType.Move) { lastInteraction = System.currentTimeMillis() }
+            .onPointerEvent(PointerEventType.Move) {
+                lastInteraction = System.currentTimeMillis()
+                words.pointer = it.changes.firstOrNull()?.position
+            }
+            .onPointerEvent(PointerEventType.Exit) { words.pointer = null }
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 event.changes.firstOrNull()?.let { onSwipe(it.scrollDelta) }
             }
@@ -902,6 +1050,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     return@onKeyEvent true
                 }
                 lastInteraction = System.currentTimeMillis()
+                if (asksStillWatching && isAnswer(event.key)) {
+                    goOn()
+                    return@onKeyEvent true
+                }
+                if (!event.isMetaPressed && !event.isCtrlPressed && words.onKey(event.key)) return@onKeyEvent true
                 when (event.key) {
                     Key.Spacebar, Key.K -> engine.togglePause()
                     Key.DirectionLeft, Key.J -> engine.skip(-seekMs)
@@ -932,15 +1085,15 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         focus.requestFocus()
                     },
                 ) {
-                    engine.togglePause()
+                    if (!words.close()) engine.togglePause()
                     focus.requestFocus()
                 },
                 contentAlignment = Alignment.Center,
             ) {
                 VideoFrame(frame, engine.videoAspect)
                 // Below the title and the messages at the top while they show
-                val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice).size
-                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp)
+                val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
+                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, first, words.takeIf { controlsVisible })
             }
         }
         CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
@@ -957,7 +1110,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("Keyboard shortcuts"), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(bottom = 6.dp))
-                    listOf(
+                    listOfNotNull(
                         tr("Space or K") to tr("Play / pause"),
                         tr("← or J, → or L") to tr("Back / forward {0}s", settings.seekSeconds),
                         "↑ ↓" to tr("Volume"),
@@ -965,6 +1118,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         tr("F or double click") to tr("Fullscreen"),
                         "N" to tr("Next episode"),
                         "P" to tr("Picture in picture"),
+                        ("W" to tr("Look up a word of the subtitles")).takeIf { words.isOn },
                         tr("Esc") to tr("Leave fullscreen, then the player"),
                         "?" to tr("Show or hide this list"),
                     ).forEach { (keys, action) ->
@@ -992,6 +1146,23 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
+        if (showsOthers) {
+            OtherExtensionsPanel(
+                state.elsewhere,
+                onPick = {
+                    showsOthers = false
+                    focus.requestFocus()
+                    playFrom(it)
+                },
+                onClose = {
+                    showsOthers = false
+                    viewModel.stopListing()
+                    focus.requestFocus()
+                },
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
         swipeLabel?.let { label ->
             Text(
                 label,
@@ -1014,15 +1185,22 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             )
         }
 
-        if (state.selectedLink == null || engine.isBuffering && engine.remote == null) {
+        continuing?.let {
+            val above = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice).size
+            ContinuingNotice(it, ::goBack, Modifier.align(Alignment.TopCenter).padding(top = (88 + 60 * above).dp))
+        }
+
+        if (waitsForVpn) VpnHoldCard(Modifier.align(Alignment.Center))
+        else if (!showsOthers && (state.selectedLink == null || engine.isBuffering && engine.remote == null)) {
             Column(Modifier.align(Alignment.Center).widthIn(max = 520.dp).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (state.error == null) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(
                     when {
                         state.error != null -> state.error!!
+                        state.selectedLink == null && state.elsewhere.isLooking -> tr("Looking in other extensions…")
                         state.selectedLink == null -> tr("Loading links ({0} found)", state.links.size)
-                        else -> tr("Buffering {0}", state.selectedLink?.label())
+                        else -> tr("Buffering {0}", state.selectedLink?.let(state::labelOf))
                     },
                     color = Color.White.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.bodyLarge,
@@ -1030,13 +1208,31 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 )
                 if (state.error != null) {
                     Spacer(Modifier.height(16.dp))
-                    PrimaryPill(tr("Retry"), Res.drawable.replay, false, viewModel::loadLinks)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PrimaryPill(tr("Retry"), Res.drawable.replay, false, viewModel::loadLinks)
+                        if (viewModel.canLookElsewhere && state.elsewhere.candidates.isEmpty()) {
+                            GhostPill(tr("Look in other extensions"), Res.drawable.search, ::lookElsewhere)
+                        }
+                    }
+                } else if (state.selectedLink == null && state.elsewhere.isLooking) {
+                    Spacer(Modifier.height(16.dp))
+                    GhostPill(tr("Stop"), Res.drawable.close) {
+                        focus.requestFocus()
+                        viewModel.stopLooking()
+                    }
                 } else if (state.selectedLink == null && state.isLoadingLinks) {
                     Spacer(Modifier.height(16.dp))
                     GhostPill(tr("Skip loading"), Res.drawable.skip_next) {
                         focus.requestFocus()
                         viewModel.skipLoading()
                     }
+                }
+                if (state.selectedLink == null && state.elsewhere.candidates.isNotEmpty() && (state.error != null || state.elsewhere.isLooking)) {
+                    Text(
+                        tr("It may be one of these, pick the right one:"), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
+                    )
+                    OtherMatches(state.elsewhere.candidates, ::playFrom)
                 }
             }
         }
@@ -1112,7 +1308,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     }
                     state.selectedLink?.let {
                         Text(
-                            it.label(), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                            state.labelOf(it), color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
                             modifier = Modifier.widthIn(max = 280.dp).background(Color.White.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
@@ -1175,7 +1371,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         // Dead ones can still be picked, some hosts refuse the check and play anyway
                                         val dead = state.health[link.url]?.status == LinkStatus.Dead && link != state.selectedLink
                                         Text(
-                                            link.label(), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null,
+                                            state.labelOf(link), fontWeight = if (link == state.selectedLink) FontWeight.Bold else null,
                                             color = if (dead) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f) else Color.Unspecified,
                                         )
                                     },
@@ -1185,17 +1381,30 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                     },
                                 )
                             }
+                            if (viewModel.canLookElsewhere) {
+                                OtherExtensionItems(
+                                    route.media.apiName.takeIf { state.continuingWith != null },
+                                    onLook = {
+                                        close()
+                                        lookElsewhere()
+                                    },
+                                    onBack = {
+                                        close()
+                                        goBack()
+                                    },
+                                )
+                            }
                         }
                         MenuButton(Res.drawable.subtitles, tr("Subtitles"), openMenus, focus) { close ->
                             DropdownMenuItem(text = {
-                                Text(if (engine.subtitleTrack < 0 && first.active == null) "✓ ${tr("Off")}" else tr("Off"))
+                                Text(if (engine.subtitleTrack < 0 && first.file == null) "✓ ${tr("Off")}" else tr("Off"))
                             }, onClick = {
                                 close()
                                 selectNativeSubtitle(-1)
                             })
                             engine.subtitleTracks.filter { it.id >= 0 }.forEach { track ->
                                 DropdownMenuItem(
-                                    text = { Text(if (track.id == engine.subtitleTrack && first.active == null) "✓ ${track.name}" else track.name) },
+                                    text = { Text(if (track.id == engine.subtitleTrack && first.file == null) "✓ ${track.name}" else track.name) },
                                     onClick = {
                                         close()
                                         selectNativeSubtitle(track.id)
@@ -1205,6 +1414,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             SubtitleFileItems(state.subtitles, first.active) { subtitle ->
                                 close()
                                 applySubtitle(first, subtitle)
+                            }
+                            val language = settings.subtitleLanguage.ifEmpty { SubtitleLanguage.ofApp() }
+                            TranslationItems(first, TranslationSource.offered(listOf(language, library.subtitlePreference(route.media.url)), ::hasSubtitle)) {
+                                close()
+                                translation.choose(first, it, translator(byUser = true))
                             }
                             DropdownMenuItem(text = { Text(tr("Search online…")) }, onClick = {
                                 close()
@@ -1217,7 +1431,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             if (engine.remote == null) {
                                 HorizontalDivider()
                                 SecondSubtitleItems(
-                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.active == null,
+                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.file == null,
                                     turnOff = {
                                         close()
                                         second.turnOff()
@@ -1235,6 +1449,15 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         searchingSubtitles = true
                                     },
                                     sync = { syncSubtitle(second, manual = true) },
+                                    offered = TranslationSource.offered(
+                                        listOf(settings.secondSubtitleLanguage, library.secondSubtitlePreference(route.media.url), language).filter { it != first.translation?.language },
+                                        ::hasSubtitle,
+                                    ),
+                                    translate = {
+                                        close()
+                                        second.isChosen = true
+                                        translation.choose(second, it, translator(byUser = true))
+                                    },
                                 )
                             }
                         }
@@ -1288,10 +1511,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                     )
                                     otherSources.forEach { link ->
                                         DropdownMenuItem(
-                                            text = { Text(link.label()) },
+                                            text = { Text(state.labelOf(link)) },
                                             onClick = {
                                                 close()
-                                                engine.addAudioSource(link.playbackUrl(), select = true)
+                                                engine.addAudioSource(link.playbackUrl(ahead = true), select = true)
                                             },
                                         )
                                     }
@@ -1325,6 +1548,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 }
             }
         }
+
+        if (asksStillWatching && hasNext) {
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
+        }
+        // Over the controls, which come up right where VLC draws the subtitles
+        if (engine.frame != null) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }
 
@@ -1335,7 +1565,7 @@ fun VideoFrame(frame: ImageBitmap, aspect: Float?) {
         frame,
         contentDescription = null,
         contentScale = if (aspect != null) ContentScale.FillBounds else ContentScale.Fit,
-        modifier = if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
+        modifier = if (aspect != null) Modifier.aspectRatio(aspect).sharpened(rememberSharpPicture(), frame) else Modifier.fillMaxSize(),
     )
 }
 
@@ -1377,7 +1607,7 @@ private fun ControlButton(icon: DrawableResource, description: String, onClick: 
 
 /** A round see-through button, like the back button over the video */
 @Composable
-private fun RoundControl(icon: DrawableResource, description: String, onClick: () -> Unit) {
+internal fun RoundControl(icon: DrawableResource, description: String, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.14f)).focusProperties { canFocus = false }.clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1389,7 +1619,7 @@ private fun RoundControl(icon: DrawableResource, description: String, onClick: (
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -1504,10 +1734,11 @@ private fun ExternalPlayerScreen(
 
     fun launch(link: ExtractorLink) {
         scope.launch {
+            VpnGuard.awaitAllowed(Use.Playback)
             val subtitle: File? = state.subtitles.firstOrNull { it.langTag?.startsWith("en") == true }
                 ?.let { viewModel.downloadSubtitle(it) }
             launched = if (ExternalPlayer.launch(link.playbackUrl(), playable.title, listOfNotNull(subtitle))) {
-                tr("Playing {0} in {1}", link.label(), ExternalPlayer.detect()?.let { File(it).nameWithoutExtension })
+                tr("Playing {0} in {1}", state.labelOf(link), ExternalPlayer.detect()?.let { File(it).nameWithoutExtension })
             } else {
                 tr("No external player found, install VLC or mpv, or set one in Settings")
             }
@@ -1522,7 +1753,8 @@ private fun ExternalPlayerScreen(
         val link = newLink ?: if (state.isLoadingLinks || state.selectedLink == null) null else viewModel.bestLink()
         if (link != null) {
             opening = true
-            viewModel.settled()
+            // Nobody knows if it plays there
+            viewModel.settled(proven = false)
             launch(link)
         }
     }
@@ -1534,6 +1766,7 @@ private fun ExternalPlayerScreen(
             if (hasNext) TextButton(onClick = playNext) { Text(tr("Next episode")) }
         }
         if (AppData.settings.value.player == PlayerKind.Internal) VlcMissing()
+        if (waitsForVpn()) VpnHoldCard()
         launched?.let { Text(it) }
         if (state.isLoadingLinks) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1551,7 +1784,7 @@ private fun ExternalPlayerScreen(
                 ) {
                     Icon(painterResource(Res.drawable.play), null)
                     Spacer(Modifier.width(12.dp))
-                    Text(link.label())
+                    Text(state.labelOf(link))
                 }
             }
         }

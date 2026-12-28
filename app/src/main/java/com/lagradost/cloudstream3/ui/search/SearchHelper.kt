@@ -5,6 +5,8 @@ import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.SuggestedCard
+import com.lagradost.cloudstream3.desktopsync.SuggestedHome
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_PLAY_FILE
 import com.lagradost.cloudstream3.ui.download.DownloadButtonSetup.handleDownloadClick
 import com.lagradost.cloudstream3.ui.download.DownloadClickEvent
@@ -56,6 +58,8 @@ object SearchHelper {
             }
 
             SEARCH_ACTION_SHOW_METADATA -> {
+                // No extension has a description of it yet
+                if (card is SuggestedCard) return SuggestedHome.searchAll(card.title)
                 (activity as? MainActivity?)?.apply {
                     loadPopup(callback.card)
                 } ?: kotlin.run {

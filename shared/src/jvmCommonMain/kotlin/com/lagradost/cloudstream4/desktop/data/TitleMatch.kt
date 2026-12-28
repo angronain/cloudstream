@@ -14,6 +14,8 @@ data class TitleCandidate(
     val countries: List<String> = emptyList(),
     /** How many people rated it on TMDB, tells how well known it is */
     val votes: Int = 0,
+    /** The language it was made in, as TMDB says it */
+    val language: String? = null,
 )
 
 /** Tells titles of the same or a similar name apart by year and country */
@@ -60,7 +62,7 @@ object TitleMatch {
         .replace(marks, "").replace(quotes, "").replace("&", " and ").replace(notWord, " ").trim().replace(article, "")
 
     /** Without spaces, so "S.H.I.E.L.D." is the same as "SHIELD" */
-    internal fun key(name: String): String = words(name).replace(" ", "")
+    fun key(name: String): String = words(name).replace(" ", "")
 
     fun sameName(a: String, b: String): Boolean = key(a).let { it.isNotEmpty() && it == key(b) }
 

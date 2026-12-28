@@ -245,6 +245,8 @@ object PluginManager {
             converterVersion = if (converted) DexConverter.VERSION else 0,
         )
         AppData.putPlugin(installed)
+        // What went wrong with the old version may be fixed
+        ExtensionHealth.shared.forget(installed.filePath)
         load(installed).getOrThrow()
         installed
     }
@@ -252,6 +254,7 @@ object PluginManager {
     suspend fun uninstall(plugin: InstalledPlugin) {
         unload(plugin.filePath)
         AppData.removePlugin(plugin.filePath)
+        ExtensionHealth.shared.forget(plugin.filePath)
         withContext(Dispatchers.IO) { File(plugin.filePath).delete() }
     }
 

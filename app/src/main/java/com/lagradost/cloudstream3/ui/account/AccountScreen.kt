@@ -64,6 +64,8 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.AccountLock
+import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.ui.settings.SettingsFragmentScreen.launchSafe
 import com.lagradost.cloudstream3.utils.DataStoreHelper
@@ -84,6 +86,7 @@ import com.lagradost.cloudstream4.compose.rounded
 import com.lagradost.cloudstream4.compose.whiteOutline
 import com.lagradost.cloudstream4.state.SearchableData
 import com.lagradost.cloudstream4.state.sortByInt
+import com.lagradost.cloudstream4.sync.SyncPin
 import com.lagradost.cloudstream4.theme.CloudStreamPreviewTheme
 import com.mihon.material.padding
 import com.mihon.presentation.settings.widget.SwitchPreferenceWidget
@@ -135,6 +138,27 @@ object AccountScreen {
                 account = state.editAccount,
                 onAction = onAction
             )
+        }
+
+        /** From an account with an age limit this takes the PIN of someone without one, see AccountProfiles */
+        val doAction = onAction
+        var waiting by remember { mutableStateOf<Pair<List<SyncPin>, AccountAction>?>(null) }
+        var allowed by remember { mutableStateOf(emptyList<SyncPin>()) }
+        val onAction: (AccountAction) -> Unit = { action ->
+            val openers = when (action) {
+                is AccountAction.SetEditMode -> if (action.canEditAccount) AccountProfiles.toEdit(null) else emptyList()
+                AccountAction.NewAccount -> AccountProfiles.toEdit(null)
+                is AccountAction.EditAccount -> action.account?.let { AccountProfiles.toEdit(it.keyIndex) }.orEmpty()
+                else -> emptyList()
+            }
+            if (openers.isEmpty() || allowed.containsAll(openers)) doAction(action) else waiting = openers to action
+        }
+        waiting?.let { (openers, action) ->
+            ProfilePinDialog(openers, (action as? AccountAction.EditAccount)?.account?.keyIndex, { waiting = null }) {
+                allowed = allowed + openers
+                waiting = null
+                doAction(action)
+            }
         }
 
         Scaffold { contentPadding ->
@@ -789,7 +813,7 @@ object AccountScreen {
                     }
                 )
 
-                if (account.lockPin != null) {
+                if (AccountProfiles.hasLock(account)) {
                     Box(
                         contentAlignment = Alignment.TopEnd, modifier = Modifier
                             .fillMaxSize()
@@ -846,24 +870,35 @@ object AccountScreen {
         account: Account,
         onAction: (AccountAction) -> Unit
     ) {
-        var waitForLock by remember { mutableStateOf(false) }
-        if (waitForLock && account.lockPin != null) {
-            EnterPinDialog(
-                expected = account.lockPin,
+        var waitForLock by remember { mutableStateOf<AccountLock>(AccountLock.None) }
+        when (val lock = waitForLock) {
+            is AccountLock.Own -> EnterPinDialog(
+                expected = lock.pin,
                 onDismissRequest = {
-                    waitForLock = false
+                    waitForLock = AccountLock.None
                 }, onCorrect = {
                     onAction(AccountAction.LoginWithAccount(account.keyIndex))
                 })
+
+            is AccountLock.Profile -> ProfilePinDialog(
+                openers = lock.openers,
+                account = account.keyIndex,
+                onDismissRequest = {
+                    waitForLock = AccountLock.None
+                }, onCorrect = {
+                    waitForLock = AccountLock.None
+                    onAction(AccountAction.LoginWithAccount(account.keyIndex))
+                })
+
+            AccountLock.None -> {}
         }
 
         AccountImage(selected = selected, edit = edit, account = account, onClick = {
             if (edit) {
                 onAction(AccountAction.EditAccount(account))
-            } else if (account.lockPin != null) {
-                waitForLock = true
             } else {
-                onAction(AccountAction.LoginWithAccount(account.keyIndex))
+                val lock = AccountProfiles.lockOf(account)
+                if (lock == AccountLock.None) onAction(AccountAction.LoginWithAccount(account.keyIndex)) else waitForLock = lock
             }
         }, onLongClick = {
             /** Long click -> edit without having to press the edit button for better UX */

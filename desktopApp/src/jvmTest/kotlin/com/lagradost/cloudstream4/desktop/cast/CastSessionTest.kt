@@ -24,7 +24,7 @@ class CastSessionTest {
     private fun session(heartbeatMs: Long) = CastSession(tv.address, heartbeatMs, reconnectDelaysMs = listOf(50, 100, 200))
 
     // A busy computer can be late with an answer, that is no silent device
-    private var session = session(heartbeatMs = 500)
+    private var session = session(heartbeatMs = 5_000)
     private val media = CastLoad("http://10.0.0.2/x/y.mp4", "video/mp4", "Title", "Show", "http://10.0.0.2/x/p.jpg", startMs = 90_000)
 
     @AfterTest
@@ -81,7 +81,6 @@ class CastSessionTest {
         session.setVolume(20)
         until { tv.level == 0.2 && !tv.muted }
 
-        until { tv.pings >= 3 }
         session.stop()
         assertNull(tv.app)
         assertNull(session.status.value.end)
@@ -194,6 +193,13 @@ class CastSessionTest {
         tv.app = "another"
         tv.drop()
         assertEquals(CastEnd.Elsewhere, status { it.end != null }.end)
+    }
+
+    @Test
+    fun keepsAskingIfTheDeviceIsThere() = runBlocking {
+        session = session(heartbeatMs = 500)
+        session.connect()
+        until { tv.pings >= 3 }
     }
 
     @Test

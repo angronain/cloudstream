@@ -14,6 +14,8 @@ class HlsSource(
     val durationMs: Long?,
     /** Holds the start of the file for streams cut out of an MP4, whose segments do not play without it */
     val initUrl: String?,
+    /** If the segments are parts of one file, which only the usual way of loading them knows what to do with */
+    val hasByteRanges: Boolean = false,
 ) {
     companion object {
         private val map = Regex("""#EXT-X-MAP:.*?URI="([^"]+)"""")
@@ -37,6 +39,7 @@ class HlsSource(
                 url,
                 durationMs = HlsPlaylist.durationMs(playlist) ?: (seconds * 1000).toLong().takeIf { it > 0 },
                 initUrl = map.find(playlist)?.let { url.toHttpUrlOrNull()?.resolve(it.groupValues[1])?.toString() },
+                hasByteRanges = "#EXT-X-BYTERANGE" in playlist,
             )
         }
 

@@ -35,6 +35,8 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
+import com.lagradost.cloudstream4.desktop.player.translate.SharedEngine
+import com.lagradost.cloudstream4.desktop.sync.Away
 import com.lagradost.cloudstream4.desktop.ui.App
 import com.lagradost.cloudstream4.desktop.update.Updater
 import com.lagradost.cloudstream4.desktop.web.WebPages
@@ -43,6 +45,7 @@ import com.lagradost.cloudstream4.desktop.ui.LocalMainWindow
 import com.lagradost.cloudstream4.desktop.ui.LocalWindowState
 import com.lagradost.cloudstream4.desktop.ui.Navigator
 import com.lagradost.cloudstream4.desktop.ui.Route
+import com.lagradost.cloudstream4.desktop.ui.quickSearchKey
 import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
 import com.lagradost.cloudstream4.generated.resources.default_icon
@@ -67,7 +70,9 @@ fun main() {
         ActivePlayback.saveNow()
         AppData.finishAccountWrites()
         JsonFileStore.flushAll()
+        Away.finish()
         WebPages.shutdown()
+        SharedEngine.ofApp.stop()
         Updater.installOnExitIfReady()
     })
 
@@ -94,6 +99,7 @@ fun main() {
             icon = painterResource(Res.drawable.default_icon),
             state = windowState,
             onPreviewKeyEvent = { event ->
+                navigator.quickSearchKey(event)?.let { return@Window it }
                 // Escape/Alt+Left/Cmd+[ go back everywhere except the player, which handles its own keys
                 val isBack = event.type == KeyEventType.KeyDown && (
                     event.key == Key.Escape ||
