@@ -140,6 +140,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.volume_mute
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
 import com.lagradost.cloudstream4.desktop.failover.OtherMatch
 import com.lagradost.cloudstream4.desktop.failover.WantedTitle
+import com.lagradost.cloudstream4.desktop.failover.endedEarly
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
@@ -468,9 +469,20 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
         isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
     )
+    // Where the last link that ended too early did
+    var cutOffAt by remember(route) { mutableStateOf<Long?>(null) }
     LaunchedEffect(engine.hasFinished) {
         if (engine.hasFinished && previews?.cutOff(engine.timeMs, isRunning = true, hasFinished = true) == true) {
             reopen()
+            return@LaunchedEffect
+        }
+        // To VLC a host that stops sending is the end of the video. The next link goes on from there
+        val isStream = engine.remote == null && playing?.url?.startsWith("file:") == false && route.media.type != TvType.Live
+        if (engine.hasFinished && settings.otherExtensions && isStream && isReal() && endedEarly(engine.timeMs, engine.lengthMs, cutOffAt)) {
+            cutOffAt = engine.timeMs
+            AppLog.log("Player: the video ended at ${engine.timeMs / 1000}s of ${engine.lengthMs / 1000}s")
+            saveProgress()
+            fallBack()
             return@LaunchedEffect
         }
         // The end of a placeholder is not the end of the episode

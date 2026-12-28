@@ -263,6 +263,19 @@ class PlayerFailoverTest {
     }
 
     @Test
+    fun aVideoThatIsCutOff() {
+        val hour = 60 * 60_000L
+        assertTrue(endedEarly(hour / 3, hour))
+        assertFalse(endedEarly(hour - 5 * 60_000, hour))
+        assertFalse(endedEarly(20_000, 100_000))
+        // Another link ends there too
+        assertFalse(endedEarly(hour / 3, hour, lastCutMs = hour / 3 + 5_000))
+        assertTrue(endedEarly(hour / 2, hour, lastCutMs = hour / 3))
+        // Streams of unknown length
+        assertFalse(endedEarly(hour, 0))
+    }
+
+    @Test
     fun theNextEpisodeGoesOnThere() {
         val site = ownSite()
         val show = MediaEntry("Dark", "own/show-${dir.name}", site.name, type = TvType.TvSeries, year = 2017)
