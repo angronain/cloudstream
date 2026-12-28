@@ -103,6 +103,8 @@ internal object Together {
     /** This version of the film is probably this much later than the host's, see [com.lagradost.cloudstream4.together.ShiftFinder] */
     var suggestedShiftMs by mutableStateOf<Long?>(null)
 
+    /** Keeps a test on this computer */
+    internal var testPort: Int? = null
     private var watching: Job? = null
     private var notices = 0
 
@@ -126,7 +128,7 @@ internal object Together {
     }
 
     /** Opens a room, for [title] if there is one yet */
-    fun host(title: RoomTitle? = null) = open { RoomSession.host(name, client, relay).also { session -> title?.let { (session.room as HostRoom).choose(it) } } }
+    fun host(title: RoomTitle? = null) = open { RoomSession.host(name, client, relay, testPort != null, testPort).also { session -> title?.let { (session.room as HostRoom).choose(it) } } }
 
     /** Opens a room for [title], or takes it as the first one of the room that waits for one */
     fun start(title: RoomTitle?) {
@@ -134,7 +136,7 @@ internal object Together {
         if (room == null) host(title) else if (room is HostRoom && title != null) room.choose(title)
     }
 
-    fun join(invite: Invite) = open { RoomSession.join(name, client, invite) }
+    fun join(invite: Invite) = open { RoomSession.join(name, client, invite, testPort != null, testPort) }
 
     private fun open(create: () -> RoomSession) {
         if (isBusy) return
