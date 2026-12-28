@@ -359,6 +359,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         val next = viewModel.state.value.run { selectedLink?.let(::labelOf) }
         // Nothing replaces it yet, a placeholder or a stalled stream would go on under the loading text
         if (next == null) engine.stop()
+        // The text in the middle says so, and where it goes on after that
+        if (next == null && viewModel.state.value.elsewhere.isLooking) return
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
         scope.launch {
             delay(6_000)
