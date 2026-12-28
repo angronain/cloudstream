@@ -46,7 +46,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -73,6 +72,7 @@ import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
 import com.lagradost.cloudstream4.desktop.player.NightMode
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
+import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
 import com.lagradost.cloudstream4.desktop.update.UpdateState
@@ -163,17 +163,7 @@ fun SettingsScreen() {
                 FilterChip(settings.player == PlayerKind.External, { AppData.updateSettings { it.copy(player = PlayerKind.External) } },
                     label = { Text(tr("External player")) })
             }
-            // Looked up off the UI thread, null until known
-            val vlcInstalled by produceState<Boolean?>(null) { value = withContext(Dispatchers.IO) { Vlc.isInstalled.also { Vlc.problem } } }
-            vlcInstalled?.let { installed ->
-                Text(
-                    if (installed) tr("VLC found, the built-in player is available.")
-                    else Vlc.problem ?: tr("VLC was not found. Install VLC to use the built-in player."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (installed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                )
-            }
-            if (vlcInstalled == false && Vlc.problem == null) TextButton(onClick = { openInBrowser("https://www.videolan.org/vlc/") }) { Text(tr("Download VLC")) }
+            VlcStatus()
             OutlinedTextField(
                 value = settings.externalPlayer,
                 onValueChange = { value -> AppData.updateSettings { it.copy(externalPlayer = value) } },
@@ -234,6 +224,11 @@ fun SettingsScreen() {
                 tr("Loud scenes are quieter and voices easier to hear. It can also be changed in the player's Audio menu, and does nothing while casting."),
                 settings.nightMode,
             ) { on -> AppData.updateSettings { it.copy(nightMode = on) } }
+            if (VideoDecoding.canUseChip) SwitchRow(
+                tr("Decode video on the graphics chip"),
+                tr("Uses much less power and keeps 4K smooth. Turn it off if the picture has errors, it counts from the next video on."),
+                settings.hardwareDecoding,
+            ) { on -> AppData.updateSettings { it.copy(hardwareDecoding = on) } }
             Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 2160, 1080, 720, 480).forEach { quality ->

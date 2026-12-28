@@ -200,6 +200,8 @@ data class Settings(
     val playerRate: Float = 1f,
     /** Loud scenes quieter and voices easier to hear */
     val nightMode: Boolean = false,
+    /** Decodes on the video chip of a Mac, see VideoDecoding. Other systems let VLC pick. */
+    val hardwareDecoding: Boolean = true,
     /** Subtitle text size in percent */
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */

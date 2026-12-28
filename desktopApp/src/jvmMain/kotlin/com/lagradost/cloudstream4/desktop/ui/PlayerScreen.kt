@@ -69,7 +69,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -211,10 +210,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (inPip) navigator.replacePip(next) else navigator.replace(next)
     }
 
-    // Starting VLC takes a moment the first time, do it off the UI thread
-    val vlcAvailable by produceState(if (Vlc.isStarted) Vlc.isAvailable else null) {
-        if (value == null) value = withContext(Dispatchers.IO) { Vlc.isAvailable.also { Vlc.problem } }
-    }
+    val vlcAvailable = rememberVlcAvailable(settings.player)
     if (settings.player == PlayerKind.Internal && vlcAvailable == null) {
         Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
@@ -222,6 +218,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 RoundControl(Res.drawable.arrow_back, tr("Back")) { navigator.back() }
             }
         }
+        return
+    }
+
+    if (settings.player == PlayerKind.Internal && vlcAvailable == false && !inPip && rememberVlcSettingUp()) {
+        VlcSetupScreen(playable.title) { navigator.back() }
         return
     }
 
@@ -1532,13 +1533,7 @@ private fun ExternalPlayerScreen(
             Text(playable.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             if (hasNext) TextButton(onClick = playNext) { Text(tr("Next episode")) }
         }
-        if (!Vlc.isAvailable && AppData.settings.value.player == PlayerKind.Internal) {
-            Text(
-                Vlc.problem ?: tr("The built-in player needs VLC installed. Install it from videolan.org to play inside CloudStream."),
-                color = MaterialTheme.colorScheme.error,
-            )
-            if (Vlc.problem == null) TextButton(onClick = { openInBrowser("https://www.videolan.org/vlc/") }) { Text(tr("Download VLC")) }
-        }
+        if (AppData.settings.value.player == PlayerKind.Internal) VlcMissing()
         launched?.let { Text(it) }
         if (state.isLoadingLinks) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
