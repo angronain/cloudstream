@@ -138,6 +138,8 @@ compose.desktop {
             "--enable-native-access=ALL-UNNAMED",
             // Converting a large Android extension takes up to 2 GB on its own, on top of the app
             "-Xmx4G",
+            // Gives what that took back to the system a few minutes later, Java would keep it until the app quits
+            "-XX:G1PeriodicGCInterval=120000",
             *extensionJvmArgs,
             // The macOS default library path includes /Network/Library/Java/Extensions, and looking there for JNA's
             // library makes macOS ask for network volume access on every launch. $APPDIR is set by the launcher.
