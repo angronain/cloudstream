@@ -52,6 +52,9 @@ sealed interface Route {
 
     /** The same for one year, as a picture to keep */
     data class Recap(val year: Int) : Route
+
+    /** The words the profile saved while watching */
+    data object Words : Route
 }
 
 class Navigator {
@@ -64,6 +67,8 @@ class Navigator {
     fun select(tab: Tab) {
         this.tab = tab
         trailer = null
+        quickSearch = false
+        settingTarget = null
         stack.clear()
     }
 
@@ -78,6 +83,12 @@ class Navigator {
         pendingSearch = query
         select(Tab.Search)
     }
+
+    /** The search over whatever is on screen is open, see [openQuickSearch] */
+    var quickSearch by mutableStateOf(false)
+
+    /** What Settings scroll to when they open, null for nothing */
+    var settingTarget by mutableStateOf<SettingTarget?>(null)
 
     /** Playback shown in the floating picture-in-picture window while the user browses */
     var pip by mutableStateOf<Route.Player?>(null)
@@ -94,6 +105,7 @@ class Navigator {
 
     fun push(route: Route) {
         trailer = null
+        quickSearch = false
         // Playing something else replaces the picture-in-picture playback
         if (route is Route.Player) pip = null
         stack.add(route)
@@ -156,6 +168,10 @@ class Navigator {
     fun back(): Boolean {
         if (pinRequest != null) {
             pinRequest = null
+            return true
+        }
+        if (quickSearch) {
+            quickSearch = false
             return true
         }
         profilePage?.let {

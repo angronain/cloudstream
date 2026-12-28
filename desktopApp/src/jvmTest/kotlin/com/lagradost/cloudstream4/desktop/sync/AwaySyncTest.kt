@@ -442,7 +442,7 @@ class AwaySyncTest {
     fun aLimitedProfileOnlyGetsItsOwn() {
         val one = Computer("One")
         val child = one.store.profiles.create(Profile("", "Child", maxAge = 7))
-        runBlocking { one.store.profiles.setPin(Profile.MAIN, "4711") }
+        runBlocking { one.store.profiles.setPin(Profile.MAIN, PIN) }
         one.library.traktAccount = TraktAccount("SECRET-TOKEN", "SECRET-REFRESH", Long.MAX_VALUE, "someone")
         one.set("https://test/adult", WatchList.Watching)
         one.library(child.id).setWatchList(media("https://test/child"), WatchList.Watching)
@@ -465,7 +465,7 @@ class AwaySyncTest {
         val root = StorageRoot.read(one.away.code())!!
         val full = storage.synced().mapNotNull { (name, bytes) -> root.computers.open(name, bytes) }.single().body.toString(Charsets.UTF_8)
         val pin = assertNotNull(one.store.profiles.list.value.first { it.id == Profile.MAIN }.pin)
-        listOf("SECRET", "someone", "4711", pin, storage.password).forEach { assertTrue(it !in full, it) }
+        listOf("SECRET", "someone", PIN, pin, storage.password).forEach { assertTrue(it !in full, it) }
         storage.synced().forEach { (name, bytes) ->
             val text = bytes.toString(Charsets.ISO_8859_1)
             assertTrue("test/" !in text && "Child" !in text && "One" !in text && StorageKey.isName(name))
@@ -648,5 +648,10 @@ class AwaySyncTest {
         println("AwaySync: 5000 positions and 1000 bookmarks through three devices in $took ms, files of ${storage.synced().values.map { it.size }.sorted()} bytes")
         assertEquals(5_000, two.library.positions.value.size)
         assertEquals(1_000, phone.store.bookmarks.size)
+    }
+
+    private companion object {
+        /** Long, so no hash or time of day has it in it by chance */
+        const val PIN = "99887766"
     }
 }

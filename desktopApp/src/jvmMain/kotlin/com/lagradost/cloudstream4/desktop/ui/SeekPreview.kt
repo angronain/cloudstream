@@ -122,7 +122,7 @@ internal fun SeekPreviewPicture(preview: SeekPreview, aspect: Float?, centerX: F
 
 @Composable
 internal fun SeekPreviewSetting(mode: SeekPreviewMode) {
-    Text(tr("Preview pictures on the seek bar"), style = MaterialTheme.typography.bodyMedium)
+    SettingText(tr("Preview pictures on the seek bar"), style = MaterialTheme.typography.bodyMedium)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SeekPreviewMode.entries.forEach { choice ->
             FilterChip(mode == choice, { AppData.updateSettings { it.copy(seekPreviews = choice) } }, label = {

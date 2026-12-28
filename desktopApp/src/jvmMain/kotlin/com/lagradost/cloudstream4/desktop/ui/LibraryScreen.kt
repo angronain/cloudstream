@@ -57,6 +57,7 @@ fun LibraryScreen() {
     val ratings by AppData.ratings.collectAsState()
     // Still the one that is open when coming back from a list
     var tab by rememberSaveable { mutableStateOf(LibraryTab.Bookmarks) }
+    val hasWords = AppData.savedWords.collectAsState().value.isNotEmpty()
     // Null shows every list
     var list by remember { mutableStateOf<WatchList?>(null) }
     var sort by remember { mutableStateOf(BookmarkSort.Added) }
@@ -75,6 +76,7 @@ fun LibraryScreen() {
             }
             if (tab == LibraryTab.History) {
                 Spacer(Modifier.weight(1f))
+                if (hasWords) TextButton(onClick = { navigator.push(Route.Words) }) { Text(tr("Words")) }
                 TextButton(onClick = { navigator.push(Route.Statistics) }) { Text(tr("Statistics")) }
             }
             if (tab == LibraryTab.Lists) {
@@ -83,6 +85,7 @@ fun LibraryScreen() {
             }
             if (tab == LibraryTab.Bookmarks) {
                 Spacer(Modifier.weight(1f))
+                if (hasWords) TextButton(onClick = { navigator.push(Route.Words) }) { Text(tr("Words")) }
                 Box {
                     var sortMenu by remember { mutableStateOf(false) }
                     TextButton(onClick = { sortMenu = true }) { Text(tr("Sort: {0}", sort.title)) }

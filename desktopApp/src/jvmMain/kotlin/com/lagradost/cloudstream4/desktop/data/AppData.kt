@@ -6,6 +6,7 @@ import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWord
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
 import com.lagradost.cloudstream4.theme.CloudStreamThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -243,6 +244,8 @@ data class Settings(
     val secondSubtitleLanguage: String = "",
     /** Translates subtitles on this computer when there are none in the wanted language */
     val translateSubtitles: Boolean = false,
+    /** A click on a word of a subtitle shows what it means, once a dictionary was downloaded */
+    val wordLookup: Boolean = true,
     /** Lines up subtitles from another release with the video's speech */
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
@@ -287,6 +290,7 @@ data class ProfileSettings(
     val subtitleLanguage: String = "",
     val secondSubtitleLanguage: String = "",
     val translateSubtitles: Boolean = false,
+    val wordLookup: Boolean = true,
     val autoSkipIntros: Boolean = false,
     val newEpisodeChecks: Boolean = true,
     val episodeAlerts: Boolean = true,
@@ -299,7 +303,7 @@ data class ProfileSettings(
 )
 
 fun Settings.ofProfile() = ProfileSettings(
-    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, translateSubtitles, autoSkipIntros,
+    homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, translateSubtitles, wordLookup, autoSkipIntros,
     newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress,
 )
 
@@ -310,6 +314,7 @@ fun Settings.with(own: ProfileSettings) = copy(
     secondSubtitleLanguage = own.secondSubtitleLanguage, translateSubtitles = own.translateSubtitles, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
     episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations, yearlyRecap = own.yearlyRecap,
     discordPresence = own.discordPresence, traktScrobble = own.traktScrobble, aniListProgress = own.aniListProgress,
+    wordLookup = own.wordLookup,
 )
 
 /** Episodes of a show at the last check, and how many appeared since the user last watched it */
@@ -338,6 +343,7 @@ data class SyncSnapshot(
     val changes: Map<String, Long> = emptyMap(),
     val watchLog: WatchLog = WatchLog(),
     val ownLists: OwnLists = OwnLists(),
+    val savedWords: Map<String, SavedWord> = emptyMap(),
 )
 
 /**
@@ -379,6 +385,8 @@ object AppData {
     val dismissedRecommendations: StateFlow<Set<String>> = ofActive { it.dismissedRecommendations }
     /** What was watched when, for the statistics */
     val watchLog: StateFlow<WatchLog> = ofActive { it.watchLog }
+    /** Words to remember, by [SavedWord.key] */
+    val savedWords: StateFlow<Map<String, SavedWord>> = ofActive { it.savedWords }
 
     fun updateSettings(transform: (Settings) -> Settings) = library.updateSettings(transform)
 

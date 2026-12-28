@@ -79,6 +79,8 @@ data class ExtensionsState(
     val isAddingRepository: Boolean = false,
     val isUpdating: Boolean = false,
     val showSettings: Boolean = false,
+    /** What [openRepository] opens filtered by */
+    val filter: String = "",
 )
 
 class ExtensionsViewModel(private val scope: CoroutineScope, private val notify: (String) -> Unit) {
@@ -106,8 +108,8 @@ class ExtensionsViewModel(private val scope: CoroutineScope, private val notify:
 
     fun showSettings(show: Boolean) = _state.update { it.copy(showSettings = show) }
 
-    fun open(repo: RepositoryEntry?) {
-        _state.update { it.copy(openRepository = repo) }
+    fun open(repo: RepositoryEntry?, filter: String = "") {
+        _state.update { it.copy(openRepository = repo, filter = filter, showSettings = false) }
         if (repo != null && _state.value.repositoryPlugins[repo.url]?.error == null &&
             _state.value.repositoryPlugins[repo.url]?.plugins.isNullOrEmpty()
         ) refresh(repo)
@@ -278,7 +280,7 @@ private fun RepositoryList(viewModel: ExtensionsViewModel, state: ExtensionsStat
 private fun RepositoryDetails(viewModel: ExtensionsViewModel, state: ExtensionsState, repo: RepositoryEntry) {
     val plugins by AppData.plugins.collectAsState()
     val data = state.repositoryPlugins[repo.url] ?: RepositoryPlugins()
-    var query by remember { mutableStateOf("") }
+    var query by remember(state.filter) { mutableStateOf(state.filter) }
     var language by remember { mutableStateOf<String?>(null) }
     val languages = remember(data.plugins) { data.plugins.mapNotNull { it.language }.distinct().sorted() }
     val health by ExtensionHealth.shared.records.collectAsState()

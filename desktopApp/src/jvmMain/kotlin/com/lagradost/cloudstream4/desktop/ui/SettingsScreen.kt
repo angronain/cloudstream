@@ -41,7 +41,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+// Every text here can be scrolled to and marked by the quick search
+import com.lagradost.cloudstream4.desktop.ui.SettingText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
@@ -75,6 +76,7 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordSettings
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
@@ -299,6 +301,8 @@ fun SettingsScreen() {
                 )
             }
         }
+
+        Section(tr("Words")) { WordSettings() }
 
         Section(tr("Downloads")) {
             OutlinedTextField(
