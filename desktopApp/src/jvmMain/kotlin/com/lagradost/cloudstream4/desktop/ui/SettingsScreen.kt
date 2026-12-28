@@ -46,7 +46,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -163,17 +162,7 @@ fun SettingsScreen() {
                 FilterChip(settings.player == PlayerKind.External, { AppData.updateSettings { it.copy(player = PlayerKind.External) } },
                     label = { Text(tr("External player")) })
             }
-            // Looked up off the UI thread, null until known
-            val vlcInstalled by produceState<Boolean?>(null) { value = withContext(Dispatchers.IO) { Vlc.isInstalled.also { Vlc.problem } } }
-            vlcInstalled?.let { installed ->
-                Text(
-                    if (installed) tr("VLC found, the built-in player is available.")
-                    else Vlc.problem ?: tr("VLC was not found. Install VLC to use the built-in player."),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (installed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                )
-            }
-            if (vlcInstalled == false && Vlc.problem == null) TextButton(onClick = { openInBrowser("https://www.videolan.org/vlc/") }) { Text(tr("Download VLC")) }
+            VlcStatus()
             OutlinedTextField(
                 value = settings.externalPlayer,
                 onValueChange = { value -> AppData.updateSettings { it.copy(externalPlayer = value) } },

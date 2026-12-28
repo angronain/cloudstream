@@ -155,6 +155,7 @@ fun App(navigator: Navigator) {
                 if (loadingPlugins) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 }
+                VlcSetupBanner(Modifier.align(Alignment.BottomStart))
             }
             // The player takes over the whole window, or plays in its own window in picture-in-picture.
             // It stays at this one call site so moving between the two keeps the same playback going.
