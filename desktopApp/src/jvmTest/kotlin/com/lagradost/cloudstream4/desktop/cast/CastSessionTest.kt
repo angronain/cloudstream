@@ -21,7 +21,10 @@ import kotlin.test.assertTrue
 
 class CastSessionTest {
     private val tv = FakeReceiver()
-    private val session = CastSession(tv.address, heartbeatMs = 100, reconnectDelaysMs = listOf(50, 100, 200))
+    private fun session(heartbeatMs: Long) = CastSession(tv.address, heartbeatMs, reconnectDelaysMs = listOf(50, 100, 200))
+
+    // A busy computer can be late with an answer, that is no silent device
+    private var session = session(heartbeatMs = 500)
     private val media = CastLoad("http://10.0.0.2/x/y.mp4", "video/mp4", "Title", "Show", "http://10.0.0.2/x/p.jpg", startMs = 90_000)
 
     @AfterTest
@@ -38,7 +41,8 @@ class CastSessionTest {
         session.connect()
         assertEquals("CC1AD845", tv.last("LAUNCH")!!.path("appId").asText())
         // One connection to the device, then one to the app
-        assertEquals(listOf("receiver-0", "web-${tv.app}"), tv.received.filter { it.second.path("type").asText() == "CONNECT" }.map { it.first.destination }.also { until { it.size == 2 } })
+        until { tv.count("CONNECT") == 2 }
+        assertEquals(listOf("receiver-0", "web-${tv.app}"), tv.received.filter { it.second.path("type").asText() == "CONNECT" }.map { it.first.destination })
         assertEquals(40, status { it.volume > 0 }.volume)
         assertTrue(session.localAddress!!.isLoopbackAddress)
 
@@ -194,6 +198,7 @@ class CastSessionTest {
 
     @Test
     fun noticesASilentDevice() = runBlocking {
+        session = session(heartbeatMs = 100)
         session.connect()
         session.load(media)
         tv.answersPings = false
