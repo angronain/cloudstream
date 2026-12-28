@@ -83,8 +83,8 @@ data class TmdbPersonDetails(
 
 /** The TMDB api, with the key the Android app uses */
 object Tmdb {
-    private const val API_KEY = "e6333b32409e02a4a6eba6fb7ff866bb"
-    private const val HOST = "https://api.themoviedb.org/3"
+    internal const val API_KEY = "e6333b32409e02a4a6eba6fb7ff866bb"
+    internal const val HOST = "https://api.themoviedb.org/3"
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class Result(
@@ -114,7 +114,7 @@ object Tmdb {
     @JsonIgnoreProperties(ignoreUnknown = true)
     private data class Page(val results: List<Result> = emptyList())
 
-    private val language: String
+    internal val language: String
         get() = when (I18n.current) {
             "fr" -> "fr-FR"
             "zh" -> "zh-CN"

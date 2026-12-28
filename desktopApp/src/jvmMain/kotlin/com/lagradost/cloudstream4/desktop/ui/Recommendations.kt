@@ -1,163 +1,238 @@
 package com.lagradost.cloudstream4.desktop.ui
 
 import com.fasterxml.jackson.module.kotlin.readValue
-import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
+import com.lagradost.cloudstream4.desktop.data.CatalogMemory
 import com.lagradost.cloudstream4.desktop.data.I18n
-import com.lagradost.cloudstream4.desktop.data.Tmdb
+import com.lagradost.cloudstream4.desktop.data.KnownLibrary
+import com.lagradost.cloudstream4.desktop.data.Profile
+import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.Recommendation
+import com.lagradost.cloudstream4.desktop.data.RecommendationEngine
+import com.lagradost.cloudstream4.desktop.data.RecommendationRow
+import com.lagradost.cloudstream4.desktop.data.RecommendationRules
+import com.lagradost.cloudstream4.desktop.data.TasteLibrary
+import com.lagradost.cloudstream4.desktop.data.TmdbCatalog
 import com.lagradost.cloudstream4.desktop.data.TmdbTitle
+import com.lagradost.cloudstream4.desktop.data.WatchHabits
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.LocalDate
 
-/** A title to suggest, [because] is the title the user liked that it is most like */
-data class Recommendation(val title: TmdbTitle, val score: Double, val because: String)
+/** What Home shows for the profile [profileId]. Home compares it with the active one, so a list is never shown to someone else */
+data class RecommendationFeed(
+    val profileId: String,
+    val items: List<Recommendation> = emptyList(),
+    val rows: List<RecommendationRow> = emptyList(),
+)
+
+/** The saved list of one profile. Older files only have [items], without genres */
+data class RecommendationCache(
+    val version: Int = 0,
+    /** Hash of the library and preferences it was made from */
+    val made: Int = 0,
+    val language: String = "",
+    /** The day it was made, as days since 1970 */
+    val day: Long = 0,
+    val items: List<Recommendation> = emptyList(),
+    val rows: List<RecommendationRow> = emptyList(),
+    val memory: CatalogMemory = CatalogMemory(),
+    /** Requests the last list took, to keep an eye on them */
+    val calls: Int = 0,
+) {
+    fun isDue(made: Int, language: String, day: Long): Boolean = version != VERSION || made != this.made || language != this.language || day != this.day
+
+    /** What of it can be shown to [profile] now: its preferences or library can have changed since */
+    fun feed(profile: Profile, library: TasteLibrary): RecommendationFeed {
+        val strict = profile.maxAge != null || profile.hiddenGenres.isNotEmpty()
+        if (version != VERSION && strict) return RecommendationFeed(profile.id)
+        val known = KnownLibrary(library)
+        fun fits(item: Recommendation) = RecommendationRules.ageFits(profile.maxAge, item.age) &&
+            RecommendationRules.genresFit(profile.hiddenGenres, item.genres) && !known.has(item.title)
+        return RecommendationFeed(
+            profile.id, items.filter(::fits), rows.map { it.copy(items = it.items.filter(::fits)) }.filter { it.items.isNotEmpty() },
+        )
+    }
+
+    companion object {
+        const val VERSION = 2
+    }
+}
 
 /**
- * Suggests titles like the ones the user rated well, liked or watched, from TMDB's recommendations.
+ * Suggests titles like the ones the active profile rated well, liked or watched, from TMDB's recommendations.
  * Ratings imported from Letterboxd or Trakt count too, that is what they are imported for.
  */
 object Recommendations {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val file = File(AppDirs.cacheDir, "recommendations.json")
-    private const val MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000
-    private const val MAX_SEEDS = 60
-    private const val YEAR_MS = 365.0 * 24 * 60 * 60 * 1000
 
-    private data class Seed(val name: String, val year: Int?, val movie: Boolean?, val weight: Double)
+    /**
+     * The youngest age a title is for, null when it is not known. Titles are asked for only when the profile has an age limit,
+     * and one without a known age is then left out. Set before the first list is made.
+     */
+    @Volatile
+    var ageOf: suspend (TmdbTitle) -> Int? = { null }
 
-    private data class Cache(
-        val seeds: Int = 0,
-        val language: String = "",
-        val builtAt: Long = 0,
-        val items: List<Recommendation> = emptyList(),
-        /** TMDB titles found for "name|year", null if none, so each name is only searched once */
-        val found: Map<String, TmdbTitle?> = emptyMap(),
-    )
+    private val lock = Any()
+    private var cacheOf: String = Profiles.active.value.id
+    private var cache: RecommendationCache = read(cacheFile(cacheOf))
+    private var job: Job? = null
 
-    private var cache: Cache = runCatching { mapper.readValue<Cache>(file) }.getOrDefault(Cache())
-
-    private val _items = MutableStateFlow(cache.items)
-    val items: StateFlow<List<Recommendation>> = _items.asStateFlow()
+    private val _feed = MutableStateFlow(cache.feed(Profiles.active.value, library()))
+    val feed: StateFlow<RecommendationFeed> = _feed.asStateFlow()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading.asStateFlow()
 
-    private fun TvType?.isMovie(): Boolean? = when (this) {
-        null, TvType.Others -> null
-        TvType.Movie, TvType.AnimeMovie, TvType.Documentary, TvType.Torrent -> true
-        else -> false
+    init {
+        scope.launch {
+            Profiles.active.collectLatest { profile ->
+                val switched = show(profile)
+                if (!switched) return@collectLatest
+                // Its library may still be loading, and someone looking for their profile passes others
+                delay(SETTLE_MS)
+                refreshIfDue()
+            }
+        }
+        scope.launch { WatchHabits.follow() }
+        // What is watched, rated or saved is not suggested any more from that moment. A playback position is no change
+        scope.launch {
+            val history = AppData.history.map { list -> list.map { it.media.url }.toSet() }.distinctUntilChanged()
+            combine(AppData.ratings, history, AppData.importedRatings, AppData.bookmarks, AppData.dismissedRecommendations) { _, _, _, _, _ -> }.drop(1).collectLatest {
+                delay(300)
+                synchronized(lock) { if (cacheOf == Profiles.active.value.id) _feed.value = cache.feed(Profiles.active.value, library()) }
+            }
+        }
     }
 
-    /** What the user liked, the better the rating the more it counts, low ratings count against */
-    private fun seeds(): List<Seed> {
-        val seeds = LinkedHashMap<String, Seed>()
-        val now = System.currentTimeMillis()
-        fun add(name: String, year: Int?, movie: Boolean?, stars: Float?, liked: Boolean, watched: Boolean, date: Long?) {
-            val opinion = (stars?.let { it - 2.75 } ?: if (watched) 0.75 else 0.0) + if (liked) 1.0 else 0.0
-            if (opinion == 0.0) return
-            // Tastes change: an opinion counts half as much after a year, but never less than a quarter.
-            // Rounded, so the list is not rebuilt on every launch only because a day passed
-            val years = date?.let { (now - it).coerceAtLeast(0) / YEAR_MS } ?: 0.0
-            val weight = kotlin.math.round(opinion * maxOf(0.25, Math.pow(0.5, years)) * 10) / 10
-            if (weight == 0.0) return
-            // One opinion per title, the app's own rating wins over its history and over an imported one
-            val key = name.lowercase()
-            if (key !in seeds) seeds[key] = Seed(name, year, movie, weight)
+    /** Shows the saved list of [profile], false if it is the one that was already there with the same preferences */
+    private fun show(profile: Profile): Boolean = synchronized(lock) {
+        val switched = profile.id != cacheOf
+        if (switched) {
+            job?.cancel()
+            cacheOf = profile.id
+            cache = read(cacheFile(profile.id))
         }
-        AppData.ratings.value.values.sortedByDescending { it.updatedAt }.forEach {
-            add(it.media.name, it.year, it.media.type.isMovie(), it.stars, it.liked, true, it.updatedAt)
-        }
-        AppData.history.value.forEach { add(it.media.name, null, it.media.type.isMovie(), null, false, true, it.updatedAt) }
-        AppData.importedRatings.value.values.forEach { add(it.name, it.year, it.movie, it.stars, it.liked, true, it.date) }
-        // The strongest opinions first, the dislikes only matter for the titles they would bring
-        return seeds.values.sortedByDescending { kotlin.math.abs(it.weight) }.take(MAX_SEEDS)
+        val before = shownFor
+        shownFor = profile
+        _feed.value = cache.feed(profile, library())
+        switched || before.taste() != profile.taste()
     }
 
-    /** Rebuilds the list if what the user rated changed, the language changed or it is a few days old */
+    private var shownFor: Profile = Profiles.active.value
+
+    private fun Profile.taste() = listOf(likedGenres.sorted(), hiddenGenres.sorted(), maxAge)
+
+    internal fun cacheFile(profileId: String): File = File(
+        AppDirs.cacheDir,
+        if (profileId == Profile.MAIN) "recommendations.json" else "recommendations-${profileId.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json",
+    )
+
+    internal fun read(file: File): RecommendationCache =
+        if (!file.exists()) RecommendationCache()
+        else runCatching { mapper.readValue<RecommendationCache>(file) }.onFailure { logError(it) }.getOrDefault(RecommendationCache())
+
+    private fun write(file: File, cache: RecommendationCache) {
+        runCatching {
+            val temp = File(file.path + ".tmp")
+            mapper.writeValue(temp, cache)
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }.onFailure { logError(it) }
+    }
+
+    /** Deletes what is saved for a profile that was removed */
+    fun forget(profileId: String) {
+        cacheFile(profileId).delete()
+        WatchHabits.forget(profileId)
+    }
+
+    private fun library() = TasteLibrary(
+        AppData.ratings.value.values.toList(), AppData.history.value, AppData.importedRatings.value.values.toList(),
+        AppData.bookmarks.value, AppData.watchLists.value, AppData.dismissedRecommendations.value,
+        AppData.episodeChecks.value.mapValues { it.value.count }, WatchHabits.of(Profiles.active.value.id),
+    )
+
+    private fun made(profile: Profile, library: TasteLibrary) = listOf(library.fingerprint(), profile.taste()).hashCode()
+
+    private fun today() = LocalDate.now().toEpochDay()
+
+    /** Makes a new list if what the profile rated or prefers changed, the language changed or another day began */
     fun refreshIfDue() {
         if (!AppData.settings.value.recommendations) return
-        val seeds = seeds()
-        if (seeds.hashCode() == cache.seeds && I18n.current == cache.language &&
-            System.currentTimeMillis() - cache.builtAt < MAX_AGE_MS
-        ) return
-        refresh()
+        val profile = Profiles.active.value
+        val due = synchronized(lock) { cacheOf != profile.id || cache.isDue(made(profile, library()), I18n.current, today()) }
+        if (due) refresh()
     }
 
     fun refresh() {
-        if (_loading.value) return
-        _loading.value = true
-        scope.launch {
-            try {
-                build()
-            } catch (t: Throwable) {
-                logError(t)
-            } finally {
-                _loading.value = false
-            }
+        synchronized(lock) {
+            if (job?.isActive == true) return
+            _loading.value = true
+            job = scope.launch {
+                try {
+                    // Once more if something was rated in the meantime, or the library of the profile only now came in
+                    if (!build()) build()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logError(t)
+                }
+            }.also { started -> started.invokeOnCompletion { synchronized(lock) { if (job === started) _loading.value = false } } }
         }
     }
 
-    private suspend fun build() {
-        val seeds = seeds()
-        val limit = Semaphore(4)
-        val found = cache.found.toMutableMap()
-        // TMDB returns names in the app's language, the searches stay valid
-        val resolved = scope.async {
-            seeds.map { seed ->
-                async {
-                    val key = "${seed.name.lowercase()}|${seed.year ?: ""}|${seed.movie}"
-                    val title = if (key in found) found[key] else limit.withPermit {
-                        runCatching { Tmdb.find(seed.name, seed.year, seed.movie) }.onFailure { logError(it) }.getOrNull()
-                            .also { synchronized(found) { found[key] = it } }
-                    }
-                    title?.let { seed to it }
-                }
-            }.awaitAll().filterNotNull()
-        }.await()
-
-        val known = resolved.map { it.second.key }.toSet() + AppData.dismissedRecommendations.value
-        val knownNames = (seeds.map { it.name.lowercase() } + resolved.map { it.second.name.lowercase() }).toSet()
-        val scores = HashMap<String, Double>()
-        val titles = HashMap<String, TmdbTitle>()
-        val because = HashMap<String, Pair<String, Double>>()
-        resolved.map { (seed, title) ->
-            scope.async {
-                seed to limit.withPermit { runCatching { Tmdb.recommendations(title) }.onFailure { logError(it) }.getOrDefault(emptyList()) }
-            }
-        }.awaitAll().forEach { (seed, recommended) ->
-            // Only the closest few, so one favourite does not fill the whole row
-            recommended.take(10).forEachIndexed { rank, title ->
-                if (title.key in known || title.name.lowercase() in knownNames) return@forEachIndexed
-                // TMDB lists the closest titles first
-                val points = seed.weight * (1.0 - rank / 12.0)
-                scores[title.key] = (scores[title.key] ?: 0.0) + points
-                titles[title.key] = title
-                if (points > (because[title.key]?.second ?: 0.0)) because[title.key] = seed.name to points
-            }
+    /** False if the library changed while the list was made */
+    private suspend fun build(): Boolean {
+        val profile = Profiles.active.value
+        val library = library()
+        val made = made(profile, library)
+        val language = I18n.current
+        val saved = synchronized(lock) { cache.takeIf { cacheOf == profile.id && it.version == RecommendationCache.VERSION && it.language == language } }
+        val result = RecommendationEngine(TmdbCatalog, ageOf = { ageOf(it) }).build(library, profile, saved?.memory ?: CatalogMemory(), System.currentTimeMillis(), today())
+        synchronized(lock) {
+            // Another profile is in use by now, what was found belongs to neither if its library came in halfway
+            if (Profiles.active.value.id != profile.id || cacheOf != profile.id) return true
+            val latest = library()
+            val changed = made(Profiles.active.value, latest) != made
+            // Without internet the last list is still better than none
+            val offline = result.failed > result.calls / 2
+            // With requests that failed the next start tries again
+            val day = if (result.failed > 0) 0 else today()
+            cache = if (offline) cache.copy(memory = saved?.memory ?: cache.memory) else RecommendationCache(
+                RecommendationCache.VERSION, made, language, day, result.items, result.rows, result.memory, result.calls,
+            )
+            _feed.value = cache.feed(Profiles.active.value, latest)
+            if (!offline) write(cacheFile(profile.id), cache)
+            return !changed
         }
-        val items = scores.filterValues { it > 0 }.entries.sortedByDescending { it.value }.take(40).map { (key, score) ->
-            Recommendation(titles.getValue(key), score, because[key]?.first ?: "")
-        }
-        cache = Cache(seeds.hashCode(), I18n.current, System.currentTimeMillis(), items, found)
-        _items.value = items
-        runCatching { mapper.writeValue(file, cache) }.onFailure { logError(it) }
     }
 
     fun dismiss(item: Recommendation) {
         AppData.dismissRecommendation(item.title.key)
-        _items.value = _items.value - item
+        _feed.value = _feed.value.let { feed ->
+            fun List<Recommendation>.without() = filterNot { it.title.key == item.title.key }
+            feed.copy(items = feed.items.without(), rows = feed.rows.map { it.copy(items = it.items.without()) }.filter { it.items.isNotEmpty() })
+        }
     }
+
+    private const val SETTLE_MS = 1_500L
 }

@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.Recommendation
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.layout.Arrangement
@@ -186,8 +188,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val episodeChecks by AppData.episodeChecks.collectAsState()
     val newEpisodesOn = AppData.settings.collectAsState().value.newEpisodeChecks
     val recommendationsOn = AppData.settings.collectAsState().value.recommendations
-    val recommendations by Recommendations.items.collectAsState()
-    val dismissed by AppData.dismissedRecommendations.collectAsState()
+    val recommendations by Recommendations.feed.collectAsState()
+    val profile by Profiles.active.collectAsState()
 
     val upcoming = rememberUpcoming()
 
@@ -199,7 +201,9 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val watching = history.filter {
         (it.episodeName != null || it.episodeData?.let { data -> positions[data]?.isFinished } != true) && it !in withNew
     }
-    val suggested = if (recommendationsOn) recommendations.filter { it.title.key !in dismissed } else emptyList()
+    // Right after another profile was chosen the list can still be the one of the last
+    val feed = recommendations.takeIf { recommendationsOn && it.profileId == profile.id }
+    val suggested = feed?.items.orEmpty()
 
     // The spotlight: new episodes first, then what is being watched, then recommendations, or the Home source on a fresh install
     val spotlight = remember(withNew, watching, suggested, state.rows.isEmpty(), episodeChecks) {
@@ -271,6 +275,13 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     LazyRow(contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(suggested, key = { it.title.key }) { RecommendationCard(it) }
                     }
+                }
+            }
+
+            items(feed?.rows.orEmpty(), key = { "because" + it.because }) { row ->
+                SectionTitle(tr("Because you watched {0}", row.because))
+                LazyRow(contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(row.items, key = { it.title.key }) { RecommendationCard(it, showReason = false) }
                 }
             }
 
@@ -369,7 +380,7 @@ private fun SourceHeader(state: HomeState, providers: List<MainAPI>, viewModel: 
 
 /** A TMDB title, opening it goes to its page on the default source, or searches for it */
 @Composable
-private fun RecommendationCard(item: Recommendation) {
+private fun RecommendationCard(item: Recommendation, showReason: Boolean = true) {
     val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     var opening by remember { mutableStateOf(false) }
@@ -385,7 +396,7 @@ private fun RecommendationCard(item: Recommendation) {
         title = item.title.name,
         posterUrl = item.title.posterUrl,
         headers = null,
-        subtitle = item.because.takeIf { it.isNotEmpty() }?.let { tr("Because of {0}", it) } ?: item.title.year?.toString(),
+        subtitle = item.because.takeIf { showReason && it.isNotEmpty() }?.let { tr("Because of {0}", it) } ?: item.title.year?.toString(),
         isPreparing = opening,
         menu = {
             listOf(

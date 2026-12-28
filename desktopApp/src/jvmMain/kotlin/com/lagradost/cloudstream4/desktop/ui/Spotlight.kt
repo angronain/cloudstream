@@ -70,6 +70,7 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.ALL_SOURCES
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.Recommendation
 import com.lagradost.cloudstream4.desktop.data.Tmdb
 import com.lagradost.cloudstream4.desktop.data.TmdbDetails
 import com.lagradost.cloudstream4.desktop.data.TmdbEpisode
