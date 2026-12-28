@@ -8,6 +8,8 @@ import com.lagradost.cloudstream4.desktop.downloads.FollowedShows
 import com.lagradost.cloudstream4.desktop.failover.OtherSources
 import com.lagradost.cloudstream4.desktop.notify.EpisodeAlerts
 import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWord
+import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWords
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -250,6 +252,17 @@ class ProfileData internal constructor(
     val watchAgain: StateFlow<Set<String>> = _watchAgain.asStateFlow()
 
     fun setWatchAgain(id: String, again: Boolean) = _watchAgain.persist("watchAgain") { if (again) it + id else it - id }
+    /** Words to remember, by [SavedWord.key] */
+    private val _savedWords = MutableStateFlow(store.get("savedWords", emptyMap<String, SavedWord>()))
+    val savedWords: StateFlow<Map<String, SavedWord>> = _savedWords.asStateFlow()
+
+    /** Adds [word], or puts it in place of what was known of it */
+    fun saveWord(word: SavedWord) = _savedWords.persist("savedWords") { SavedWords.add(it, word) }
+
+    fun removeWord(key: String) {
+        changed(SavedWords.changeKey(key))
+        _savedWords.persist("savedWords") { it - key }
+    }
 
     fun removeHistory(url: String) {
         changed("history:$url")
@@ -263,7 +276,7 @@ class ProfileData internal constructor(
 
     /**
      * When each bookmark last changed or thumb last changed and when ratings and history entries were removed,
-     * by "bookmark:url", "thumb:url", "rating:url" and "history:url". Syncing needs them to tell a removal on one computer from an addition on another.
+     * by "bookmark:url", "thumb:url", "rating:url", "history:url" and "word:key" for deleted words. Syncing needs them to tell a removal on one computer from an addition on another.
      */
     private val _changes = MutableStateFlow(store.get("changes", emptyMap<String, Long>()))
 
@@ -300,7 +313,7 @@ class ProfileData internal constructor(
     internal fun syncSnapshot(deviceId: String, deviceName: String) = SyncSnapshot(
         deviceId, deviceName, System.currentTimeMillis(), _bookmarks.value, _watchLists.value, _ratings.value, _history.value,
         _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value, _watchLog.value,
-        _ownLists.value,
+        _ownLists.value, _savedWords.value,
     )
 
     /** Takes what changed on another computer: for each title, whichever side changed it last wins */
@@ -372,6 +385,7 @@ class ProfileData internal constructor(
         val dismissed = _dismissedRecommendations.value + remote.dismissedRecommendations
         val watchLog = _watchLog.value.merge(remote.watchLog)
         val ownLists = _ownLists.value.merge(remote.ownLists)
+        val savedWords = SavedWords.merge(_savedWords.value, remote.savedWords) { maxOf(time(it), remoteTime(it)) }
 
         if (ordered != _bookmarks.value) _bookmarks.persist("bookmarks") { ordered }
         if (keptLists != _watchLists.value) _watchLists.persist("watchLists") { keptLists }
@@ -382,6 +396,7 @@ class ProfileData internal constructor(
         if (dismissed != _dismissedRecommendations.value) _dismissedRecommendations.persist("dismissedRecommendations") { dismissed }
         if (watchLog != _watchLog.value) _watchLog.persist("watchLog") { watchLog }
         if (ownLists != _ownLists.value) _ownLists.persist("ownLists") { ownLists }
+        if (savedWords != _savedWords.value) _savedWords.persist("savedWords") { savedWords }
         remoteChanges.forEach { (key, at) -> if (at > time(key)) changes[key] = at }
         if (changes != _changes.value) _changes.persist("changes") { changes }
     }
@@ -403,6 +418,7 @@ class ProfileData internal constructor(
             "watchAgain" to _watchAgain,
             "watchHabits" to _watchHabits,
             "ownLists" to _ownLists,
+            "savedWords" to _savedWords,
         )
     }
 
@@ -440,6 +456,7 @@ class ProfileData internal constructor(
             "watchAgain" to object : TypeReference<Set<String>>() {},
             "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
             "ownLists" to object : TypeReference<OwnLists>() {},
+            "savedWords" to object : TypeReference<Map<String, SavedWord>>() {},
         )
     }
 }
