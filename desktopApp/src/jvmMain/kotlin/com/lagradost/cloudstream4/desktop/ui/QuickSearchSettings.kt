@@ -77,6 +77,10 @@ internal val quickSettings: List<QuickSetting> = listOf(
         "Decode video on the graphics chip", "Player", "hardware acceleration gpu battery power decoding matériel accélération batterie décodage 硬件 加速 显卡 解码",
         exists = { VideoDecoding.canUseChip },
     ),
+    QuickSetting(
+        "Draw video with the graphics chip", "Player", "hardware acceleration gpu battery power colors matériel accélération batterie couleurs 硬件 加速 显卡 颜色",
+        exists = { !VideoDecoding.canUseChip },
+    ),
     QuickSetting("Maximum quality", "Player", "resolution 4k 1080p 720p 480p hd data limit résolution qualité limite 分辨率 清晰度 流量"),
     QuickSetting("Carry on with another extension", "Player", "failover fallback source broken links secours panne liens 备用 换源 失效"),
     QuickSetting("Skip intros automatically", "Player", "opening recap credits passer générique résumé 片头 跳过"),
