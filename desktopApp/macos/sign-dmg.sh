@@ -17,6 +17,10 @@ ditto "$WORK/mnt" "$WORK/contents"
 hdiutil detach "$WORK/mnt" -quiet
 rm -rf "$WORK/contents/.fseventsd" "$WORK/contents/.Trashes"
 
+# jpackage gave the jars the time of now. Java only uses the archive of classes, which makes the start faster, when they
+# have the one they had when it was made, see start-archive.gradle.kts
+find "$WORK/contents/CloudStream.app/Contents/app" -name "*.jar" -exec env TZ=UTC touch -t 197001010000 {} + || true
+
 sh "$HERE/sign.sh" "$WORK/contents/CloudStream.app" "$ENTITLEMENTS"
 # hdiutil sometimes fails with "Resource busy" on build machines, a moment later it works
 for attempt in 1 2 3 4; do

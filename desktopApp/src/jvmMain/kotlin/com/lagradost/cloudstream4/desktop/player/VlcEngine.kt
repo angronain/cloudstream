@@ -173,6 +173,10 @@ class VlcEngine(
         private set
     var isPlaying by mutableStateOf(false)
         private set
+
+    /** Stopped by the user or the app to go on later. Not while it opens, after it ended or while a TV plays */
+    var isHeld by mutableStateOf(false)
+        private set
     var isBuffering by mutableStateOf(true)
         private set
     var timeMs by mutableStateOf(0L)
@@ -272,6 +276,7 @@ class VlcEngine(
             override fun playing(mediaPlayer: MediaPlayer) {
                 ofVideo {
                     isPlaying = true
+                    isHeld = false
                     isBuffering = false
                 }
                 // Opened after the TV took over, it was too early to pause it then
@@ -279,10 +284,19 @@ class VlcEngine(
                 if (!aspectFromTrack) refreshAspect()
             }
 
-            override fun paused(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
-            override fun stopped(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
+            override fun paused(mediaPlayer: MediaPlayer) = ofVideo {
+                isPlaying = false
+                isHeld = true
+            }
+
+            override fun stopped(mediaPlayer: MediaPlayer) = ofVideo {
+                isPlaying = false
+                isHeld = false
+            }
+
             override fun finished(mediaPlayer: MediaPlayer) = ofVideo {
                 isPlaying = false
+                isHeld = false
                 hasFinished = true
             }
 
@@ -447,6 +461,7 @@ class VlcEngine(
         hasError = false
         hasFinished = false
         isPlaying = false
+        isHeld = false
         isBuffering = true
         timeMs = startMs
         lengthMs = 0

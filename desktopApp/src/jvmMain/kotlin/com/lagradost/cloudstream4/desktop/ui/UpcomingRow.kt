@@ -47,6 +47,17 @@ fun UpcomingRow(episodes: List<UpcomingEpisode>) {
 
 /** Brings the app forward and opens the show a clicked notification is about, Home for several */
 fun openNotification(notification: AppNotification, navigator: Navigator, window: ComposeWindow?) {
+    bringToFront(window)
+    val media = notification.url?.let { url ->
+        AppData.history.value.firstOrNull { it.media.url == url }?.media ?: AppData.bookmarks.value.firstOrNull { it.url == url }
+    }
+    when {
+        media != null -> navigator.open(Route.Result(media))
+        navigator.current !is Route.Player -> navigator.select(Tab.Home)
+    }
+}
+
+internal fun bringToFront(window: ComposeWindow?) {
     try {
         val desktop = if (Desktop.isDesktopSupported()) Desktop.getDesktop() else null
         if (desktop?.isSupported(Desktop.Action.APP_REQUEST_FOREGROUND) == true) desktop.requestForeground(true)
@@ -57,12 +68,5 @@ fun openNotification(notification: AppNotification, navigator: Navigator, window
         }
     } catch (t: Throwable) {
         logError(t)
-    }
-    val media = notification.url?.let { url ->
-        AppData.history.value.firstOrNull { it.media.url == url }?.media ?: AppData.bookmarks.value.firstOrNull { it.url == url }
-    }
-    when {
-        media != null -> navigator.open(Route.Result(media))
-        navigator.current !is Route.Player -> navigator.select(Tab.Home)
     }
 }

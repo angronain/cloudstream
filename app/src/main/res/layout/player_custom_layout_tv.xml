@@ -1136,6 +1136,14 @@
                             android:nextFocusDown="@id/player_skip_op"
                             android:text="@string/compressor"
                             app:icon="@drawable/ic_compressor_24" />
+
+                        <!-- Never shown on a TV, only here because both layouts share their code -->
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/player_computer_btt"
+                            style="@style/VideoButtonTV"
+                            android:text="@string/computer_remote_play"
+                            android:visibility="gone"
+                            app:icon="@drawable/ic_baseline_computer_24" />
                     </LinearLayout>
                 </HorizontalScrollView>
             </LinearLayout>

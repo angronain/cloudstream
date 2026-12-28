@@ -16,6 +16,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** Waits for phones, only while syncing with them is turned on. Everything it says and believes is up to [DesktopSession]. */
@@ -36,6 +37,9 @@ class PhoneSyncServer(
 
     private val places = Semaphore(MAX_CONNECTIONS)
     private val sockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+
+    /** The connections that stay open to steer the player, by the pairing. They take none of the places for syncing. */
+    private val remotes = HashMap<String, Socket>()
     private val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "PhoneSyncTimer").apply { isDaemon = true } }
 
     init {
@@ -55,12 +59,17 @@ class PhoneSyncServer(
                 }
                 sockets += socket
                 thread(name = "PhoneSyncConnection", isDaemon = true) {
+                    val place = AtomicBoolean(true)
+                    fun leave() {
+                        if (place.compareAndSet(true, false)) places.release()
+                    }
                     try {
-                        serve(socket)
+                        serve(socket, ::leave)
                     } finally {
                         runCatching { socket.close() }
                         sockets -= socket
-                        places.release()
+                        synchronized(remotes) { remotes.values.remove(socket) }
+                        leave()
                     }
                 }
             }
@@ -80,12 +89,30 @@ class PhoneSyncServer(
     private fun closeLater(socket: Socket, ms: Long): ScheduledFuture<*>? =
         runCatching { timer.schedule(Runnable { runCatching { socket.close() } }, ms, TimeUnit.MILLISECONDS) }.getOrNull()
 
-    private fun serve(socket: Socket) {
+    /** False if there are too many. One phone has one at a time, what it left behind when it lost the network is closed. */
+    private fun stay(id: String, socket: Socket): Boolean = synchronized(remotes) {
+        if (id !in remotes && remotes.size >= MAX_REMOTES) return false
+        remotes.put(id, socket)?.let { runCatching { it.close() } }
+        true
+    }
+
+    private fun serve(socket: Socket, leave: () -> Unit) {
         var limit = closeLater(socket, strangerMs)
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = SyncAddress.READ_TIMEOUT_MS
-            DesktopSession(pairings).serve(socket.getInputStream(), socket.getOutputStream()) {
+            DesktopSession(pairings).serve(
+                socket.getInputStream(), socket.getOutputStream(),
+                lasting = { id ->
+                    stay(id, socket).also { stays ->
+                        if (stays) {
+                            // As long as the phone wants, a phone that is gone is noticed by the time limit for reading
+                            limit?.cancel(false)
+                            leave()
+                        }
+                    }
+                },
+            ) {
                 limit?.cancel(false)
                 limit = closeLater(socket, PHONE_MS)
             }
@@ -106,6 +133,7 @@ class PhoneSyncServer(
 
     private companion object {
         const val MAX_CONNECTIONS = 6
+        const val MAX_REMOTES = 6
         const val PHONE_MS = 120_000L
     }
 }

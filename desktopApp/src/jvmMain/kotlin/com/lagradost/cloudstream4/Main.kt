@@ -35,7 +35,12 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.translate.SharedEngine
+import com.lagradost.cloudstream4.desktop.start.StartStep
+import com.lagradost.cloudstream4.desktop.start.StartTimes
+import com.lagradost.cloudstream4.desktop.start.StartTraining
+import com.lagradost.cloudstream4.desktop.start.marksStart
 import com.lagradost.cloudstream4.desktop.sync.Away
 import com.lagradost.cloudstream4.desktop.ui.App
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -53,15 +58,24 @@ import com.lagradost.cloudstream4.theme.CloudStreamTheme
 import okio.Path.Companion.toOkioPath
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import java.util.concurrent.FutureTask
+import kotlin.concurrent.thread
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
+    StartTimes.mark(StartStep.Main)
     // First, so everything after it is in the log file
     AppLog.install()
     System.setProperty("apple.awt.application.name", "CloudStream")
     System.setProperty("apple.awt.application.appearance", "system")
+    // Reading the library takes about as long as starting the system's windows, so both go at once. Whoever needs it
+    // first waits for it, as it is a single object
+    thread(name = "Library", isDaemon = true) { AppData.library }
+    val network = FutureTask { AppDns.install() }.also { thread(name = "Network", isDaemon = true, block = it::run) }
     AppVisibility.install()
-    AppDns.install()
+    Thread(StreamProxy::deleteLeftovers).apply { isDaemon = true }.start()
+    // Nothing may ask the internet for anything before this, and it still stops the start if it fails
+    network.get()
     // Before any extension loads
     KnownTitles.install()
     WebPages.install()
@@ -98,6 +112,7 @@ fun main() {
             title = stringResource(Res.string.app_name),
             icon = painterResource(Res.drawable.default_icon),
             state = windowState,
+            visible = !StartTraining.isOn,
             onPreviewKeyEvent = { event ->
                 navigator.quickSearchKey(event)?.let { return@Window it }
                 // Escape/Alt+Left/Cmd+[ go back everywhere except the player, which handles its own keys
@@ -113,7 +128,7 @@ fun main() {
             CloudStreamTheme(mode = settings.theme, primaryColor = settings.primaryColor) {
                 CompositionLocalProvider(LocalFocusOutlineDefault provides false, LocalWindowState provides windowState, LocalMainWindow provides window) {
                     // The mouse's side back button goes back, like in a browser
-                    Box(Modifier.fillMaxSize().onPointerEvent(PointerEventType.Press) { event ->
+                    Box(Modifier.fillMaxSize().marksStart(StartStep.Window).onPointerEvent(PointerEventType.Press) { event ->
                         if (event.buttons.isBackPressed) navigator.back()
                     }) {
                         // Everything is drawn again in the new language

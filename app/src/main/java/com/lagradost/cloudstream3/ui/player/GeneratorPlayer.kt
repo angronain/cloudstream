@@ -64,6 +64,7 @@ import com.lagradost.cloudstream3.databinding.DialogOnlineSubtitlesBinding
 import com.lagradost.cloudstream3.databinding.FragmentPlayerBinding
 import com.lagradost.cloudstream3.databinding.PlayerSelectSourceAndSubsBinding
 import com.lagradost.cloudstream3.databinding.PlayerSelectTracksBinding
+import com.lagradost.cloudstream3.desktopsync.ComputerRemote
 import com.lagradost.cloudstream3.isAnimeOp
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.isLiveStream
@@ -85,6 +86,7 @@ import com.lagradost.cloudstream3.ui.player.source_priority.ProfileSettings
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper.getLinkPriority
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityProfileDialog
+import com.lagradost.cloudstream3.ui.remote.PlayOnComputer
 import com.lagradost.cloudstream3.ui.result.ACTION_CLICK_DEFAULT
 import com.lagradost.cloudstream3.ui.result.EpisodeAdapter
 import com.lagradost.cloudstream3.ui.result.FOCUS_SELF
@@ -2406,6 +2408,20 @@ class GeneratorPlayer : FullScreenPlayer() {
         uiReset()
     }
 
+    /** Pauses here and goes on from the same place on a paired computer, which this then is the remote control for */
+    private fun goOnOnComputer() {
+        val act = activity ?: return
+        val page = (viewModel.generator as? RepoLinkGenerator)?.page ?: return
+        val episode = currentMeta as? ResultEpisode ?: return
+        val wasPlaying = player.getIsPlaying()
+        val request = ComputerRemote.request(page.url, episode, page.posterUrl, page.year, player.getPosition(), player.getDuration())
+        PlayOnComputer.send(act, request, starts = { player.handleEvent(CSPlayerEvent.Pause) }) { opens ->
+            // Left meanwhile
+            if (!isAdded) return@send
+            if (opens) exitPlayer() else if (wasPlaying) player.handleEvent(CSPlayerEvent.Play)
+        }
+    }
+
     fun exitPlayer() {
         playerHostView?.exitFullscreen()
         player.release()
@@ -2492,6 +2508,12 @@ class GeneratorPlayer : FullScreenPlayer() {
 
         binding.playerLoadingGoBack.setOnClickListener {
             exitPlayer()
+        }
+
+        playerBinding?.playerComputerBtt?.apply {
+            // Only what has a page can be opened there, not a download or a file
+            isVisible = generator is RepoLinkGenerator && generator.page != null && ComputerRemote.computers().isNotEmpty()
+            setOnClickListener { goOnOnComputer() }
         }
 
         playerBinding?.downloadHeader?.setOnClickListener {

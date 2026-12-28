@@ -27,6 +27,9 @@ import kotlinx.serialization.Serializable
 const val START_ACTION_RESUME_LATEST = 1
 const val START_ACTION_LOAD_EP = 2
 
+/** Goes on with what a paired computer played, see [com.lagradost.cloudstream3.desktopsync.ComputerRemote.takeHandOver] */
+const val START_ACTION_HAND_OVER = 3
+
 /**
  * Future proofed way to mark episodes as watched
  **/

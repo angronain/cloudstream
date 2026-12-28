@@ -57,6 +57,22 @@
                 app:searchIcon="@drawable/search_icon"
                 tools:ignore="RtlSymmetry" />
 
+            <!-- The remote control for a paired computer, only when there is one -->
+            <ImageView
+                android:id="@+id/home_computer_remote"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:clickable="true"
+                android:contentDescription="@string/computer_remote"
+                android:focusable="true"
+                android:foreground="@drawable/rounded_select_ripple"
+                android:nextFocusLeft="@id/home_search"
+                android:nextFocusRight="@id/home_head_profile_padding"
+                android:padding="13dp"
+                android:src="@drawable/ic_baseline_computer_24"
+                android:visibility="gone"
+                app:tint="@color/white" />
+
             <LinearLayout
                 android:id="@+id/home_head_profile_padding"
                 android:layout_width="50dp"

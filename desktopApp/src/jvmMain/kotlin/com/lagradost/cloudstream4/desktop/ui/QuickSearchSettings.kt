@@ -83,6 +83,8 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Seek {0} seconds with the arrow keys", "Player", "skip jump forward back rewind keyboard avancer reculer clavier sauter 快进 快退 键盘", argument = { it.seekSeconds }),
     QuickSetting("Preview pictures on the seek bar", "Player", "thumbnails timeline scrub miniatures aperçu barre 缩略图 进度条 预览"),
     QuickSetting("Load faster with several connections", "Player", "speed slow buffering parallel vitesse lent chargement 速度 缓冲 加载"),
+    QuickSetting("Keep loading while paused", "Player", "buffer pause cache slow preload tampon précharger lent 暂停 缓存 缓冲 预加载"),
+    QuickSetting("Disk space for paused videos", "Player", "buffer cache memory storage gigabytes tampon mémoire stockage 缓存 磁盘 内存 空间", under = "Keep loading while paused"),
     QuickSetting("Go back a little after a break", "Player", "resume rewind reprendre revenir 继续 倒回"),
     QuickSetting("Ask if you are still watching", "Player", "sleep asleep autoplay dormir endormi 睡着 自动播放"),
     QuickSetting("Translate subtitles automatically", "Player", "translation traduction sous-titres 翻译 字幕", exists = { TranslatorSetup.pack != null }),
@@ -118,6 +120,7 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Sync", "Sync", "folder computers icloud dropbox google drive onedrive cloud dossier ordinateurs nuage 云 文件夹 电脑"),
     QuickSetting("Sync away from home", "Sync away from home", "webdav nextcloud koofr cloud internet encrypted nuage chiffré 云 加密 远程"),
     QuickSetting("Sync with phones and TVs", "Phones and TVs", "android mobile tablet pair code téléphone tablette télé associer 手机 电视 平板 配对"),
+    QuickSetting("Remote control from phones", "Phones and TVs", "android mobile steer play télécommande téléphone contrôler 手机 遥控 控制", under = "Sync with phones and TVs"),
 
     QuickSetting("Subtitle sites", "Subtitle sites", "opensubtitles subdl account sign in captions login compte connexion 帐号 账号 登录"),
     QuickSetting("Trakt", "Trakt", "account sign in scrobble login compte connexion 帐号 账号 登录"),

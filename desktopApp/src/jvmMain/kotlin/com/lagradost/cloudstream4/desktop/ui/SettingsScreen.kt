@@ -256,6 +256,7 @@ fun SettingsScreen() {
                 tr("Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help."),
                 settings.severalConnections,
             ) { on -> AppData.updateSettings { it.copy(severalConnections = on) } }
+            LoadWhilePausedSetting(settings)
             SwitchRow(
                 tr("Skip intros automatically"),
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),

@@ -814,6 +814,17 @@
                                       android:layout_height="match_parent" />-->
                         </LinearLayout>
 
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/result_play_on_computer"
+                            style="@style/BlackButton"
+                            android:layout_width="match_parent"
+                            android:layout_marginStart="0dp"
+                            android:layout_marginTop="5dp"
+                            android:layout_marginEnd="0dp"
+                            android:text="@string/computer_remote_play"
+                            android:visibility="gone"
+                            app:icon="@drawable/ic_baseline_computer_24" />
+
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

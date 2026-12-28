@@ -47,6 +47,7 @@ class PhoneSuggestionsTest {
     private var isOn = true
     private var clock = 0L
     private var builds = 0
+    private var written = 0
     private var allowed = { _: Int -> true }
 
     @Before
@@ -88,6 +89,8 @@ class PhoneSuggestionsTest {
     /** As the app writes it for the profile in use */
     private fun write(profile: String = Profile.MAIN, from: Int = 1, maxAge: Int? = null) = with(result(from)) {
         RecommendationCache(RecommendationCache.VERSION, 0, 0, maxAge, "en", LocalDate.now().toEpochDay(), 0, items, rows, memory, calls).write(RecommendationCache.file(dir, profile))
+        // Others are known by the time of the file, and two can be written within a millisecond here
+        RecommendationCache.file(dir, profile).setLastModified(System.currentTimeMillis() - 60_000 + 1_000 * written++)
     }
 
     private fun pairedPhone() = FakePhone().apply {

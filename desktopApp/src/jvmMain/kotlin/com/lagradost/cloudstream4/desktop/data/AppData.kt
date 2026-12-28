@@ -212,6 +212,10 @@ data class Settings(
     val otherExtensions: Boolean = true,
     /** Loads videos and downloads over a few connections at once, for hosts that give each one only so much speed */
     val severalConnections: Boolean = true,
+    /** Goes on loading a paused video, see LoadedParts */
+    val loadWhilePaused: Boolean = true,
+    /** How many gigabytes of the disk that may take for as long as the video is open, 0 only uses memory */
+    val loadedDiskGb: Int = 5,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     /** How many of the next episodes are kept downloaded, for the shows where that is turned on */
@@ -272,6 +276,8 @@ data class Settings(
     val syncFolder: String = "",
     /** Listens on the home network for the phones and TVs that were paired, to sync the library with their CloudStream app */
     val phoneSync: Boolean = false,
+    /** Those phones can see and steer what plays here, and open titles, while they are at home. Only with [phoneSync] */
+    val phoneRemote: Boolean = true,
     /** Shows what is playing on the Discord profile */
     val discordPresence: Boolean = false,
     /** Another Discord application to show instead of CloudStream's, from discord.com/developers/applications */
