@@ -165,7 +165,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
     val home = remember { HomeViewModel(scope) }
     val search = remember { SearchViewModel(scope) }
     // What it found is not for a profile that hides other genres now
-    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { WishViewModel(scope) }
+    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { TonightViewModel(scope) }
     val stateHolder = rememberSaveableStateHolder()
     val route = navigator.current
 
@@ -178,7 +178,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
                 is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
                 is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
-                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
+                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { TonightScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
                         Tab.Home -> HomeScreen(home)

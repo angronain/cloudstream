@@ -79,6 +79,16 @@ data class Discovery(
         }
 }
 
+/** What is only on the page of a title */
+data class CatalogFacts(
+    /** How long a movie or an episode really is. TMDB also counts other cuts when it looks for a length. Null when it does not know */
+    val minutes: Int? = null,
+    val keywords: Set<Int> = emptySet(),
+    /** Codes like GB */
+    val countries: Set<String> = emptySet(),
+    val overview: String? = null,
+)
+
 /** TMDB as the recommendations need it, so they can be tested without the network. Every function is one request, a failed one throws */
 interface Catalog {
     /** Titles named [name], best known first, [movie] null for movies and shows */
@@ -98,8 +108,8 @@ interface Catalog {
     /** The id of the keyword that is called exactly [name] in English, null for none */
     suspend fun keyword(name: String): Int?
 
-    /** How long a movie or an episode really is. TMDB also counts other cuts when it looks for a length. Null when it does not know */
-    suspend fun minutes(title: TmdbTitle): Int?
+    /** What its lists do not say about [title] */
+    suspend fun facts(title: TmdbTitle): CatalogFacts
 
     /** Whether the names are in another language than English */
     val isTranslated: Boolean
@@ -214,7 +224,36 @@ object TmdbCatalog : Catalog {
         return (found.firstOrNull { it.name.lowercase() == wanted } ?: found.firstOrNull { it.name.lowercase() == wanted.removeSuffix("s") || it.name.lowercase() == wanted + "s" })?.id
     }
 
-    override suspend fun minutes(title: TmdbTitle): Int? = Tmdb.details(title).runtime?.takeIf { it > 0 }
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class Episode(val runtime: Int? = null)
+
+    /** Of a movie they are called keywords, of a show results */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class Tags(val keywords: List<Keyword> = emptyList(), val results: List<Keyword> = emptyList())
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class Facts(
+        val id: Int? = null,
+        val runtime: Int? = null,
+        @JsonProperty("episode_run_time") val episodeMinutes: List<Int>? = null,
+        @JsonProperty("last_episode_to_air") val lastEpisode: Episode? = null,
+        @JsonProperty("origin_country") val countries: List<String>? = null,
+        val overview: String? = null,
+        val keywords: Tags? = null,
+    )
+
+    override suspend fun facts(title: TmdbTitle): CatalogFacts =
+        parseFacts(get("${if (title.movie) "movie" else "tv"}/${title.id}", mapOf("append_to_response" to "keywords")), title.id)
+
+    internal fun parseFacts(text: String, id: Int): CatalogFacts {
+        val facts = mapper.readValue<Facts>(text)
+        check(facts.id == id && facts.keywords != null) { "TMDB has no title $id" }
+        val minutes = facts.runtime ?: facts.episodeMinutes?.firstOrNull() ?: facts.lastEpisode?.runtime
+        return CatalogFacts(
+            minutes?.takeIf { it > 0 }, (facts.keywords.keywords + facts.keywords.results).map { it.id }.toSet(), facts.countries.orEmpty().toSet(),
+            facts.overview?.takeIf { it.isNotBlank() },
+        )
+    }
 
     override val isTranslated: Boolean get() = Tmdb.isTranslated
 }

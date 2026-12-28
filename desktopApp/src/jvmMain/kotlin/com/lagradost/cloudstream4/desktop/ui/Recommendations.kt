@@ -200,9 +200,10 @@ object Recommendations {
         }
     }
 
-    /** What TMDB answered so far for [profile], to use in the wish search */
-    internal fun memory(profile: Profile): CatalogMemory =
-        synchronized(lock) { cache.takeIf { shownFor.id == profile.id && it.version == RecommendationCache.VERSION && it.language == I18n.current }?.memory } ?: CatalogMemory()
+    /** What was found for [profile] before, to choose with on the wish page. Read from its file when it is not the active one */
+    internal fun saved(profile: Profile): RecommendationCache =
+        (synchronized(lock) { cache.takeIf { shownFor.id == profile.id } } ?: RecommendationCache.read(file(profile.id)))
+            .takeIf { it.version == RecommendationCache.VERSION && it.language == I18n.current } ?: RecommendationCache()
 
     fun dismiss(item: Recommendation) {
         AppData.dismissRecommendation(item.title.key)

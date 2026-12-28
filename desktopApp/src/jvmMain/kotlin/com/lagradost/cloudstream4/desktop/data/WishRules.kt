@@ -1,21 +1,6 @@
 package com.lagradost.cloudstream4.desktop.data
 
-import kotlin.math.pow
-
-/** What is given up, the least important first, when too little fits a wish. Said next to the result */
-enum class Loosened(private val english: String) {
-    LessKnown("Also titles that few people know"),
-    Length("Any length"),
-    WiderYears("A few years earlier or later"),
-    Years("Any year"),
-    Topic("Not only about that"),
-    Mood("Not everything at once"),
-    Kind("Movies and shows");
-
-    val title: String get() = tr(english)
-}
-
-/** Turns a wish into lists of TMDB and chooses from what is in them. Nothing here uses the network, the clock or the app's data */
+/** Turns a wish into lists of TMDB. Nothing here uses the network, the clock or the app's data */
 object WishRules {
     /** A list to ask for and how well its titles fit */
     data class Search(val discovery: Discovery, val weight: Double)
@@ -63,7 +48,7 @@ object WishRules {
 
     /**
      * The lists to ask TMDB for, the best fitting first, at most [MOST_SEARCHES]. [words] are the keywords found for words nobody
-     * translated, [like] is the title it should be like and [hidden] the genres the profile never wants.
+     * translated and [like] is the title it should be like.
      */
     fun searches(wish: Wish, words: List<Int> = emptyList(), like: CatalogTitle? = null, lessKnown: Boolean = false): List<Search> {
         val all = kinds(wish).flatMap { movie ->
@@ -105,32 +90,23 @@ object WishRules {
         return spoiling + violent + RecommendationRules.related(wish.withoutGenres + wish.withoutMoods.flatMap { it.against?.genres.orEmpty() })
     }
 
-    /** Whether what is known of [title] fits, for titles that come from elsewhere than [searches]. Its length and keywords are not known */
-    fun fits(wish: Wish, title: CatalogTitle): Boolean {
-        val genres = RecommendationRules.movieGenres(title.genres)
-        return (wish.movie == null || wish.movie == title.title.movie) &&
-            (wish.years == null || title.title.year in wish.years) &&
-            (wish.languages.isEmpty() || title.language in wish.languages) && title.language !in wish.withoutLanguages &&
-            title.genres.none(unwanted(wish)::contains) &&
-            (if (title.title.movie) genres.containsAll(wish.genres) else forShows(wish.genres).genres.all(title.genres::contains)) &&
-            wish.moods.all { mood -> mood.recipes(title.title.movie).any { title.genres.containsAll(it.genres) } }
-    }
-
-    /** [wish] with the least important thing given up, null when nothing is left that can be. What is not wanted stays, and so do languages and genres */
-    fun loosen(wish: Wish, lessKnown: Boolean, thisYear: Int): Triple<Wish, Boolean, Loosened>? {
-        fun next(wish: Wish, what: Loosened) = Triple(wish, true, what)
+    /**
+     * [wish] with the least important thing given up, and whether to look for titles that few people know too, which comes first. Null when
+     * nothing is left that can be given up. What is not wanted stays, and so do languages and genres.
+     */
+    fun loosen(wish: Wish, lessKnown: Boolean, thisYear: Int): Pair<Wish, Boolean>? {
         val years = wish.years
-        return when {
-            !lessKnown -> next(wish, Loosened.LessKnown)
-            wish.length != null || wish.minutes != null -> next(wish.copy(length = null, minutes = null), Loosened.Length)
-            years != null && years.last - years.first < 14 -> next(wish.copy(years = years.first - 5..minOf(years.last + 5, maxOf(thisYear, years.last))), Loosened.WiderYears)
-            years != null -> next(wish.copy(years = null), Loosened.Years)
-            wish.topics.size + wish.words.size > 0 && (wish.moods.isNotEmpty() || wish.genres.isNotEmpty() || wish.like != null) -> next(wish.copy(topics = emptySet(), words = emptyList()), Loosened.Topic)
-            wish.moods.size + wish.genres.size > 1 ->
-                next(if (wish.moods.isNotEmpty()) wish.copy(moods = wish.moods - wish.moods.last()) else wish.copy(genres = wish.genres - wish.genres.last()), Loosened.Mood)
-            wish.movie != null -> next(wish.copy(movie = null), Loosened.Kind)
-            else -> null
+        val looser = when {
+            !lessKnown -> wish
+            wish.length != null || wish.minutes != null -> wish.copy(length = null, minutes = null)
+            years != null && years.last - years.first < 14 -> wish.copy(years = years.first - 5..minOf(years.last + 5, maxOf(thisYear, years.last)))
+            years != null -> wish.copy(years = null)
+            wish.topics.size + wish.words.size > 0 && (wish.moods.isNotEmpty() || wish.genres.isNotEmpty() || wish.like != null) -> wish.copy(topics = emptySet(), words = emptyList())
+            wish.moods.size + wish.genres.size > 1 -> if (wish.moods.isNotEmpty()) wish.copy(moods = wish.moods - wish.moods.last()) else wish.copy(genres = wish.genres - wish.genres.last())
+            wish.movie != null -> wish.copy(movie = null)
+            else -> return null
         }
+        return looser to true
     }
 
     /** [wish] without what [profile] never gets, and the names of that */
@@ -141,87 +117,31 @@ object WishRules {
         return wish.copy(moods = wish.moods - moods, genres = wish.genres - genres) to (moods.map { it.title } + genres.map(Wish::genreName)).distinct()
     }
 
-    /** A title that was found, how well it fits and [loosened], how many things were given up for it */
-    class Found(val title: CatalogTitle, val fit: Double, val loosened: Int = 0)
-
-    /** Titles that are in several of the [lists] fit better */
-    fun merge(lists: List<Pair<Double, List<CatalogTitle>>>, loosened: Int = 0): List<Found> {
-        val titles = LinkedHashMap<String, CatalogTitle>()
-        val fits = HashMap<String, Double>()
-        lists.forEach { (weight, list) ->
-            list.distinctBy { it.key }.forEach { title ->
-                titles.putIfAbsent(title.key, title)
-                val before = fits[title.key]
-                fits[title.key] = if (before == null) weight else maxOf(before, weight) + 0.3 * minOf(before, weight)
-            }
-        }
-        return titles.values.map { Found(it, fits.getValue(it.key), loosened) }
-    }
-
-    /**
-     * Orders what was found like the recommendations do: by how well it fits the wish, by the taste and by how good it is. Without any
-     * taste yet the last ones decide. [like] is what the title should be like.
-     */
-    fun rank(found: List<Found>, taste: ProfileTaste, seeds: List<Seed>, profile: Profile, like: CatalogTitle? = null, weights: ScoreWeights = ScoreWeights()): List<Candidate> {
-        val signals = HashMap<String, MutableList<Pair<Opinion, Double>>>()
-        seeds.forEach { seed -> seed.recommended.forEachIndexed { rank, title -> signals.getOrPut(title.key) { ArrayList(2) } += seed.opinion to seed.opinion.weight * (1 - rank / 40.0) } }
-        val example = like?.let(::neighboursOf)
-        return found.map { (title, fit) ->
-            val (good, bad) = signals[title.key].orEmpty().partition { it.second > 0 }
-            val personal = weights.fit * taste.neighbours.fit(title) + good.sumOf { it.second }.coerceAtMost(2.0) + weights.dislikes * bad.sumOf { it.second }
-            // A child may see a silent movie, and would rather have one that was made for it
-            val young = if (profile.maxAge != null && profile.maxAge < 13 && title.genres.none(YOUNG::contains)) 0.4 else 1.0
-            // What was asked for comes before what is usually liked
-            val similar = if (example == null) 1.0 else 0.15 + 5 * example.fit(title)
-            val because = good.filter { it.first.watched }.maxByOrNull { it.second } ?: taste.neighbours.closest(title)?.let { it to 0.1 }
-            Candidate(
-                title, fit * fit * young * (if (isLaterPart(title, good)) 0.5 else 1.0) * (1 + personal).coerceAtLeast(0.15) * similar * RecommendationRules.ownWorth(title, taste.genres, profile.likedGenres, weights),
-                listOfNotNull(because),
-            )
-        }.sortedByDescending { it.score }
-    }
-
     private val laterPart = Regex("""\s(?:[2-9]|II|III|IV|VI?)(?:\s*[:½].*)?$""")
 
     /** The second or third of a series, for someone who did not watch the ones before */
-    internal fun isLaterPart(title: CatalogTitle, liked: List<Pair<Opinion, Double>> = emptyList()): Boolean =
-        title.names.any(laterPart::containsMatchIn) && liked.none { RecommendationRules.sameSeries(it.first.name, title.title.name) }
+    internal fun isLaterPart(title: CatalogTitle, liked: List<Opinion> = emptyList()): Boolean =
+        title.names.any(laterPart::containsMatchIn) && liked.none { RecommendationRules.sameSeries(it.name, title.title.name) }
 
     /** Tells how much a title is like [title] */
     fun neighboursOf(title: CatalogTitle) =
         RecommendationRules.Neighbours(listOf(Opinion(title.title.name, title.title.year, title.title.movie, value = 1.0, weight = 1.0) to title))
 
-    private val YOUNG = setOf(10751, 16, 10762)
-
-    private operator fun Found.component1() = title
-    private operator fun Found.component2() = fit
-
-    /**
-     * The next title to show, not the next in the order: one of the better ones by chance, rather one that is unlike the ones in
-     * [shown]. Another [turn] is another draw. What fits the wish as it was comes first, see [WishResult.loosenedFor]. Null when all were shown.
-     */
-    fun next(result: WishResult, shown: List<CatalogTitle>, turn: Long): Candidate? {
-        val seen = shown.map { it.key }.toSet()
-        val left = result.candidates.filter { it.title.key !in seen }
-        val exact = left.minOfOrNull { result.loosenedFor(it.title) }
-        return left.filter { result.loosenedFor(it.title) == exact }.take(POOL).maxByOrNull { candidate ->
-            val alike = shown.takeLast(6).count { isAlike(it, candidate.title) }
-            candidate.score * 0.6.pow(alike) * (0.55 + 0.9 * RecommendationRules.chance("${candidate.title.key}#$turn"))
-        }
-    }
-
-    /** How many of the best are drawn from. Further down are the ones that only just fit */
-    private const val POOL = 30
-
-    private fun isAlike(a: CatalogTitle, b: CatalogTitle): Boolean =
+    /** Close enough that one after the other gets boring */
+    fun isAlike(a: CatalogTitle, b: CatalogTitle): Boolean =
         RecommendationRules.sameSeries(a.title.name, b.title.name) ||
             (a.language == b.language && a.title.movie == b.title.movie && RecommendationRules.movieGenres(a.genres) == RecommendationRules.movieGenres(b.genres)) ||
             (a.title.year != null && a.title.year == b.title.year)
 
-    /** [count] others next to [main], in the same way */
-    fun alternatives(result: WishResult, main: CatalogTitle, shown: List<CatalogTitle>, count: Int, turn: Long): List<Candidate> {
-        val picked = ArrayList<Candidate>()
-        while (picked.size < count) picked += next(result, shown.filter { it.key != main.key } + main + picked.map { it.title }, turn + 1) ?: break
-        return picked
+    /** Whether a title is of a [genre] of movies. Shows do not have all of them, the [keywords] say it then */
+    fun isOfGenre(genre: Int, title: CatalogTitle, keywords: Set<Int>): Boolean =
+        genre in RecommendationRules.movieGenres(title.genres) || !title.title.movie && showKeywords[genre].orEmpty().any(keywords::contains)
+
+    /** From 0 to 1, how much a title is of a [mood] by its genres and [keywords] */
+    fun moodOf(mood: Mood, title: CatalogTitle, keywords: Set<Int>): Double {
+        val recipes = mood.recipes(title.title.movie)
+        val fit = recipes.filter { title.genres.containsAll(it.genres) && (it.keywords.isEmpty() || it.keywords.any(keywords::contains)) }.maxOfOrNull { it.weight } ?: return 0.0
+        // A horror comedy is only a little scary to who wants to be scared
+        return fit / recipes.maxOf { it.weight } * if (title.genres.any((mood.never - RecommendationRules.related(setOfNotNull(mood.genre)))::contains)) 0.6 else 1.0
     }
 }
