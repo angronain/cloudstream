@@ -1,6 +1,7 @@
 package com.lagradost.cloudstream4.sync
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -233,13 +234,18 @@ class StorageBox(storageKey: ByteArray) {
 
 /** What phones and computers tell each other about one profile */
 @Serializable
-private data class StoredRecords(val records: List<SyncRecord>)
+private data class StoredRecords(
+    val records: List<SyncRecord>,
+    /** From computers, what they suggest to the profile. [SuggestedRows], read apart so that the library never depends on them. */
+    val rows: JsonElement? = null,
+)
 
 object StorageRecords {
     /** Changes in the storage's time, what was removed before [since] is not the others' business. */
-    fun write(records: Collection<SyncRecord>, ahead: Long, since: Long = 0): ByteArray = encode(
+    fun write(records: Collection<SyncRecord>, ahead: Long, since: Long = 0, rows: SuggestedRows? = null): ByteArray = encode(
         StoredRecords(
-            records.filter { !it.removed || it.time > since }.sortedBy { it.key }.map { it.copy(time = StorageClock.toStorage(it.time, ahead)) }
+            records.filter { !it.removed || it.time > since }.sortedBy { it.key }.map { it.copy(time = StorageClock.toStorage(it.time, ahead)) },
+            rows?.let { it.copy(time = StorageClock.toStorage(it.time, ahead)).element() },
         )
     )
 
@@ -249,6 +255,13 @@ object StorageRecords {
             .map { it.copy(time = StorageClock.fromStorage(it.time, ahead, now)) }.filter { !it.removed || it.time > since }
     } catch (_: SyncException) {
         emptyList()
+    }
+
+    /** What a computer suggests, null from a phone or an older app */
+    fun readRows(body: ByteArray, ahead: Long, now: Long): SuggestedRows? = try {
+        decode<StoredRecords>(body).rows?.let(SuggestedRows::read)?.let { it.copy(time = StorageClock.fromStorage(it.time, ahead, now)) }
+    } catch (_: SyncException) {
+        null
     }
 
     /** What of [theirs] is newer than [mine], which is by the hash of its key as everywhere else */

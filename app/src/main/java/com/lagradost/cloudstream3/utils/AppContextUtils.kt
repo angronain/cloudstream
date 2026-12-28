@@ -69,6 +69,8 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.desktopsync.AccountProfiles
 import com.lagradost.cloudstream3.desktopsync.AgeLimit
+import com.lagradost.cloudstream3.desktopsync.SuggestedCard
+import com.lagradost.cloudstream3.desktopsync.SuggestedHome
 import com.lagradost.cloudstream3.isMovieType
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
@@ -768,6 +770,7 @@ object AppContextUtils {
         startAction: Int = 0,
         startValue: Int? = null,
     ) {
+        if (card is SuggestedCard) return SuggestedHome.open(card.title)
         this?.runOnUiThread {
             // viewModelStore.clear()
             this.navigate(

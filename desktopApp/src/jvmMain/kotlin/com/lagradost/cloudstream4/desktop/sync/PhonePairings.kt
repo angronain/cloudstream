@@ -16,6 +16,7 @@ import com.lagradost.cloudstream4.sync.PairingCode
 import com.lagradost.cloudstream4.sync.PairingKey
 import com.lagradost.cloudstream4.sync.PinAnswer
 import com.lagradost.cloudstream4.sync.StorageGrant
+import com.lagradost.cloudstream4.sync.SuggestedRows
 import com.lagradost.cloudstream4.sync.SyncException
 import com.lagradost.cloudstream4.sync.SyncFailure
 import com.lagradost.cloudstream4.sync.SyncPin
@@ -67,6 +68,10 @@ class PhonePairings(
     private val computer: String = "",
     /** Looks at a PIN and counts the wrong ones, together with those typed here */
     private val pins: (suspend (String, List<Profile>) -> PinResult)? = null,
+    /** What to suggest to the profile with an id, null without it */
+    private val suggested: ((String) -> SuggestedRows?)? = null,
+    /** Called after a device of the profile synced */
+    private val onSynced: (String) -> Unit = {},
 ) : DesktopPairings {
     /** Told about the phones, so that they also sync away from home and stop when they are removed */
     interface PhonesAway {
@@ -200,6 +205,9 @@ class PhonePairings(
 
     private fun pinOf(profile: Profile) = profile.pin?.let { SyncPin(profile.id, profile.title, SyncPin.markOf(it)) }
 
+    override val hasSuggestions get() = suggested != null
+    override fun suggestions(id: String): SuggestedRows? = phone(id).takeIf { profileOf(it) != null }?.let { suggested?.invoke(it.profileId) }
+
     /** Only of those who may open the profile: its own, and for one with a limit those of the guardians */
     override fun checkPin(id: String, pin: String): PinAnswer? {
         val profile = profileOf(phone(id)) ?: return null
@@ -232,8 +240,9 @@ class PhonePairings(
     }
 
     @Synchronized
-    override fun synced(id: String, name: String, account: String) = change { phones ->
-        phones.map { if (it.id == id) it.copy(name = name, account = account, lastSync = System.currentTimeMillis()) else it }
+    override fun synced(id: String, name: String, account: String) {
+        change { phones -> phones.map { if (it.id == id) it.copy(name = name, account = account, lastSync = System.currentTimeMillis()) else it } }
+        _phones.value.firstOrNull { it.id == id }?.let { onSynced(it.profileId) }
     }
 
     @Synchronized

@@ -39,6 +39,7 @@ object Away {
         AwaySync(
             AppData.store, AwaySync.openStore(), { SecretStores.forApp("away-secrets") }, deviceName, { PhoneSync.pairings },
             { if (AppData.settings.value.phoneSync) PhoneSync.pairings.phones.value else emptyList() },
+            suggested = PhoneSuggestions.instance,
         ).also { it.onRemoved = ::soon }
     }
 

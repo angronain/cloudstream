@@ -28,6 +28,7 @@ import com.lagradost.cloudstream4.sync.PhoneTitle
 import com.lagradost.cloudstream4.sync.PinAnswer
 import com.lagradost.cloudstream4.sync.StorageFailure
 import com.lagradost.cloudstream4.sync.StorageGrant
+import com.lagradost.cloudstream4.sync.SuggestedRows
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncException
 import com.lagradost.cloudstream4.sync.SyncFailure
@@ -190,6 +191,28 @@ object DesktopSync {
         }
     }
 
+    // What the computers suggest
+
+    private fun rowsFile(account: Int) = "rows_$account.json"
+    private val suggestions = HashMap<Int, SuggestedRows?>()
+
+    /** For the profile of an account, null for one that syncs with nothing or has none yet */
+    fun suggestions(account: Int): SuggestedRows? {
+        if (!isAvailable || _computers.value.none { it.account == account && !it.forgotten }) return null
+        return synchronized(suggestions) {
+            suggestions.getOrPut(account) { folder?.let { File(it, rowsFile(account)) }?.takeIf { it.exists() }?.let { file -> runCatching { file.readText() }.getOrNull() }?.let(SuggestedRows::read) }
+        }
+    }
+
+    private fun suggested(account: Int, rows: SuggestedRows) {
+        synchronized(suggestions) {
+            if (!rows.replaces(suggestions(account))) return
+            suggestions[account] = rows
+            write(rowsFile(account), rows.text())
+        }
+        if (account == DataStoreHelper.selectedKeyIndex) SuggestedHome.changed(true)
+    }
+
     // Libraries
 
     private fun libraryFile(account: Int) = "library_$account.json"
@@ -211,6 +234,8 @@ object DesktopSync {
         libraries.remove(account)
         saved.remove(account)
         folder?.let { File(it, libraryFile(account)).delete() }
+        synchronized(suggestions) { suggestions.remove(account) }
+        folder?.let { File(it, rowsFile(account)).delete() }
     }
 
     /** Shows what the sync changed, if it was in the account in use */
@@ -336,7 +361,7 @@ object DesktopSync {
         val key = computer.pairingKey() ?: return@withContext SyncFailure.NotPaired
         try {
             changed = false
-            val result = storage.sync(key, deviceName, grant, computer.since, library(computer.account)) {
+            val result = storage.sync(key, deviceName, grant, computer.since, library(computer.account), { suggested(computer.account, it) }) {
                 val different = library(computer.account).apply()
                 save(computer.account)
                 if (different) show(computer.account)
@@ -446,9 +471,10 @@ object DesktopSync {
             val info = address.connect { socket ->
                 library.collect()
                 PhoneSession(socket.getInputStream(), socket.getOutputStream())
-                    .sync(key, deviceName, accountName(computer.account), computer.since.takeIf { computer.synced }, library)
+                    .sync(key, deviceName, accountName(computer.account), computer.since.takeIf { computer.synced }, library, suggestions(computer.account)?.mark.orEmpty())
             }
             finished(computer.with(info).copy(host = address.host, port = address.port))
+            info.rows?.let { suggested(computer.account, it) }
             null
         } catch (e: CancellationException) {
             throw e

@@ -44,6 +44,7 @@ import com.lagradost.cloudstream3.databinding.FragmentHomeBinding
 import com.lagradost.cloudstream3.databinding.HomeEpisodesExpandedBinding
 import com.lagradost.cloudstream3.databinding.HomeSelectMainpageBinding
 import com.lagradost.cloudstream3.databinding.TvtypesChipsBinding
+import com.lagradost.cloudstream3.desktopsync.SuggestedHome
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.observe
@@ -644,7 +645,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         if (isLayout(PHONE)) {
             return
         }
-        val (name, data) = page.entries.firstOrNull() ?: return
+        // A channel can only open what an extension has
+        val (name, data) = page.entries.firstOrNull { !SuggestedHome.isKey(it.key) } ?: return
         // Modifying homepage is an expensive operation, and therefore we avoid it at all cost
         if (name == lastSavedHomepage) {
             return

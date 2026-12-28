@@ -59,6 +59,8 @@ object PhoneSync {
             Away.phones,
             AppData.store.deviceId,
             Profiles::checkPin,
+            { PhoneSuggestions.instance.rows(it) },
+            PhoneSuggestions::refreshSoon,
         )
     }
 

@@ -74,6 +74,8 @@ internal class AwaySync(
     private val now: () -> Long = System::currentTimeMillis,
     /** Only for tests, a phone away from home must not send its password over plain http to whatever answers there */
     private val phonesUseHttp: Boolean = false,
+    /** For the phones of a profile */
+    private val suggested: PhoneSuggestions? = null,
 ) : PhonePairings.PhonesAway {
     private val secrets by lazy(secretStore)
 
@@ -292,7 +294,7 @@ internal class AwaySync(
     @Volatile
     private var written: Int? = null
 
-    private fun contentHash(file: SyncFile) = (file.contentHash() * 31 + issue.toInt()) * 31 + phones().map { it.id to pairings().person(it.id) }.hashCode()
+    private fun contentHash(file: SyncFile) = (file.contentHash() * 31 + issue.toInt()) * 31 + phones().map { Triple(it.id, pairings().person(it.id), suggested?.state(it.profileId)) }.hashCode()
 
     /** Tells if something here changed since the last sync */
     fun hasChanges(): Boolean = written.let { it != null && it != contentHash(store.syncFile(deviceName)) }
@@ -347,7 +349,7 @@ internal class AwaySync(
             folder.write(root.computers, root.computers.name(store.deviceId), deviceName, own.write())
             shared.forEach { (profile, key) ->
                 val library = store.data(profile)?.syncSnapshot("", "") ?: return@forEach
-                folder.write(key, key.name(store.deviceId), deviceName, StorageRecords.write(DesktopLibrary.records(library), folder.ahead))
+                folder.write(key, key.name(store.deviceId), deviceName, StorageRecords.write(DesktopLibrary.records(library), folder.ahead, rows = suggested?.rows(profile)))
             }
             written = content
         } finally {

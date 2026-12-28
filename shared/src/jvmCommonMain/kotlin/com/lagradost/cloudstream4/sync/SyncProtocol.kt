@@ -48,6 +48,8 @@ internal data class Hello(
     val profiles: Boolean = false,
     /** A PIN that was typed here and is only to be looked at, instead of syncing. The answer is a [PinAnswer]. */
     val pin: String? = null,
+    /** The [SuggestedRows.mark] of the rows it has, empty for none. Null if it does not show any. */
+    val rows: String? = null,
 )
 
 @Serializable
@@ -64,6 +66,8 @@ internal data class Welcome(
     val person: SyncProfile? = null,
     /** Further ones this device may have */
     val others: List<OfferedProfile> = emptyList(),
+    /** After the last [Done] comes a [Suggested] */
+    val rows: Boolean = false,
 )
 
 @Serializable
@@ -150,6 +154,10 @@ interface DesktopPairings {
     fun person(id: String): SyncProfile? = null
     fun others(id: String): List<OfferedProfile> = emptyList()
 
+    /** Whether there are suggestions to send at all, and what they are now. Null if there are none yet. */
+    val hasSuggestions: Boolean get() = false
+    fun suggestions(id: String): SuggestedRows? = null
+
     /** Whether [pin] is of someone who may open the profile it is paired with, null if this cannot be told */
     fun checkPin(id: String, pin: String): PinAnswer? = null
 }
@@ -192,6 +200,7 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
         // The later of the two, the phone's library can have been put back from a backup since
         val since = pairings.since(id)?.let { paired -> hello.since?.let { maxOf(paired, it + time - hello.time) } } ?: time
         val storage = if (hello.storage) runCatching { pairings.storage(id) } else Result.success(null)
+        val suggests = hello.rows != null && pairings.hasSuggestions
         channel.send(
             encode(
                 Welcome(
@@ -199,11 +208,14 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
                     storage = storage.getOrNull(), noStorage = storage.isSuccess && storage.getOrNull() == null,
                     person = if (hello.profiles) pairings.person(id)?.checked() else null,
                     others = if (hello.profiles) pairings.others(id).take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked().copy(guardians = emptyList())) } else emptyList(),
+                    rows = suggests,
                 )
             )
         )
         sync(channel, pairings.library(id), since)
         pairings.synced(id, name, account)
+        // Last, so that what the device just watched is not among them, and that nothing is lost if they do not arrive
+        if (suggests) channel.send(encode(Suggested(rows = runCatching { pairings.suggestions(id) }.getOrNull()?.takeIf { it.mark != hello.rows })))
     }
 
     private fun readKnock(frames: FrameStream, bytes: ByteArray): Knock? {
@@ -314,6 +326,8 @@ data class DesktopInfo(
     /** Null from an app that does not say it yet */
     val person: SyncProfile? = null,
     val others: List<OfferedProfile> = emptyList(),
+    /** Null if there are no others than the phone has */
+    val rows: SuggestedRows? = null,
 )
 
 /** The phone's side of one connection */
@@ -355,7 +369,8 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
         val knock = encode(Knock(id = key.id, nonce = offer.nonce, key = offer.key))
         frames.write(knock)
         val reply = frames.read(SyncProtocol.MAX_OPENING)
-        // Refusals come before any key, so they are only shown to the user and never change anything
+        // Refusals come before any key, so anybody in the network could send one. They are shown to the user, and at most
+        // make the app stop asking for PINs that nobody could look at anymore. Nothing is ever removed because of one.
         runCatching { decode<PairingAnswer>(reply) }.getOrNull()?.let { refusal(it.refused, it.version) }
         return offer.finish(frames, knock, key.secret, reply)
     }
@@ -376,13 +391,14 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
 
     /**
      * Syncs [library] both ways. [since] is when it was paired or put back from a backup, null if this was never finished. Nothing received is used before the desktop app confirmed its side of a round, so a
-     * connection that is cut leaves both libraries whole, and the next sync does the rest.
+     * connection that is cut leaves both libraries whole, and the next sync does the rest. [rows] is the [SuggestedRows.mark]
+     * of what the phone has of those, empty for nothing yet and null if it does not want any.
      */
-    fun sync(key: PairingKey, name: String, account: String, since: Long?, library: PhoneSyncLibrary, connected: (DesktopInfo) -> Unit = {}): DesktopInfo =
+    fun sync(key: PairingKey, name: String, account: String, since: Long?, library: PhoneSyncLibrary, rows: String? = null, connected: (DesktopInfo) -> Unit = {}): DesktopInfo =
         with(SyncProtocol) {
             val channel = connect(key)
             val asked = now()
-            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true, profiles = true)))
+            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true, profiles = true, rows = rows)))
             val welcome = decode<Welcome>(channel.receive(MAX_OPENING))
             val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage, welcome.person?.checked(), welcome.others.take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked()) })
             connected(info)
@@ -403,8 +419,12 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
                 channel.send(encode(Records(records = sending, more = more)))
                 decode<Done>(channel.receive(MAX_OPENING))
                 library.take(received.map { it.copy(time = (it.time - offset).coerceAtLeast(1)) })
-                if (!difference.more && !more) return info
+                if (!difference.more && !more) return info.copy(rows = rows(channel, welcome, offset))
             }
-            info
+            info.copy(rows = rows(channel, welcome, offset))
         }
+
+    /** The library is synced by now, so without them nothing is wrong */
+    private fun rows(channel: SecureChannel, welcome: Welcome, offset: Long): SuggestedRows? =
+        if (welcome.rows) runCatching { decode<Suggested>(channel.receive()).rows?.checked()?.let { it.copy(time = (it.time - offset).coerceAtLeast(0)) } }.getOrNull() else null
 }

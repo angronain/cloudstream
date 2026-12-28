@@ -18,6 +18,7 @@ import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.desktopsync.AgeLimit
+import com.lagradost.cloudstream3.desktopsync.SuggestedHome
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
 import com.lagradost.cloudstream3.mvvm.debugWarning
@@ -230,6 +231,28 @@ class HomeViewModel : ViewModel() {
         MutableLiveData<Resource<Map<String, ExpandableHomepageList>>>(Resource.Loading())
     val page: LiveData<Resource<Map<String, ExpandableHomepageList>>> = _page
 
+    /** What the desktop app suggests, see [SuggestedHome] */
+    private var suggested: Map<String, ExpandableHomepageList> = emptyMap()
+    private var suggestedFor = -1
+
+    private suspend fun loadSuggestions() {
+        suggestedFor = DataStoreHelper.selectedKeyIndex
+        suggested = SuggestedHome.rows()
+    }
+
+    private fun postPage() = _page.postValue(Resource.Success(SuggestedHome.merge(expandable, suggested)))
+
+    /** Newer suggestions are only shown when the page opens, so that nothing moves while someone looks at it. What is known by now goes at once. */
+    private fun reloadSuggestions(newest: Boolean) = ioSafe {
+        val before = suggested
+        if (newest || before.isEmpty() || suggestedFor != DataStoreHelper.selectedKeyIndex) loadSuggestions() else suggested = SuggestedHome.withoutKnown(before)
+        if (suggested != before && page.value is Resource.Success) postPage()
+    }
+
+    private fun suggestionsChanged(unused: Boolean) {
+        reloadSuggestions(newest = false)
+    }
+
     val lock: MutableSet<String> = mutableSetOf()
 
     suspend fun expandAndReturn(name: String): ExpandableHomepageList? {
@@ -269,7 +292,7 @@ class HomeViewModel : ViewModel() {
                     current.hasNext = false
                 }
             }
-            _page.postValue(Resource.Success(expandable))
+            postPage()
         }
 
         lock -= name
@@ -328,7 +351,9 @@ class HomeViewModel : ViewModel() {
         _randomItems.postValue(listOf())
 
         if (repo?.hasMainPage != true || !AgeLimit.allows(api)) {
-            _page.postValue(Resource.Success(emptyMap()))
+            expandable.clear()
+            loadSuggestions()
+            postPage()
             _preview.postValue(Resource.Failure(false, "No homepage"))
             return@ioSafe
         }
@@ -397,7 +422,8 @@ class HomeViewModel : ViewModel() {
                     } else {
                         _preview.postValue(Resource.Success((previewResponsesAdded.size < currentShuffledList.size) to previewResponses))
                     }
-                    _page.postValue(Resource.Success(expandable))
+                    loadSuggestions()
+                    postPage()
                 } catch (e: Exception) {
                     _randomItems.postValue(emptyList())
                     logError(e)
@@ -433,7 +459,9 @@ class HomeViewModel : ViewModel() {
     }
 
     private fun bookmarksUpdated(unused: Boolean) {
-        reloadStored()
+        loadResumeWatching()
+        loadStoredData()
+        reloadSuggestions(newest = false)
     }
 
     private fun afterPluginsLoaded(forceReload: Boolean) {
@@ -460,6 +488,7 @@ class HomeViewModel : ViewModel() {
         MainActivity.mainPluginsLoadedEvent += ::afterMainPluginsLoaded
         MainActivity.reloadHomeEvent += ::reloadHome
         MainActivity.reloadAccountEvent += ::reloadAccount
+        SuggestedHome.changed += ::suggestionsChanged
     }
 
     override fun onCleared() {
@@ -468,6 +497,7 @@ class HomeViewModel : ViewModel() {
         MainActivity.mainPluginsLoadedEvent -= ::afterMainPluginsLoaded
         MainActivity.reloadHomeEvent -= ::reloadHome
         MainActivity.reloadAccountEvent -= ::reloadAccount
+        SuggestedHome.changed -= ::suggestionsChanged
         super.onCleared()
     }
 
@@ -492,6 +522,7 @@ class HomeViewModel : ViewModel() {
     fun reloadStored() {
         loadResumeWatching()
         loadStoredData()
+        reloadSuggestions(newest = true)
     }
 
     fun click(load: LoadClickCallback) {
@@ -513,7 +544,7 @@ class HomeViewModel : ViewModel() {
 
             // if we don't need to reload and we have a valid homepage or currently loading the same thing then return
             val currentLoading = isCurrentlyLoadingName
-            if (!forceReload && (currentPage is Resource.Success && currentPage.value.isNotEmpty() || (currentLoading != null && currentLoading == preferredApiName))) {
+            if (!forceReload && (currentPage is Resource.Success && currentPage.value.any { !SuggestedHome.isKey(it.key) } || (currentLoading != null && currentLoading == preferredApiName))) {
                 return@ioSafe
             }
 

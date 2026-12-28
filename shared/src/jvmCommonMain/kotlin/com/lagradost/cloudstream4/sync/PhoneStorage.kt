@@ -29,6 +29,10 @@ class PhoneStorage(
     var person: SyncProfile? = null
         private set
 
+    /** The newest suggestions that were not read before, if there are any. To be saved before [memory]. */
+    var rows: SuggestedRows? = null
+        private set
+
     /**
      * Takes in what the others wrote and writes what is new here. [library] has to have collected the phone's changes,
      * and is to be applied after. Fails with [StorageFailure.Removed] when the desktop app removed this device.
@@ -81,6 +85,7 @@ class PhoneStorage(
         val own = key.name(pairing.id)
         folder.read(key, folder.names.filter(key::owns)) { _, file ->
             library.take(StorageRecords.read(file.body, folder.ahead, now(), since))
+            StorageRecords.readRows(file.body, folder.ahead, now())?.let { if (it.replaces(rows)) rows = it }
         }
         folder.write(key, own, name, StorageRecords.write(library.records().values, folder.ahead, since))
     }
