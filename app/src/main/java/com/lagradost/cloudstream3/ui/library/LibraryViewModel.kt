@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.CloudStreamApp.Companion.getKey
 import com.lagradost.cloudstream3.CloudStreamApp.Companion.setKey
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.throwAbleToResource
 import com.lagradost.cloudstream3.syncproviders.AccountManager
@@ -116,7 +117,7 @@ class LibraryViewModel : ViewModel() {
                 val pages = library.allLibraryLists.map {
                     SyncAPI.Page(
                         it.name,
-                        it.items
+                        AgeLimit.filter(it.items)
                     )
                 }
 

@@ -12,6 +12,8 @@ import androidx.lifecycle.viewModelScope
 import com.lagradost.api.Log
 import com.lagradost.cloudstream3.CloudStreamApp
 import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
+import com.lagradost.cloudstream3.desktopsync.LimitedTitle
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.launchSafe
@@ -247,7 +249,7 @@ class DownloadViewModel : ViewModel() {
         }
 
         updateStorageStats(visual)
-        postHeaders(visual)
+        postHeaders(AgeLimit.filter(visual) { LimitedTitle(it.data.name, movie = AgeLimit.isMovie(it.data.type), apiName = it.data.apiName, type = it.data.type) })
     }
 
     fun postHeaders(newValue: List<VisualDownloadCached.Header>? = null) {

@@ -25,6 +25,14 @@ class PhoneStorage(
     var memory: StorageMemory = memory
         private set
 
+    /** How the profile is now, if there was news of it. To be saved also after a [sync] that failed. */
+    var person: SyncProfile? = null
+        private set
+
+    /** The newest suggestions that were not read before, if there are any. To be saved before [memory]. */
+    var rows: SuggestedRows? = null
+        private set
+
     /**
      * Takes in what the others wrote and writes what is new here. [library] has to have collected the phone's changes,
      * and is to be applied after. Fails with [StorageFailure.Removed] when the desktop app removed this device.
@@ -59,12 +67,14 @@ class PhoneStorage(
         val box = StorageBox(pairing.storageKey)
         var found: StorageGrant? = null
         folder.read(box.key, listOf(box.name)) { name, file ->
-            val next = decode<StoredBox>(file.body).grant
+            val content = decode<StoredBox>(file.body)
+            val next = content.grant
             if (next == null) {
                 // Nobody else looks into it, and it has done its work
                 runCatching { folder.delete(name) }
                 throw StorageException(StorageFailure.Removed)
             }
+            content.person?.let { person = it.checked() }
             if (next.issue > grant.issue) found = next
         }
         return found
@@ -75,6 +85,7 @@ class PhoneStorage(
         val own = key.name(pairing.id)
         folder.read(key, folder.names.filter(key::owns)) { _, file ->
             library.take(StorageRecords.read(file.body, folder.ahead, now(), since))
+            StorageRecords.readRows(file.body, folder.ahead, now())?.let { if (it.replaces(rows)) rows = it }
         }
         folder.write(key, own, name, StorageRecords.write(library.records().values, folder.ahead, since))
     }

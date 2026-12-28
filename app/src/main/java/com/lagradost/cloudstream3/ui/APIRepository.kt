@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.SearchResponseList
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.fixUrl
+import com.lagradost.cloudstream3.desktopsync.AgeLimit
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safeApiCall
@@ -124,7 +125,7 @@ class APIRepository(val api: MainAPI) {
         return safeApiCall {
             withTimeout(getTimeout(api.searchTimeoutMs)) {
                 (api.search(query, page)
-                    ?: throw ErrorLoadingException())
+                    ?: throw ErrorLoadingException()).allowed()
                 //                .filter { typesActive.contains(it.type) }
             }
         }
@@ -139,10 +140,14 @@ class APIRepository(val api: MainAPI) {
                 newSearchResponseList(
                     api.quickSearch(query) ?: throw ErrorLoadingException(),
                     false
-                )
+                ).allowed()
             }
         }
     }
+
+    /** Without what is above the age limit of the account, if it has one */
+    private suspend fun SearchResponseList.allowed(): SearchResponseList =
+        if (AgeLimit.maxAge == null) this else newSearchResponseList(AgeLimit.filter(items), hasNext)
 
     suspend fun waitForHomeDelay() {
         val delta = api.sequentialMainPageScrollDelay + api.lastHomepageRequest - unixTimeMS
@@ -152,7 +157,7 @@ class APIRepository(val api: MainAPI) {
 
     suspend fun getMainPage(page: Int, nameIndex: Int? = null): Resource<List<HomePageResponse?>> {
         return safeApiCall {
-            withTimeout(getTimeout(api.getMainPageTimeoutMs)) {
+            AgeLimit.filterHome(withTimeout(getTimeout(api.getMainPageTimeoutMs)) {
                 api.lastHomepageRequest = unixTimeMS
 
                 nameIndex?.let { api.mainPage.getOrNull(it) }?.let { data ->
@@ -188,7 +193,7 @@ class APIRepository(val api: MainAPI) {
                         }
                     }
                 }
-            }
+            })
         }
     }
 
