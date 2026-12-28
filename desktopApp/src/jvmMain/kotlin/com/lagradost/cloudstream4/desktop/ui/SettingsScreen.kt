@@ -229,6 +229,7 @@ fun SettingsScreen() {
                 tr("Uses much less power and keeps 4K smooth. Turn it off if the picture has errors, it counts from the next video on."),
                 settings.hardwareDecoding,
             ) { on -> AppData.updateSettings { it.copy(hardwareDecoding = on) } }
+            SharpPictureSetting(settings.sharpPicture)
             Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 2160, 1080, 720, 480).forEach { quality ->

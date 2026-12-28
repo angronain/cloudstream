@@ -152,6 +152,19 @@ enum class PlayerKind { Internal, External }
 /** Which videos show pictures over the seek bar */
 enum class SeekPreviewMode { Off, Downloads, Always }
 
+/** When videos smaller than their place on the screen are drawn sharper, see SharpPicture */
+enum class SharpMode {
+    Off,
+    /** Not on battery, where it takes more than half a watt, and not while pictures are late because of it */
+    Automatic,
+    Always;
+
+    companion object {
+        /** On for the Macs with Apple Silicon, which do it with ease. Others are not measured, their owners can turn it on. */
+        val default: SharpMode get() = if (AppDirs.os == OperatingSystem.MacOS && System.getProperty("os.arch") == "aarch64") Automatic else Off
+    }
+}
+
 /** The lists bookmarks are sorted into, like in the Android app */
 enum class WatchList(private val english: String) {
     Watching("Watching"),
@@ -206,6 +219,8 @@ data class Settings(
     val nightMode: Boolean = false,
     /** Decodes on the video chip of a Mac, see VideoDecoding. Other systems let VLC pick. */
     val hardwareDecoding: Boolean = true,
+    /** Draws 720p and 1080p sharper on a larger screen, on the graphics chip */
+    val sharpPicture: SharpMode = SharpMode.default,
     /** Subtitle text size in percent */
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
