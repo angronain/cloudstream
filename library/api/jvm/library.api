@@ -8077,6 +8077,7 @@ public final class com/lagradost/cloudstream3/network/WebViewResolver : okhttp3/
 public final class com/lagradost/cloudstream3/network/WebViewResolver$Companion {
 	public final fun getDEFAULT_TIMEOUT ()J
 	public final fun getWebViewUserAgent ()Ljava/lang/String;
+	public final fun getWebViewUserAgent1 ()Ljava/lang/String;
 	public final fun setWebViewUserAgent (Ljava/lang/String;)V
 }
 

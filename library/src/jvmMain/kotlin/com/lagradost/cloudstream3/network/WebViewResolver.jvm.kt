@@ -3,6 +3,7 @@ package com.lagradost.cloudstream3.network
 import com.lagradost.cloudstream3.mvvm.debugException
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.nicehttp.requestCreator
+import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
@@ -12,7 +13,7 @@ import okhttp3.Response
  * @param interceptUrl will stop the WebView when reaching this url.
  * @param additionalUrls this will make resolveUsingWebView also return all other requests matching the list of Regex.
  * @param userAgent if null then will use the default user agent
- * @param useOkhttp will try to use the okhttp client as much as possible, but this might cause some requests to fail. Disable for cloudflare.
+ * @param useOkhttp not used here, the browser always loads the page itself
  * @param script pass custom js to execute
  * @param scriptCallback will be called with the result from custom js
  * @param timeout close webview after timeout
@@ -28,14 +29,24 @@ actual class WebViewResolver actual constructor(
 ) :
     Interceptor {
 
+    private val search = WebPageSearch(interceptUrl, additionalUrls, userAgent, script, scriptCallback, timeout)
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        return chain.proceed(request)
+        // Waiting for a page would freeze the app if the request is made on the thread that draws it
+        if (WebPageHook.current?.isUiThread() != false) return chain.proceed(request)
+        val fixedRequest = runBlocking { resolveUsingWebView(request).first }
+        return chain.proceed(fixedRequest ?: request)
     }
 
     actual companion object {
         actual val DEFAULT_TIMEOUT = 60_000L
         actual var webViewUserAgent: String? = null
+
+        /** Same name as on Android, where extensions call it */
+        @JvmName("getWebViewUserAgent1")
+        fun getWebViewUserAgent(): String? =
+            webViewUserAgent ?: WebPageHook.current?.userAgent()?.also { webViewUserAgent = it }
     }
 
     actual suspend fun resolveUsingWebView(
@@ -68,7 +79,8 @@ actual class WebViewResolver actual constructor(
         request: Request,
         requestCallBack: (Request) -> Boolean
     ): Pair<Request?, List<Request>> {
-        TODO("Not yet implemented")
+        // Without a browser nothing is found, as when the page never asks for the address
+        return WebPageHook.current?.search(request, search, requestCallBack) ?: (null to emptyList())
     }
 }
 

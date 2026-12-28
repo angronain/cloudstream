@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.sync.PairedPhone
 import com.lagradost.cloudstream4.desktop.sync.PhoneSync
@@ -97,7 +98,10 @@ internal fun PhoneSyncSettings(
                     // Read as digits, not as a number
                     modifier = Modifier.semantics { contentDescription = code.code.toList().joinToString(" ") },
                 )
-                if (profile.name.isNotBlank()) Text(tr("It will sync with the profile {0} only.", profile.name), style = small, color = gray)
+                // The main profile has no name of its own until there are others
+                if (profile.name.isNotBlank() || Profiles.list.collectAsState().value.size > 1) {
+                    Text(tr("It will sync with the profile {0} only.", profile.title), style = small, color = gray)
+                }
                 (state as? PhoneSyncState.Listening)?.addresses?.takeIf { it.isNotEmpty() }?.let { addresses ->
                     SelectionContainer {
                         Text(tr("If it does not find this computer, enter this address there: {0}", addresses.joinToString(tr(" or "))), style = small, color = gray)

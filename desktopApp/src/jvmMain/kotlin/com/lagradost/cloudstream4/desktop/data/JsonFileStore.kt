@@ -78,8 +78,17 @@ class JsonFileStore(private val file: File) {
     }
 
     private val fileLock = Any()
+    private var isDeleted = false
+
+    /** Removes the file for good, changes that are still made or waiting are not written anymore */
+    fun delete(): Unit = synchronized(fileLock) {
+        isDeleted = true
+        stores -= this
+        file.delete()
+    }
 
     private fun save(): Unit = synchronized(fileLock) {
+        if (isDeleted) return@synchronized
         // Cleared before taking the snapshot, so changes made while writing schedule another save
         if (!savePending.getAndSet(false)) return@synchronized
         try {

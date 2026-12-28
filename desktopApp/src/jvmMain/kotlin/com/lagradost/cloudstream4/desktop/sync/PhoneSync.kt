@@ -41,6 +41,7 @@ object PhoneSync {
     private var announcer: PhoneSyncAnnouncer? = null
     private var networks: Set<String> = emptySet()
     private var watch: Job? = null
+    private var profiles: Job? = null
 
     private val deviceName: String by lazy {
         runCatching { InetAddress.getLocalHost().hostName.removeSuffix(".local") }.getOrNull()?.takeIf { it.isNotBlank() } ?: AppDirs.os.name
@@ -51,8 +52,9 @@ object PhoneSync {
             JsonFileStore(File(AppDirs.dataDir, "phones.json")),
             { SecretStores.forApp("phone-secrets") },
             deviceName,
-            { Profiles.active.value },
-            { profileId -> AppData.syncSnapshot(deviceName, profileId) },
+            { Profiles.active.value.takeIf { Profiles.chosen.value } },
+            { Profiles.list.value },
+            { profileId -> if (Profiles.list.value.any { it.id == profileId }) AppData.syncSnapshot(deviceName, profileId) else null },
             { remote, profileId -> AppData.mergeSync(remote, profileId) },
         )
     }
@@ -73,6 +75,7 @@ object PhoneSync {
     private fun stop() {
         pairings.stopPairing()
         watch?.cancel()
+        profiles?.cancel()
         announcer?.close()
         announcer = null
         server?.close()
@@ -83,6 +86,7 @@ object PhoneSync {
     private fun listen() = try {
         server = PhoneSyncServer(pairings)
         announce()
+        profiles = scope.launch { Profiles.list.collect { pairings.forgetDeletedProfiles() } }
         // A laptop changes networks, and is often opened before it has one
         watch = scope.launch {
             while (true) {

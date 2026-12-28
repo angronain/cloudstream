@@ -5,9 +5,12 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.SecretStore
 import com.lagradost.cloudstream4.desktop.data.SyncSnapshot
+import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.sync.DesktopPairings
 import com.lagradost.cloudstream4.sync.PairingCode
 import com.lagradost.cloudstream4.sync.PairingKey
+import com.lagradost.cloudstream4.sync.SyncException
+import com.lagradost.cloudstream4.sync.SyncFailure
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +22,6 @@ data class PairedPhone(
     /** The account in its app */
     val account: String,
     val profileId: String,
-    val profileName: String = "",
     val pairedAt: Long = 0,
     /** 0 until a sync was finished, which can only add */
     val lastSync: Long = 0,
@@ -33,8 +35,11 @@ class PhonePairings(
     private val store: JsonFileStore,
     secretStore: () -> SecretStore,
     override val deviceName: String,
-    private val profile: () -> Profile,
-    private val snapshot: (String) -> SyncSnapshot,
+    /** The profile in use, null until someone said who is watching */
+    private val profile: () -> Profile?,
+    private val profiles: () -> List<Profile>,
+    /** Null for a profile that was deleted */
+    private val snapshot: (String) -> SyncSnapshot?,
     private val merge: (SyncSnapshot, String) -> Unit,
 ) : DesktopPairings {
     private val secrets by lazy(secretStore)
@@ -52,11 +57,14 @@ class PhonePairings(
         store.set("phones", _phones.value)
     }
 
-    /** Shows a new code, for the profile in use. The others are not offered, they can have an age limit or a PIN. */
+    /**
+     * Shows a new code, only ever for the profile in use: whoever may use it got past its PIN, see ProfileRules.toOpen,
+     * and from a profile with an age limit there is no way to pair with one that has none.
+     */
     @Synchronized
     fun startPairing() {
         stopPairing()
-        _pairing.value = PairingCode() to profile()
+        _pairing.value = PairingCode() to (profile() ?: return)
     }
 
     @Synchronized
@@ -65,11 +73,12 @@ class PhonePairings(
         _pairing.value = null
     }
 
-    override fun code(): PairingCode? = _pairing.value?.takeIf { it.second.id == profile().id }?.first
+    override fun code(): PairingCode? = _pairing.value?.takeIf { it.second.id == profile()?.id }?.first
 
     @Synchronized
     override fun secret(id: String): ByteArray? {
-        if (_phones.value.none { it.id == id }) return null
+        val phone = _phones.value.firstOrNull { it.id == id } ?: return null
+        if (profileOf(phone) == null) return null
         return keys[id] ?: try {
             secrets.get(name(id))?.let(::unhex)?.takeIf { it.size == 64 }?.copyOf(32)?.also { keys[id] = it }
         } catch (t: Throwable) {
@@ -82,20 +91,29 @@ class PhonePairings(
     override fun paired(key: PairingKey, name: String, account: String) {
         // Pairing can have been stopped, or the profile changed, while the phone was at it
         val profile = checkNotNull(_pairing.value) { "No longer pairing" }.second
+        check(profiles().any { it.id == profile.id }) { "The profile was deleted" }
         secrets.set(name(key.id), hex(key.secret + key.storageKey))
         keys[key.id] = key.secret
-        change { it + PairedPhone(key.id, name, account, profile.id, profile.name, System.currentTimeMillis()) }
+        change { it + PairedPhone(key.id, name, account, profile.id, System.currentTimeMillis()) }
         _pairing.value = null
     }
 
     private fun phone(id: String) = checkNotNull(_phones.value.firstOrNull { it.id == id }) { "No longer paired" }
 
     override fun since(id: String) = phone(id).let { if (it.lastSync == 0L) null else it.pairedAt }
-    override fun profileName(id: String) = phone(id).profileName
+    private fun profileOf(phone: PairedPhone) = profiles().firstOrNull { it.id == phone.profileId }
 
+    /** With a single profile there is nothing to tell apart */
+    override fun profileName(id: String) = profileOf(phone(id))?.let { if (profiles().size > 1) it.title else it.name }.orEmpty()
+
+    /** Always of the profile it was paired with, whichever one is in use. When that is deleted meanwhile the sync ends there. */
     override fun library(id: String): DesktopLibrary {
         val profileId = phone(id).profileId
-        return DesktopLibrary({ snapshot(profileId) }, { merge(it, profileId) })
+        fun current() = snapshot(profileId) ?: throw SyncException(SyncFailure.NotPaired)
+        return DesktopLibrary(::current) { changes ->
+            current()
+            merge(changes, profileId)
+        }
     }
 
     @Synchronized
@@ -110,8 +128,8 @@ class PhonePairings(
         runCatching { secrets.remove(name(id)) }.onFailure { AppLog.log("Phone sync: could not remove a key, ${it.javaClass.simpleName}") }
     }
 
-    /** For when a profile is deleted, its phones have nothing left to sync with */
-    fun forgetProfile(profileId: String) = _phones.value.filter { it.profileId == profileId }.forEach { forget(it.id) }
+    /** The phones of deleted profiles have nothing left to sync with */
+    fun forgetDeletedProfiles() = _phones.value.filter { profileOf(it) == null }.forEach { forget(it.id) }
 
     private fun name(id: String) = "phone/$id"
     private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }

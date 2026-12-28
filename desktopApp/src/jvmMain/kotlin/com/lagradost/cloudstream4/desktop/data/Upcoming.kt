@@ -54,7 +54,10 @@ data class UpcomingEpisode(
     val today: LocalDate,
 )
 
-/** When the next episodes of the shows in the history and bookmarks come out, from TMDB */
+/**
+ * When the next episodes of the shows in the history and bookmarks come out, from TMDB. Asked for the shows of the
+ * active profile, what is known about a show is the same for all of them.
+ */
 object Upcoming {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val file = File(AppDirs.cacheDir, "upcoming.json")
@@ -102,19 +105,22 @@ object Upcoming {
         _now.value = System.currentTimeMillis()
         if (!started || !AppData.settings.value.upcomingEpisodes) return
         if (_now.value - failedAt in 0 until HOUR_MS || !refreshing.compareAndSet(false, true)) return
+        val library = AppData.library
+        fun showsOf(data: ProfileData) = followed(data.history.value, data.bookmarks.value, data.watchLists.value)
         scope.launch {
             try {
-                val shows = followed(AppData.history.value, AppData.bookmarks.value, AppData.watchLists.value).map { it.copy(media = withKnownIds(it.media)) }
+                val shows = showsOf(library).map { it.copy(media = withKnownIds(it.media)) }
                 if (shows.none { isStale(_entries.value[it.media.url], it.media, _now.value) }) return@launch
                 val worked = refresh(shows, _entries.value, _now.value, ShowLookup::find, Tmdb::schedule) { url, entry -> _entries.update { it + (url to entry) } }
                 if (!worked) failedAt = System.currentTimeMillis()
-                val urls = shows.mapTo(HashSet()) { it.media.url }
+                val urls = AppData.store.all.flatMapTo(HashSet()) { data -> showsOf(data).map { it.media.url } }
                 _entries.update { entries -> entries.filterKeys { it in urls } }
                 mapper.writeValue(file, _entries.value)
             } catch (t: Throwable) {
                 logError(t)
             } finally {
                 refreshing.set(false)
+                if (AppData.library !== library) refreshIfDue()
             }
         }
     }

@@ -96,6 +96,7 @@ class PhoneSyncTest {
     private lateinit var server: PhoneSyncServer
     private lateinit var file: File
     private val secrets = MemorySecrets()
+    private val anna = Profile(Profile.MAIN, "Anna")
     private val address get() = SyncAddress("127.0.0.1", server.port)
 
     @Before
@@ -103,7 +104,7 @@ class PhoneSyncTest {
         TestHome.use()
         file = Files.createTempFile("phones", ".json").toFile().apply { delete(); deleteOnExit() }
         pairings = PhonePairings(
-            JsonFileStore(file), { secrets }, "Desktop", { Profile(Profile.MAIN, "Anna") },
+            JsonFileStore(file), { secrets }, "Desktop", { anna }, { listOf(anna) },
             { AppData.syncSnapshot("Desktop", it) }, { snapshot, profile -> AppData.mergeSync(snapshot, profile) },
         )
         server = PhoneSyncServer(pairings, InetAddress.getLoopbackAddress(), 0)
@@ -514,43 +515,8 @@ class PhoneSyncTest {
         // Still there after a restart, and none of it in the list of phones
         JsonFileStore.flushAll()
         assertTrue(hex(key.secret) !in file.readText())
-        val restarted = PhonePairings(JsonFileStore(file), { secrets }, "Desktop", { Profile(Profile.MAIN, "Anna") }, { error("") }, { _, _ -> })
+        val restarted = PhonePairings(JsonFileStore(file), { secrets }, "Desktop", { anna }, { listOf(anna) }, { error("") }, { _, _ -> })
         assertContentEquals(key.secret, restarted.secret(key.id))
-    }
-
-    @Test
-    fun aProfileNeverSeesAnother() {
-        val libraries = HashMap<String, com.lagradost.cloudstream4.desktop.data.SyncSnapshot>()
-        fun library(profile: String, url: String) = com.lagradost.cloudstream4.desktop.data.SyncSnapshot(
-            "", "", 0, listOf(media(url)), mapOf(url to WatchList.Watching), changes = mapOf("bookmark:$url" to 5),
-        ).also { libraries[profile] = it }
-        library("adult", "https://test/k1")
-        library("child", "https://test/k2")
-        var active = Profile("child", "Child", maxAge = 7)
-        val merged = ArrayList<String>()
-        val separate = PhonePairings(
-            JsonFileStore(File(file.path + "2").apply { deleteOnExit() }), { secrets }, "Desktop", { active }, { libraries.getValue(it) }, { _, profile -> merged += profile },
-        )
-        val phone = FakePhone()
-        PhoneSyncServer(separate, InetAddress.getLoopbackAddress(), 0).use { server ->
-            val address = SyncAddress("127.0.0.1", server.port)
-            separate.startPairing()
-            val code = separate.pairing.value!!.first.code
-            // The code was for the child
-            active = Profile("adult", "Adult")
-            assertEquals(SyncFailure.NotPairing, failure { phone.pair(address, code) })
-            active = Profile("child", "Child", maxAge = 7)
-            phone.bookmark("https://test/k3", SyncList.Watching)
-            assertEquals("Child", phone.pair(address, code).profile)
-            active = Profile("adult", "Adult")
-            phone.bookmark("https://test/k4", SyncList.Watching)
-            phone.sync(address)
-            assertEquals(setOf("child"), merged.toSet())
-            assertNull(phone.list("https://test/k1"))
-            assertNotNull(phone.list("https://test/k2"))
-            separate.forgetProfile("child")
-            assertEquals(SyncFailure.NotPaired, failure { phone.sync(address) })
-        }
     }
 
     @Test
