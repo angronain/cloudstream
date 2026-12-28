@@ -370,8 +370,8 @@ class PhoneLibrary(private val store: PhoneStore, state: State = State(), privat
             val watched = local.watched || SyncRecord.isWatched(local.positionMs, local.durationMs)
             if (watched == value.watched && (watched || (local.positionMs == value.positionMs && local.durationMs == value.durationMs))) return false
         }
-        // Android keeps no place in videos under half a minute
-        if (!value.watched && value.durationMs < 30_000) return false
+        // Android keeps no place in videos under half a minute. No length at all is an episode that was marked as not watched.
+        if (!value.watched && value.durationMs < 30_000 && !(value.durationMs == 0L && local?.watched == true)) return false
         store.setPosition(id, PhonePosition(value.positionMs, value.durationMs, value.watched, record.time))
         return true
     }

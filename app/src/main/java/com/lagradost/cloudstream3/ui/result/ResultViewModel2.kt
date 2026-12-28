@@ -56,6 +56,8 @@ import com.lagradost.cloudstream3.amap
 import com.lagradost.cloudstream3.isEpisodeBased
 import com.lagradost.cloudstream3.isLiveStream
 import com.lagradost.cloudstream3.metaproviders.SyncRedirector
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
+import com.lagradost.cloudstream3.desktopsync.LibraryTimes
 import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.debugAssert
 import com.lagradost.cloudstream3.mvvm.debugException
@@ -373,7 +375,7 @@ fun LoadResponse.getId(): Int {
         ?: getLoadResponseIdFromUrl(uniqueUrl, apiName)
 }
 
-private fun getLoadResponseIdFromUrl(url: String, apiName: String): Int {
+internal fun getLoadResponseIdFromUrl(url: String, apiName: String): Int {
     return url.replace(getApiFromNameNull(apiName)?.mainUrl ?: "", "").replace("/", "")
         .hashCode()
 }
@@ -1335,6 +1337,7 @@ class ResultViewModel2 : ViewModel() {
                     getFolderName("$currentAccount/$VIDEO_WATCH_STATE", it),
                     watchStateString
                 )
+                LibraryTimes.changed(editor, LibraryTimes.POSITION, it)
             }
         }
     }
@@ -2178,6 +2181,7 @@ class ResultViewModel2 : ViewModel() {
             updateFillers(loadResponse)
         }
 
+        // The ids are also made in desktopsync/TitlePages.kt, they have to stay the same
         val allEpisodes = when (loadResponse) {
             is AnimeLoadResponse -> {
                 val existingEpisodes = HashSet<Int>()
@@ -2693,6 +2697,7 @@ class ResultViewModel2 : ViewModel() {
                     )
                     if (loadTrailers)
                         loadTrailers(data.value)
+                    DesktopSync.titleLoaded(data.value, validUrl, mainId)
                     postSuccessful(
                         data.value,
                         mainId,

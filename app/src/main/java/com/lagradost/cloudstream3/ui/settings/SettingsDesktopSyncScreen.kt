@@ -1,0 +1,117 @@
+package com.lagradost.cloudstream3.ui.settings
+
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.lagradost.cloudstream3.R
+import com.lagradost.cloudstream3.desktopsync.DesktopSync
+import com.lagradost.cloudstream3.desktopsync.PairedDesktop
+import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream4.compose.ActionDialog
+import com.lagradost.cloudstream4.sync.SyncFailure
+import com.mihon.presentation.settings.Preference
+import com.mihon.presentation.settings.SearchableSettings
+import kotlinx.collections.immutable.persistentListOf
+import java.text.DateFormat
+import java.util.Date
+
+/** Syncing with the fork's desktop app, see [DesktopSync] */
+object SettingsDesktopSyncScreen : SearchableSettings {
+    @Composable
+    override fun getTitleRes(): String = stringResource(R.string.desktop_sync)
+
+    @get:StringRes
+    val SyncFailure.message: Int
+        get() = when (this) {
+            SyncFailure.OldDesktop -> R.string.desktop_sync_old_desktop
+            SyncFailure.OldPhone -> R.string.desktop_sync_old_phone
+            SyncFailure.NotPaired -> R.string.desktop_sync_not_paired
+            SyncFailure.NotPairing -> R.string.desktop_sync_not_pairing
+            SyncFailure.WrongCode -> R.string.desktop_sync_wrong_code
+            SyncFailure.Unreachable -> R.string.desktop_sync_unreachable
+            SyncFailure.Broken -> R.string.desktop_sync_broken
+        }
+
+    @Composable
+    private fun status(computer: PairedDesktop, failure: SyncFailure?, syncing: Boolean): String {
+        val state = when {
+            syncing -> stringResource(R.string.desktop_sync_syncing)
+            failure != null -> stringResource(failure.message)
+            else -> null
+        }
+        val last = if (computer.lastSync == 0L) null else stringResource(
+            R.string.desktop_sync_last_format, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(computer.lastSync))
+        )
+        return listOfNotNull(state, last).joinToString("\n")
+    }
+
+    @Composable
+    override fun getPreferences(): List<Preference> {
+        val computers by DesktopSync.computers.collectAsState()
+        val failures by DesktopSync.failures.collectAsState()
+        val syncing by DesktopSync.syncing.collectAsState()
+        val context = LocalContext.current
+        val accounts = remember(computers) { DataStoreHelper.getAccounts(context) }
+
+        var pairing by remember { mutableStateOf(false) }
+        if (pairing) DesktopPairingDialog { pairing = false }
+
+        var removing by remember { mutableStateOf<PairedDesktop?>(null) }
+        removing?.let { computer ->
+            ActionDialog(
+                title = stringResource(R.string.desktop_sync_remove),
+                text = stringResource(R.string.desktop_sync_remove_format, computer.name),
+                confirmText = stringResource(R.string.delete),
+                dismissText = stringResource(R.string.cancel),
+                dismiss = { removing = null },
+                confirm = {
+                    DesktopSync.remove(computer)
+                    removing = null
+                }
+            )
+        }
+
+        val paired = Preference.PreferenceGroup(
+            title = stringResource(R.string.desktop_sync_computers),
+            enabled = computers.isNotEmpty(),
+            preferenceItems = computers.map { computer ->
+                val account = accounts.firstOrNull { it.keyIndex == computer.account }?.name.orEmpty()
+                // Which library goes where is what matters when a family shares both
+                val names = listOf(computer.name, computer.profile).filter { it.isNotBlank() }.joinToString(", ")
+                Preference.PreferenceItem.TextPreference(
+                    title = "$account ↔ $names",
+                    subtitle = status(computer, failures[computer.id], syncing),
+                    icon = painterResource(R.drawable.baseline_sync_24),
+                    onClick = { removing = computer }
+                )
+            } + Preference.PreferenceItem.TextPreference(
+                title = stringResource(R.string.desktop_sync_now),
+                enabled = !syncing,
+                icon = painterResource(R.drawable.baseline_sync_24),
+                onClick = { DesktopSync.syncNow() }
+            )
+        )
+        return persistentListOf(
+            paired,
+            Preference.PreferenceGroup(
+                title = stringResource(R.string.desktop_sync),
+                preferenceItems = persistentListOf(
+                    Preference.PreferenceItem.TextPreference(
+                        title = stringResource(R.string.desktop_sync_add),
+                        subtitle = stringResource(R.string.desktop_sync_add_des),
+                        icon = painterResource(R.drawable.ic_baseline_add_24),
+                        onClick = { pairing = true }
+                    ),
+                    Preference.PreferenceItem.InfoPreference(stringResource(R.string.desktop_sync_info)),
+                )
+            )
+        )
+    }
+}
