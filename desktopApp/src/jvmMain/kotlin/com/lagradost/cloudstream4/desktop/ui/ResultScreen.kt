@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.ContentLimit
 import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.animation.animateColorAsState
@@ -313,7 +314,8 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
     // Providers often only have a poster, TMDB has wide artwork for most titles
     val tmdb by produceState<TmdbTitle?>(null, response) {
         if (response.backgroundPosterUrl == null) {
-            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie()) }.getOrNull()
+            // Can be another title, whose artwork is not for everybody
+            value = runCatching { Tmdb.find(response.name, response.year, response.type.isMovie())?.takeIf { ContentLimit.allows(it) } }.getOrNull()
         }
     }
     var ambient by remember(media) { mutableStateOf(DefaultAmbient) }

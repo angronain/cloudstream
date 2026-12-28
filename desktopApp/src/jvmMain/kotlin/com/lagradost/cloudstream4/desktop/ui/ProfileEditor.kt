@@ -70,14 +70,19 @@ internal fun ProfileEditor(id: String?) {
     var newPin by remember(id) { mutableStateOf("") }
     var removePin by remember(id) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    // What is missing is only pointed out once someone wants to save
+    var tried by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     // Only the main profile has a name to fall back on
-    val complete = (draft.name.isNotBlank() || id == Profile.MAIN) && (newPin.isEmpty() || PinHash.isValid(newPin))
+    val named = draft.name.isNotBlank() || id == Profile.MAIN
+    val pinComplete = newPin.isEmpty() || PinHash.isValid(newPin)
+    val complete = named && pinComplete
 
     fun close() {
         navigator.profilePage = ProfilePage.Manage
     }
     fun save() {
+        tried = true
         if (!complete || saving) return
         saving = true
         scope.launch {
@@ -111,6 +116,8 @@ internal fun ProfileEditor(id: String?) {
                     Modifier.weight(1f).onEnter(::save),
                     label = { Text(tr("Name")) },
                     placeholder = if (id == Profile.MAIN) ({ Text(tr("Main profile")) }) else null,
+                    isError = tried && !named,
+                    supportingText = if (tried && !named) ({ Text(tr("Give the profile a name")) }) else null,
                     singleLine = true, shape = RoundedCornerShape(14.dp),
                 )
             }
@@ -165,6 +172,7 @@ internal fun ProfileEditor(id: String?) {
                     PinField(
                         newPin, { newPin = it; removePin = false },
                         if (saved?.pin != null) tr("New PIN, 4 to 8 digits") else tr("4 to 8 digits"), Modifier.widthIn(max = 260.dp).onEnter(::save),
+                        isError = tried && !pinComplete,
                     )
                     if (saved?.pin != null) Choice(tr("Remove PIN"), removePin, Role.Checkbox) {
                         removePin = !removePin

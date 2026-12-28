@@ -67,6 +67,7 @@ import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvSeriesSearchResponse
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.data.ContentLimit
 import com.lagradost.cloudstream4.desktop.data.ALL_SOURCES
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
@@ -247,7 +248,7 @@ fun Spotlight(items: List<SpotlightItem>, height: androidx.compose.ui.unit.Dp) {
     val selected = items.firstOrNull { it.key == selectedKey } ?: items.first()
     val details = remember { mutableStateMapOf<String, TmdbDetails?>() }
     LaunchedEffect(items.map { it.key }) {
-        items.forEach { item -> if (item.key !in details) launch { details[item.key] = SpotlightCache.load(item) } }
+        items.forEach { item -> if (item.key !in details) launch { details[item.key] = SpotlightCache.load(item)?.takeIf { ContentLimit.allows(it.title) } } }
     }
     var ambient by remember { mutableStateOf(DefaultAmbient) }
     val background by animateColorAsState(ambient, tween(600))

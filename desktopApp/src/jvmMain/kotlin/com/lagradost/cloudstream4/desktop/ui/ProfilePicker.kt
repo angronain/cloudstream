@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -96,9 +97,6 @@ internal fun ProfilePicker(managing: Boolean) {
     val active by Profiles.active.collectAsState()
     val first = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    // Enter opens the profile that was used last
-    LaunchedEffect(managing) { runCatching { first.requestFocus() } }
-
     BoxWithConstraints(
         Modifier.fillMaxSize().onPreviewKeyEvent { event ->
             val direction = when (event.key) {
@@ -112,6 +110,8 @@ internal fun ProfilePicker(managing: Boolean) {
             true
         }
     ) {
+        // Enter opens the profile that was used last
+        LaunchedEffect(managing) { first.requestFocus() }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 40.dp, vertical = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -172,12 +172,13 @@ private fun ProfileTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val focused by interaction.collectIsFocusedAsState()
+    // Not from the interactions, those are missed when it gets the focus as it appears
+    var focused by remember { mutableStateOf(false) }
     val lift by animateFloatAsState(if (hovered || focused) 1.06f else 1f, tween(160))
     val content = MaterialTheme.colorScheme.onBackground
     val shape = RoundedCornerShape(TileSize * 0.22f)
     Column(
-        modifier.width(TileSize).hoverable(interaction)
+        modifier.onFocusChanged { focused = it.isFocused }.width(TileSize).hoverable(interaction)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             // One thing to VoiceOver, with all there is to know about it
             .semantics(mergeDescendants = true) { contentDescription = spoken },

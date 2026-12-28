@@ -126,12 +126,13 @@ internal fun PinCard(request: PinRequest, onCancel: () -> Unit, onRight: () -> U
 
 /** Takes only digits, and shows dots */
 @Composable
-internal fun PinField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
+internal fun PinField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, isError: Boolean = false) {
     OutlinedTextField(
         value = value,
         onValueChange = { text -> onChange(text.filter { it in '0'..'9' }.take(PinHash.DIGITS.last)) },
         label = { Text(label) },
         singleLine = true,
+        isError = isError,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         shape = RoundedCornerShape(14.dp),

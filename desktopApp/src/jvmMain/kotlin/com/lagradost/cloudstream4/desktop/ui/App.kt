@@ -43,6 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.CommonActivity
@@ -208,6 +210,8 @@ private val TopBarHeight = 64.dp
 @Composable
 private fun TopBar(navigator: Navigator, overHome: Boolean) {
     val content = if (overHome) Color.White else MaterialTheme.colorScheme.onBackground
+    // The names of all tabs do not fit in a small window, in some languages. Only the one that is open keeps its name then
+    val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 1080.dp
     Row(
         Modifier.fillMaxWidth().height(TopBarHeight)
             .background(
@@ -240,8 +244,8 @@ private fun TopBar(navigator: Navigator, overHome: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(painterResource(tab.icon), null, tint = content.copy(alpha = if (selected) 1f else 0.7f), modifier = Modifier.size(18.dp))
-                Text(
+                Icon(painterResource(tab.icon), tab.title.takeIf { narrow && !selected }, tint = content.copy(alpha = if (selected) 1f else 0.7f), modifier = Modifier.size(18.dp))
+                if (!narrow || selected) Text(
                     tab.title,
                     color = content.copy(alpha = if (selected) 1f else 0.7f),
                     style = MaterialTheme.typography.labelLarge,
