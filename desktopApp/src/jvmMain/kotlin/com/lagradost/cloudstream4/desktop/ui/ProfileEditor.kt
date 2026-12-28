@@ -45,6 +45,7 @@ import com.lagradost.cloudstream4.desktop.data.PinHash
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.ProfileRules
 import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.languageName
 import com.lagradost.cloudstream4.desktop.data.title
 import com.lagradost.cloudstream4.desktop.data.tr
 import kotlinx.coroutines.NonCancellable
@@ -88,7 +89,7 @@ internal fun ProfileEditor(id: String?) {
         scope.launch {
             val profile = if (id == null) Profiles.create(draft) else saved?.also { old ->
                 Profiles.edit(old.id) {
-                    it.copy(name = draft.name, avatar = draft.avatar, maxAge = draft.maxAge, likedGenres = draft.likedGenres, hiddenGenres = draft.hiddenGenres)
+                    it.copy(name = draft.name, avatar = draft.avatar, maxAge = draft.maxAge, likedGenres = draft.likedGenres, hiddenGenres = draft.hiddenGenres, likedLanguages = draft.likedLanguages)
                 }
             }
             // Also when the editor is closed meanwhile, the profile would be without the PIN that was typed for it
@@ -167,6 +168,10 @@ internal fun ProfileEditor(id: String?) {
                 }
             }
 
+            Part(tr("Preferred languages"), tr("The languages movies and shows were made in. The recommendations go by what is watched unless you choose some.")) {
+                Languages(draft.likedLanguages) { draft = draft.copy(likedLanguages = it) }
+            }
+
             Part(tr("PIN"), tr("Asked before anyone opens this profile. On a profile without an age limit it also guards the limits of the others.")) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     PinField(
@@ -232,6 +237,21 @@ private fun Genres(chosen: Set<Int>, onChange: (Genre, Boolean) -> Unit) {
         Genre.entries.forEach { genre ->
             val on = genre.isIn(chosen)
             Choice(genre.title, on, Role.Checkbox) { onChange(genre, !on) }
+        }
+    }
+}
+
+/** As ISO 639-1 codes, except TMDB's own one for Cantonese */
+private val Languages = listOf("en", "zh", "cn", "ja", "ko", "fr", "es", "it", "de", "hi", "tr", "pt", "ru", "ar", "th")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Languages(chosen: Set<String>, onChange: (Set<String>) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Choice(tr("Learn from what I watch"), chosen.isEmpty(), Role.Checkbox) { onChange(emptySet()) }
+        (Languages + chosen).distinct().forEach { code ->
+            val on = code in chosen
+            Choice(languageName(code).replaceFirstChar(Char::uppercase), on, Role.Checkbox) { onChange(if (on) chosen - code else chosen + code) }
         }
     }
 }

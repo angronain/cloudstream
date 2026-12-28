@@ -186,9 +186,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value) { RatedTitle.of(it) }.items
     val episodeChecks by AppData.episodeChecks.collectAsState()
     val newEpisodesOn = AppData.settings.collectAsState().value.newEpisodeChecks
-    val recommendationsOn = AppData.settings.collectAsState().value.recommendations
-    val recommendations by Recommendations.items.collectAsState()
-    val dismissed by AppData.dismissedRecommendations.collectAsState()
+    val suggestions = rememberSuggestions(atTop = !navigator.heroScrolled)
 
     val upcoming = rememberAllowed(rememberUpcoming()) { RatedTitle.of(it.media) }.items
 
@@ -200,9 +198,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val watching = history.filter {
         (it.episodeName != null || it.episodeData?.let { data -> positions[data]?.isFinished } != true) && it !in withNew
     }
-    val suggested = rememberAllowed(
-        remember(recommendationsOn, recommendations, dismissed) { if (recommendationsOn) recommendations.filter { it.title.key !in dismissed } else emptyList() },
-    ) { RatedTitle.of(it.title) }.items
+    val suggested = suggestions.feed.items
     val featured = rememberAllowed(state.rows.firstOrNull()?.list.orEmpty()) { RatedTitle.of(it) }.items
 
     // The spotlight: new episodes first, then what is being watched, then recommendations, or the Home source on a fresh install
@@ -269,14 +265,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
 
             if (upcoming.isNotEmpty()) item { UpcomingRow(upcoming) }
 
-            if (suggested.isNotEmpty()) {
-                item {
-                    SectionTitle(tr("Recommended for you"))
-                    LazyRow(contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(suggested, key = { it.title.key }) { RecommendationCard(it) }
-                    }
-                }
-            }
+            suggestionRows(suggestions)
 
             if (bookmarks.isNotEmpty()) {
                 item {
@@ -371,35 +360,4 @@ private fun SourceHeader(state: HomeState, providers: List<MainAPI>, viewModel: 
             )
         }
     }
-}
-
-/** A TMDB title, opening it goes to its page on the default source, or searches for it */
-@Composable
-private fun RecommendationCard(item: Recommendation) {
-    val navigator = LocalNavigator.current
-    val scope = rememberCoroutineScope()
-    var opening by remember { mutableStateOf(false) }
-    fun open() {
-        if (opening) return
-        opening = true
-        scope.launch {
-            openOnDefaultSource(item.title.name, item.title.year, navigator)
-            opening = false
-        }
-    }
-    PosterCard(
-        title = item.title.name,
-        posterUrl = item.title.posterUrl,
-        headers = null,
-        subtitle = item.because.takeIf { it.isNotEmpty() }?.let { tr("Because of {0}", it) } ?: item.title.year?.toString(),
-        isPreparing = opening,
-        menu = {
-            listOf(
-                ContextMenuItem(tr("Open")) { open() },
-                ContextMenuItem(tr("Search all extensions")) { navigator.searchFor(item.title.name) },
-                ContextMenuItem(tr("Not interested")) { Recommendations.dismiss(item) },
-            )
-        },
-        onClick = ::open,
-    )
 }

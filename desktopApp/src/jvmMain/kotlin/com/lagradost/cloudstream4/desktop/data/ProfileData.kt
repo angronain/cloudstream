@@ -93,11 +93,16 @@ class ProfileData internal constructor(
         if (history != _history.value) _history.persist("history") { history }
     }
 
+    /** How the shows of the history are watched, by url. For the recommendations */
+    private val _watchHabits = MutableStateFlow(store.get("watchHabits", emptyMap<String, WatchHabit>()))
+    val watchHabits: StateFlow<Map<String, WatchHabit>> = _watchHabits.asStateFlow()
+
     /** Source last used for any episode of the show at [mediaUrl] */
     fun showSource(mediaUrl: String): SavedSource? = _history.value.firstOrNull { it.media.url == mediaUrl }?.source
 
     /** Keeps one history entry per show, the most recently watched episode, newest first */
     fun saveProgress(progress: WatchProgress, source: SavedSource? = null) {
+        WatchHabits.add(_watchHabits.value, progress)?.let { habits -> _watchHabits.persist("watchHabits") { habits } }
         // Watching the show again means its new episodes were seen
         clearNewEpisodes(progress.media.url)
         _history.persist("history") { list ->
@@ -351,6 +356,7 @@ class ProfileData internal constructor(
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
+            "watchHabits" to _watchHabits,
         )
     }
 
@@ -383,6 +389,7 @@ class ProfileData internal constructor(
             "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
             "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
             "dismissedRecommendations" to object : TypeReference<Set<String>>() {},
+            "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
         )
     }
 }
