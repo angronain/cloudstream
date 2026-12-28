@@ -42,8 +42,11 @@ internal object VideoDecoding {
     /** For one video. VLC is slow to turn [tenBit] into pixels, without the graphics chip for that it has to be 8. */
     fun chipOptions(tenBit: Boolean) = listOfNotNull(":codec=videotoolbox,dav1d,avcodec,any", ":videotoolbox-cvpx-chroma=420v".takeUnless { tenBit })
 
+    /** VLC's name for it */
+    const val AV1 = "av01"
+
     /** Codecs VLC 3 has no way to give to the chip, these videos keep the size they always had. */
-    fun neverOnChip(codec: String?): Boolean = codec?.trim()?.lowercase() in setOf("vp80", "vp90", "av01")
+    fun neverOnChip(codec: String?): Boolean = codec?.trim()?.lowercase() in setOf("vp80", "vp90", AV1)
 
     /** The size to ask for with a video from the chip, more pixels than it has. Even sizes keep VLC's conversion happy. */
     fun frameSize(width: Int, height: Int): Pair<Int, Int> = width to height + 2 + height % 2

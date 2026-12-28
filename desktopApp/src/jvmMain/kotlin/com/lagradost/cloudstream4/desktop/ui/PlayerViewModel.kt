@@ -28,7 +28,10 @@ import com.lagradost.cloudstream4.desktop.failover.OtherExtensions
 import com.lagradost.cloudstream4.desktop.failover.OtherMatch
 import com.lagradost.cloudstream4.desktop.failover.OtherSource
 import com.lagradost.cloudstream4.desktop.failover.WantedTitle
+import com.lagradost.cloudstream4.desktop.player.Av1First
+import com.lagradost.cloudstream4.desktop.player.ChipFormats
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
+import com.lagradost.cloudstream4.desktop.player.HeavyVideos
 import com.lagradost.cloudstream4.desktop.player.LinkChecker
 import com.lagradost.cloudstream4.desktop.player.LinkHealth
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
@@ -195,6 +198,7 @@ class PlayerViewModel(
         scope.launch {
             this@PlayerViewModel.staysHere = staysHere
             if (loadDownloaded()) return@launch
+            scope.launch(Dispatchers.IO) { Av1First.lookAtPower() }
             val known = if (mayGoElsewhere()) library.otherSources.of(mediaUrl) else null
             // The link of another extension is only for the page that is remembered with it
             fun fits(source: SavedSource) = source.extension == null || source.extension == known?.extension && others.isAvailable(source.extension)
@@ -204,6 +208,7 @@ class PlayerViewModel(
             synchronized(lock) {
                 failed = emptySet()
                 placeholders = emptyMap()
+                heavy = emptySet()
                 isSettled = false
                 probes?.cancel()
                 probes = LinkProbes(scope, check = LinkChecker(StreamClients.usual(Use.Playback))::check, onResult = ::checked)
@@ -225,6 +230,8 @@ class PlayerViewModel(
     private val lock = Any()
     private var failed = emptySet<String>()
     private var placeholders = emptyMap<String, Long>()
+    /** AV1 that this computer was too slow for */
+    private var heavy = emptySet<String>()
     private var probes: LinkProbes? = null
 
     /** The video plays, checking more links would only use them up */
@@ -236,8 +243,12 @@ class PlayerViewModel(
     /** Until then a better link may still be found, some extensions go on looking for a minute */
     private var waitForBetterUntil = 0L
 
+    /** Also those that nothing was tried of yet, but for the one the title was watched with */
+    private fun heavy(links: List<ExtractorLink>) =
+        heavy + links.filter { remembered?.matches(it) != true && HeavyVideos.shared.isTooMuch(it) }.map { it.url }
+
     private fun picker(s: PlayerState = _state.value) =
-        LinkPicker(s.links.filter { chosen == null || s.origins[it.url] == chosen?.extension }, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders)
+        LinkPicker(s.links.filter { chosen == null || s.origins[it.url] == chosen?.extension }, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders, Av1First.isWanted, heavy(s.links))
 
     private fun withinLimit(quality: Int) = LinkPicker(emptyList(), maxQuality = AppData.settings.value.maxQuality).withinLimit(quality)
 
@@ -751,6 +762,26 @@ class PlayerViewModel(
         bePatient()
         advance()
         true
+    }
+
+    /**
+     * Goes on with an easier link than [link], which this computer is too slow for. The new one, null to stay: there is
+     * none, or the person picked this one.
+     */
+    fun leaveHeavy(link: ExtractorLink): ExtractorLink? = synchronized(lock) {
+        val s = _state.value
+        if (isClosed || s.selectedLink?.url != link.url || link.url in s.trusted || link.url in heavy) return null
+        val next = picker(s).easierThan(link) ?: return null
+        heavy = heavy + link.url
+        isSettled = false
+        play(next)
+        next
+    }
+
+    /** What to send to a TV in place of [link]. Few of them play AV1, and unlike here nothing else is tried. */
+    fun forTv(link: ExtractorLink): ExtractorLink = synchronized(lock) {
+        if (link.url in _state.value.trusted || ChipFormats.onChip(link.name, link.url) != false) return link
+        picker().easierThan(link)?.takeIf { it.quality == link.quality && ChipFormats.onChip(it.name, it.url) == true } ?: link
     }
 
     /** A subtitle found elsewhere (OpenSubtitles) is listed in the menu with the extension's */

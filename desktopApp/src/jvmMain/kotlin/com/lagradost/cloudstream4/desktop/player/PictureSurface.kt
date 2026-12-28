@@ -24,7 +24,7 @@ import uk.co.caprica.vlcj.player.embedded.videosurface.VideoSurface
  */
 internal class PictureSurface(
     /** The pictures to ask for, from the chroma, the size with the decoder's padding and all that is known about the source */
-    private val choose: (width: Int, height: Int, source: SourceFormat?) -> PictureFormat,
+    private val choose: (chroma: String, width: Int, height: Int, source: SourceFormat?) -> PictureFormat,
     /** Called with each picture that is due, false gives it back to be written over */
     private val show: (VideoPicture) -> Boolean,
 ) : VideoSurface(null) {
@@ -36,7 +36,7 @@ internal class PictureSurface(
     private val setup = libvlc_video_format_cb { _, chroma, width, height, pitches, lines ->
         try {
             val name = String(chroma.pointer.getByteArray(0, 4), Charsets.ISO_8859_1)
-            val wanted = choose(width.value, height.value, source(name, width, height))
+            val wanted = choose(name, width.value, height.value, source(name, width, height))
             if (format != wanted) drop()
             format = wanted
             chroma.pointer.write(0, wanted.chroma.toByteArray(Charsets.ISO_8859_1), 0, 4)

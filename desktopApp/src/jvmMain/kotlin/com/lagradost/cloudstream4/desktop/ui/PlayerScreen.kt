@@ -348,7 +348,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
     }
     fun castMedia(link: ExtractorLink) = CastMedia(
-        link, playable.title, route.media.name.takeIf { it != playable.title }, playable.posterUrl ?: route.media.posterUrl, route.media.posterHeaders.orEmpty(),
+        viewModel.forTv(link), playable.title, route.media.name.takeIf { it != playable.title }, playable.posterUrl ?: route.media.posterUrl, route.media.posterHeaders.orEmpty(),
     )
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
@@ -406,6 +406,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         // The text in the middle says so, and where it goes on after that
         if (next == null && viewModel.state.value.elsewhere.isLooking) return
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
+        scope.launch {
+            delay(6_000)
+            sourceNotice = null
+        }
+    }
+    LeaveHeavyVideo(engine, viewModel, state.selectedLink) { from, to ->
+        sourceNotice = tr("{0} is too much for this computer, going on with {1}", from, to)
         scope.launch {
             delay(6_000)
             sourceNotice = null
