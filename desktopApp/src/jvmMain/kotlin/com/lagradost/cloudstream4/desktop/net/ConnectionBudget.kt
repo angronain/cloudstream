@@ -85,8 +85,9 @@ class ConnectionBudget(private val now: () -> Long = System::currentTimeMillis, 
         val host = hostOf(transfer.host)
         if (!isOn()) return 1
         return share(
-            transfer.use, playbacks = host.transfers.count { it.use == Use.Playback }, downloads = host.transfers.count { it.use == Use.Download },
+            transfer.use, playbacks = host.transfers.count { it.use == Use.Playback && !it.isPatient }, downloads = host.transfers.count { it.use == Use.Download },
             brief = host.brief, isLimited = host.isLimited(), isWatched = isWatched,
+            patient = host.transfers.count { it.isPatient }, isPatient = transfer.isPatient,
         )
     }
 
@@ -114,7 +115,15 @@ class ConnectionBudget(private val now: () -> Long = System::currentTimeMillis, 
             private set
         internal val slots = ArrayList<Slot>()
 
-        /** How many connections it may have right now. 0 is only said to downloads, the host has to be left to the player then */
+        /** For a video that has plenty loaded already: it steps back and shares the host with downloads like one of them */
+        var isPatient: Boolean = false
+            set(value) = synchronized(this@ConnectionBudget) {
+                if (field == value) return
+                field = value
+                enforce()
+            }
+
+        /** How many connections it may have right now. 0 is only said to downloads, when the host has to be left to the player, and to [isPatient] ones, when it has to be left to a download */
         val allowed: Int get() = allowance(this)
         val open: Int get() = synchronized(this@ConnectionBudget) { slots.size }
 
@@ -204,12 +213,18 @@ class ConnectionBudget(private val now: () -> Long = System::currentTimeMillis, 
         const val LIMITED_MS = 10 * 60_000L
         const val LONGEST_LIMIT_MS = 2 * 60 * 60_000L
 
-        /** The connections one of [playbacks] or [downloads] of the same host gets */
-        fun share(use: Use, playbacks: Int, downloads: Int, brief: Int, isLimited: Boolean, isWatched: Boolean): Int = when {
-            isLimited -> if (use == Use.Download && playbacks > 0) 0 else 1
-            use == Use.Playback -> ((MOST - downloads - brief) / playbacks.coerceAtLeast(1)).coerceAtLeast(1)
+        /**
+         * The connections one of [playbacks] or [downloads] of the same host gets. [patient] is how many videos load what
+         * the player needs much later, if this [isPatient] it is one of those and not of [playbacks].
+         */
+        fun share(
+            use: Use, playbacks: Int, downloads: Int, brief: Int, isLimited: Boolean, isWatched: Boolean, patient: Int = 0, isPatient: Boolean = false,
+        ): Int = when {
+            isLimited -> if ((use == Use.Download || isPatient) && playbacks > 0 || isPatient && downloads > 0) 0 else 1
+            isPatient -> ((MOST - brief - playbacks) / (downloads + patient).coerceAtLeast(1)).coerceAtLeast(1)
+            use == Use.Playback -> ((MOST - downloads - patient - brief) / playbacks.coerceAtLeast(1)).coerceAtLeast(1)
             isWatched || playbacks > 0 -> 1
-            else -> ((MOST - brief) / downloads.coerceAtLeast(1)).coerceAtLeast(1)
+            else -> ((MOST - brief) / (downloads + patient).coerceAtLeast(1)).coerceAtLeast(1)
         }
 
         /** Codes hosts turn one connection too many down with. A missing file says nothing about that. */

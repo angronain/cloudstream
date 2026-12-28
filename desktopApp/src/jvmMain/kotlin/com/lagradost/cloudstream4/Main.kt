@@ -35,6 +35,7 @@ import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
 import com.lagradost.cloudstream4.desktop.player.translate.SharedEngine
 import com.lagradost.cloudstream4.desktop.start.StartStep
 import com.lagradost.cloudstream4.desktop.start.StartTimes
@@ -72,6 +73,7 @@ fun main() {
     thread(name = "Library", isDaemon = true) { AppData.library }
     val network = FutureTask { AppDns.install() }.also { thread(name = "Network", isDaemon = true, block = it::run) }
     AppVisibility.install()
+    Thread(StreamProxy::deleteLeftovers).apply { isDaemon = true }.start()
     // Nothing may ask the internet for anything before this, and it still stops the start if it fails
     network.get()
     // Before any extension loads
