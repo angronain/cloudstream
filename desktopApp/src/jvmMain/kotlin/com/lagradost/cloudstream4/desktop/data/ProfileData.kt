@@ -79,6 +79,16 @@ class ProfileData internal constructor(
         _watchLists.persist("watchLists") { it + (entry.url to list) }
     }
 
+    /** The lists the person made, apart from [watchLists] */
+    private val _ownLists = MutableStateFlow(store.get("ownLists", OwnLists()))
+    val ownLists: StateFlow<OwnLists> = _ownLists.asStateFlow()
+
+    /** [change] gets the time to stamp with */
+    fun updateOwnLists(change: OwnLists.(now: Long) -> OwnLists) = synchronized(lock) {
+        val next = _ownLists.value.change(System.currentTimeMillis())
+        if (next != _ownLists.value) _ownLists.persist("ownLists") { next }
+    }
+
     /** Playback position per episode/movie data string, used to resume and show watched bars */
     private val _positions = MutableStateFlow(store.get("positions", emptyMap<String, Position>()))
     val positions: StateFlow<Map<String, Position>> = _positions.asStateFlow()
@@ -287,6 +297,7 @@ class ProfileData internal constructor(
     internal fun syncSnapshot(deviceId: String, deviceName: String) = SyncSnapshot(
         deviceId, deviceName, System.currentTimeMillis(), _bookmarks.value, _watchLists.value, _ratings.value, _history.value,
         _positions.value, _importedRatings.value, _dismissedRecommendations.value, _changes.value, _watchLog.value,
+        _ownLists.value,
     )
 
     /** Takes what changed on another computer: for each title, whichever side changed it last wins */
@@ -357,6 +368,7 @@ class ProfileData internal constructor(
         val imported = remote.importedRatings + _importedRatings.value
         val dismissed = _dismissedRecommendations.value + remote.dismissedRecommendations
         val watchLog = _watchLog.value.merge(remote.watchLog)
+        val ownLists = _ownLists.value.merge(remote.ownLists)
 
         if (ordered != _bookmarks.value) _bookmarks.persist("bookmarks") { ordered }
         if (keptLists != _watchLists.value) _watchLists.persist("watchLists") { keptLists }
@@ -366,6 +378,7 @@ class ProfileData internal constructor(
         if (imported != _importedRatings.value) _importedRatings.persist("importedRatings") { imported }
         if (dismissed != _dismissedRecommendations.value) _dismissedRecommendations.persist("dismissedRecommendations") { dismissed }
         if (watchLog != _watchLog.value) _watchLog.persist("watchLog") { watchLog }
+        if (ownLists != _ownLists.value) _ownLists.persist("ownLists") { ownLists }
         remoteChanges.forEach { (key, at) -> if (at > time(key)) changes[key] = at }
         if (changes != _changes.value) _changes.persist("changes") { changes }
     }
@@ -386,6 +399,7 @@ class ProfileData internal constructor(
             "watchLog" to _watchLog,
             "watchAgain" to _watchAgain,
             "watchHabits" to _watchHabits,
+            "ownLists" to _ownLists,
         )
     }
 
@@ -393,7 +407,8 @@ class ProfileData internal constructor(
 
     /** Replaces what is in the backup, already read by [readBackup] */
     internal fun restore(values: Map<String, Any>): Unit = synchronized(lock) {
-        values.forEach { (key, value) ->
+        values.forEach { (key, saved) ->
+            val value = if (saved is OwnLists) saved.restoredOver(_ownLists.value) else saved
             @Suppress("UNCHECKED_CAST")
             (backupFlows.getValue(key) as MutableStateFlow<Any?>).value = value
             store.set(key, value)
@@ -421,6 +436,7 @@ class ProfileData internal constructor(
             "watchLog" to object : TypeReference<WatchLog>() {},
             "watchAgain" to object : TypeReference<Set<String>>() {},
             "watchHabits" to object : TypeReference<Map<String, WatchHabit>>() {},
+            "ownLists" to object : TypeReference<OwnLists>() {},
         )
     }
 }

@@ -337,6 +337,7 @@ data class SyncSnapshot(
     val dismissedRecommendations: Set<String> = emptySet(),
     val changes: Map<String, Long> = emptyMap(),
     val watchLog: WatchLog = WatchLog(),
+    val ownLists: OwnLists = OwnLists(),
 )
 
 /**
@@ -364,6 +365,8 @@ object AppData {
     val history: StateFlow<List<WatchProgress>> = ofActive { it.history }
     /** The list of each bookmark, by url, bookmarks without one are in [WatchList.PlanToWatch] */
     val watchLists: StateFlow<Map<String, WatchList>> = ofActive { it.watchLists }
+    /** The lists the person made */
+    val ownLists: StateFlow<OwnLists> = ofActive { it.ownLists }
     /** Playback position per episode/movie data string, used to resume and show watched bars */
     val positions: StateFlow<Map<String, Position>> = ofActive { it.positions }
     /** Episode counts per show url, filled by the new episode checks */

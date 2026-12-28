@@ -432,6 +432,10 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                             AppData.toggleBookmark(entry)
                                         })
                                     }
+                                    OwnListMenuPart(entry) {
+                                        listMenu = false
+                                        navigator.ownListDialog = OwnListDialog.New(entry)
+                                    }
                                 }
                             }
                             val rating = ratings[media.url]

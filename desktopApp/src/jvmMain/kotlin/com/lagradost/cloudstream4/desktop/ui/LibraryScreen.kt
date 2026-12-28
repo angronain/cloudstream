@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +35,7 @@ import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.WatchList
 
 private enum class LibraryTab(private val english: String) {
-    Bookmarks("Bookmarks"), History("History");
+    Bookmarks("Bookmarks"), Lists("Lists"), History("History");
 
     val title: String get() = tr(english)
 }
@@ -54,7 +55,8 @@ fun LibraryScreen() {
     val positions by AppData.positions.collectAsState()
     val watchLists by AppData.watchLists.collectAsState()
     val ratings by AppData.ratings.collectAsState()
-    var tab by remember { mutableStateOf(LibraryTab.Bookmarks) }
+    // Still the one that is open when coming back from a list
+    var tab by rememberSaveable { mutableStateOf(LibraryTab.Bookmarks) }
     // Null shows every list
     var list by remember { mutableStateOf<WatchList?>(null) }
     var sort by remember { mutableStateOf(BookmarkSort.Added) }
@@ -75,6 +77,10 @@ fun LibraryScreen() {
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { navigator.push(Route.Statistics) }) { Text(tr("Statistics")) }
             }
+            if (tab == LibraryTab.Lists) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { navigator.ownListDialog = OwnListDialog.New() }) { Text(tr("New list")) }
+            }
             if (tab == LibraryTab.Bookmarks) {
                 Spacer(Modifier.weight(1f))
                 Box {
@@ -92,6 +98,10 @@ fun LibraryScreen() {
             }
         }
 
+        if (tab == LibraryTab.Lists) {
+            OwnListsTab()
+            return
+        }
         val listFor = { entry: MediaEntry -> watchLists[entry.url] ?: WatchList.PlanToWatch }
         if (tab == LibraryTab.Bookmarks && bookmarks.isNotEmpty()) {
             FlowRow(
@@ -136,6 +146,7 @@ fun LibraryScreen() {
         ) {
             when (tab) {
                 LibraryTab.Bookmarks -> items(shownBookmarks, key = { it.url }) { MediaEntryCard(it, subtitle = listOfNotNull(listFor(it).title, ratings[it.url]?.stars?.let(::formatStars)).joinToString(" · ")) }
+                LibraryTab.Lists -> Unit
                 LibraryTab.History -> items(history, key = { it.media.url }) { progress ->
                     ContinueWatchingCard(progress, progress.episodeData?.let { positions[it]?.fraction })
                 }
