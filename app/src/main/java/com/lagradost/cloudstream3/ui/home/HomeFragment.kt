@@ -37,6 +37,7 @@ import com.lagradost.cloudstream3.APIHolder.getApiFromNameNull
 import com.lagradost.cloudstream3.AllLanguagesName
 import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.SearchResponse
 import com.lagradost.cloudstream3.TvType
@@ -988,7 +989,8 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         val target =
             if (holder != null && holder.isVisible && holder.y >= 0f) R.id.home_change_api
             else View.NO_ID
-        val rail = activity?.findViewById<View>(R.id.nav_rail_view) ?: return
+        // Not searched from the activity, that would walk over every card on each scrolled frame
+        val rail = (activity as? MainActivity)?.binding?.navRailView ?: return
         rail.nextFocusRightId = target
         for (focusView in arrayOf(
             R.id.navigation_downloads,

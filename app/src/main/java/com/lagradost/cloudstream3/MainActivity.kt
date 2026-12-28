@@ -865,9 +865,11 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
     /** kinda dirty, however it signals that we should use the watch status as sync or not*/
     var isLocalList: Boolean = false
     override fun onCreateView(name: String, context: Context, attrs: AttributeSet): View? {
-
-        viewModel = ViewModelProvider(this)[ResultViewModel2::class.java]
-        syncViewModel = ViewModelProvider(this)[SyncViewModel::class.java]
+        // Android calls this for nearly every view that is inflated, looking them up once is enough
+        if (!::syncViewModel.isInitialized) {
+            viewModel = ViewModelProvider(this)[ResultViewModel2::class.java]
+            syncViewModel = ViewModelProvider(this)[SyncViewModel::class.java]
+        }
 
         return super.onCreateView(name, context, attrs)
     }
@@ -2035,7 +2037,8 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             migrateResumeWatching()
         }
 
-        main {
+        // Asks another app of the system and waits for its answer, so not on the main thread
+        ioSafe {
             val channelId =
                 TvChannelUtils.getChannelId(this@MainActivity, getString(R.string.app_name))
             if (channelId == null) {

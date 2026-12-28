@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.preference.PreferenceManager
 import androidx.viewbinding.ViewBinding
 import com.lagradost.cloudstream3.R
@@ -66,11 +67,6 @@ class ResumeItemAdapter(
             false
         ) else HomeRemoveGridBinding.inflate(inflater, parent, false)
         return HomeScrollViewHolderState(binding)
-    }
-
-    override fun onClearView(holder: ViewHolderState<Boolean>) {
-        // Clear the image, idk if this saves ram or not, but I guess?
-        clearImage(holder.view.root.findViewById(R.id.imageView))
     }
 
     override fun onBindFooter(holder: ViewHolderState<Boolean>) {
@@ -176,6 +172,10 @@ open class HomeChildItemAdapter(
             maxPosterSize = (180.toPx.toFloat() * mul).toInt()
         }
 
+        /** How many cards a row of this width shows, counting the one that is cut off at the end */
+        fun cardsInRow(rowWidth: Int, cardWidth: Int): Int =
+            if (cardWidth <= 0) 2 else (rowWidth / cardWidth + 1).coerceIn(2, 12)
+
         fun updateLayoutParms(layout: FrameLayout, width: Int, height: Int) {
             val params = layout.layoutParams
             if (params.height == height && params.width == width) return
@@ -184,6 +184,14 @@ open class HomeChildItemAdapter(
             params.height = height
 
             layout.layoutParams = params
+        }
+    }
+
+    override fun onClearView(holder: ViewHolderState<Boolean>) {
+        // Up to 20 unused cards wait for the next row, also while a video plays. They should not keep their posters
+        holder.view.root.findViewById<ImageView>(R.id.imageView)?.apply {
+            clearImage(this)
+            setImageDrawable(null)
         }
     }
 
