@@ -85,6 +85,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.type
@@ -158,6 +160,8 @@ import com.lagradost.cloudstream4.desktop.player.NowPlayingControls
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.Toolkit
@@ -664,6 +668,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
     fun toggleFullscreen() {
@@ -927,7 +932,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             .background(Color.Black)
             .focusRequester(focus)
             .focusable()
-            .onPointerEvent(PointerEventType.Move) { lastInteraction = System.currentTimeMillis() }
+            .onPointerEvent(PointerEventType.Move) {
+                lastInteraction = System.currentTimeMillis()
+                words.pointer = it.changes.firstOrNull()?.position
+            }
+            .onPointerEvent(PointerEventType.Exit) { words.pointer = null }
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 event.changes.firstOrNull()?.let { onSwipe(it.scrollDelta) }
             }
@@ -947,6 +956,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     return@onKeyEvent true
                 }
                 lastInteraction = System.currentTimeMillis()
+                if (!event.isMetaPressed && !event.isCtrlPressed && words.onKey(event.key)) return@onKeyEvent true
                 when (event.key) {
                     Key.Spacebar, Key.K -> engine.togglePause()
                     Key.DirectionLeft, Key.J -> engine.skip(-seekMs)
@@ -977,7 +987,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         focus.requestFocus()
                     },
                 ) {
-                    engine.togglePause()
+                    if (!words.close()) engine.togglePause()
                     focus.requestFocus()
                 },
                 contentAlignment = Alignment.Center,
@@ -985,7 +995,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(frame, engine.videoAspect)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
-                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp)
+                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, words.takeIf { controlsVisible })
             }
         }
         CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
@@ -1002,7 +1012,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 Column(Modifier.padding(28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(tr("Keyboard shortcuts"), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(bottom = 6.dp))
-                    listOf(
+                    listOfNotNull(
                         tr("Space or K") to tr("Play / pause"),
                         tr("← or J, → or L") to tr("Back / forward {0}s", settings.seekSeconds),
                         "↑ ↓" to tr("Volume"),
@@ -1010,6 +1020,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         tr("F or double click") to tr("Fullscreen"),
                         "N" to tr("Next episode"),
                         "P" to tr("Picture in picture"),
+                        ("W" to tr("Look up a word of the subtitles")).takeIf { words.isOn },
                         tr("Esc") to tr("Leave fullscreen, then the player"),
                         "?" to tr("Show or hide this list"),
                     ).forEach { (keys, action) ->
@@ -1424,6 +1435,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 }
             }
         }
+        // Over the controls, which come up right where VLC draws the subtitles
+        if (engine.frame != null) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }
 

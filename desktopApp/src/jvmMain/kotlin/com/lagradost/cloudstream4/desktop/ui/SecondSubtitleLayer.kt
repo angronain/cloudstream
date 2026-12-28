@@ -39,6 +39,8 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleClock
 import com.lagradost.cloudstream4.desktop.player.SubtitleCue
 import com.lagradost.cloudstream4.desktop.player.SubtitleCues
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordPlayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -66,6 +68,8 @@ fun SecondSubtitleLayer(
     second: SecondSubtitle,
     /** Taken by the controls at the top of the window */
     topInset: Dp = 0.dp,
+    /** Whose words can be clicked, null while the mouse is not in use */
+    words: WordPlayer? = null,
 ) {
     // The TV shows one subtitle, and there is no picture here
     if (second.cues == null || engine.remote != null) return
@@ -99,7 +103,7 @@ fun SecondSubtitleLayer(
             }
         }
     }
-    SecondSubtitleText(shown.map { it.text }.distinct(), place, engine.videoAspect, settings.subtitleScale, settings.subtitleBackground, topInset)
+    SecondSubtitleText(shown.map { it.text }.distinct(), place, engine.videoAspect, settings.subtitleScale, settings.subtitleBackground, topInset, words)
 }
 
 /** Looks as large as VLC's own text, but still readable in a small picture-in-picture window */
@@ -126,7 +130,7 @@ private fun TextMeasurer.fit(texts: List<AnnotatedString>, video: Size, scale: I
 }
 
 @Composable
-fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect: Float?, scale: Int, background: Boolean, topInset: Dp) {
+fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect: Float?, scale: Int, background: Boolean, topInset: Dp, words: WordPlayer? = null) {
     if (texts.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -134,14 +138,12 @@ fun SecondSubtitleText(texts: List<AnnotatedString>, place: SecondPlace, aspect:
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val video = videoSize(window, aspect)
         val lines = remember(texts, video, scale, density) { measurer.fit(texts, video, scale, density) }
-        Canvas(Modifier.fillMaxSize()) {
-            val height = lines.sumOf { it.size.height }.toFloat()
-            var y = textTop(place, window, video, height, topInset.toPx())
-            for (line in lines) {
-                drawSubtitle(line, Offset((window.width - line.size.width) / 2, y), background)
-                y += line.size.height
-            }
+        val placed = remember(lines, place, window, topInset) {
+            var y = textTop(place, window, video, lines.sumOf { it.size.height }.toFloat(), with(density) { topInset.toPx() })
+            lines.map { line -> line to Offset((window.width - line.size.width) / 2, y).also { y += line.size.height } }
         }
+        Canvas(Modifier.fillMaxSize()) { placed.forEach { (line, at) -> drawSubtitle(line, at, background) } }
+        if (words != null) WordTargets(words, placed)
     }
 }
 

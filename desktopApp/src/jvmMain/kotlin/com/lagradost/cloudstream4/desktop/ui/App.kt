@@ -64,6 +64,7 @@ import com.lagradost.cloudstream4.desktop.data.Sync
 import com.lagradost.cloudstream4.desktop.notify.Notifier
 import com.lagradost.cloudstream4.desktop.downloads.AutoDownloads
 import com.lagradost.cloudstream4.desktop.plugins.PluginManager
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordsScreen
 import com.lagradost.cloudstream4.desktop.sync.PhoneSync
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -178,6 +179,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
                 is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
                 is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
+                Route.Words -> stateHolder.SaveableStateProvider(route.toString()) { WordsScreen() }
                 Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {

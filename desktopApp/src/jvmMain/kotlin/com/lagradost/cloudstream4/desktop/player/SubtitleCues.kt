@@ -46,6 +46,11 @@ class SubtitleCues(cues: List<SubtitleCue>) {
         return shown.asReversed()
     }
 
+    /** The line that ended last before [ms], null when there was none yet */
+    fun before(ms: Long): SubtitleCue? = (startedBy(ms) - 1 downTo maxOf(0, startedBy(ms) - 20)).map { cues[it] }.filter { it.endMs <= ms }.maxByOrNull { it.endMs }
+
+    fun texts(): Sequence<String> = cues.asSequence().map { it.text.text }
+
     /** When the lines shown at [ms] change next, null after the last one */
     fun nextChange(ms: Long): Long? =
         listOfNotNull(cues.getOrNull(startedBy(ms))?.startMs, at(ms).minOfOrNull { it.endMs }).minOrNull()

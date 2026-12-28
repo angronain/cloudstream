@@ -75,6 +75,7 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
+import com.lagradost.cloudstream4.desktop.subtitles.words.WordSettings
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
 import com.lagradost.cloudstream4.theme.CloudStreamPrimaryColor
@@ -281,6 +282,8 @@ fun SettingsScreen() {
                 )
             }
         }
+
+        Section(tr("Words")) { WordSettings() }
 
         Section(tr("Downloads")) {
             OutlinedTextField(

@@ -55,6 +55,7 @@ private fun SyncSnapshot.atTime(time: (Long) -> Long) = copy(
     history = history.map { it.copy(updatedAt = time(it.updatedAt)) },
     positions = positions.mapValues { it.value.copy(updatedAt = time(it.value.updatedAt)) },
     changes = changes.mapValues { time(it.value) },
+    savedWords = savedWords.mapValues { it.value.copy(updatedAt = time(it.value.updatedAt)) },
 )
 
 internal fun SyncFile.toStorage(ahead: Long) = atTime { StorageClock.toStorage(it, ahead) }
@@ -80,5 +81,7 @@ private fun SyncSnapshot.cleaned(): SyncSnapshot {
         history = history.filter { clean(it.media.url) && clean(it.episodeData.orEmpty()) }.map { it.copy(media = it.media.cleaned(), source = it.source.cleaned()) },
         positions = positions.filterKeys(::clean).mapValues { it.value.copy(source = it.value.source.cleaned(), mediaUrl = it.value.mediaUrl?.takeIf(::clean)) },
         changes = changes.filterKeys { clean(it.substringAfter(':')) },
+        // The word is worth keeping without the title it is from
+        savedWords = savedWords.mapValues { (_, word) -> word.copy(title = word.title?.takeIf { clean(it.url) }?.let { it.copy(posterUrl = it.posterUrl?.takeIf(::clean)) }) },
     )
 }

@@ -49,6 +49,9 @@ sealed interface Route {
 
     /** The same for one year, as a picture to keep */
     data class Recap(val year: Int) : Route
+
+    /** The words the profile saved while watching */
+    data object Words : Route
 }
 
 class Navigator {
