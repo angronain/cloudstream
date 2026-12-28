@@ -6,6 +6,7 @@ import android.os.Parcelable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewbinding.ViewBinding
 import com.lagradost.cloudstream3.LoadResponse
@@ -96,37 +97,34 @@ open class ParentItemAdapter(
         if (binding !is HomepageParentBinding) return
         val info = item.list
         binding.apply {
-            val currentAdapter = homeChildRecyclerview.adapter as? HomeChildItemAdapter
-            if (currentAdapter == null) {
-                homeChildRecyclerview.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
-                homeChildRecyclerview.adapter = HomeChildItemAdapter(
-                    id = id + position + 100,
-                    clickCallback = clickCallback,
-                    nextFocusUp = homeChildRecyclerview.nextFocusUpId,
-                    nextFocusDown = homeChildRecyclerview.nextFocusDownId,
-                ).apply {
-                    isHorizontal = info.isHorizontalImages
-                    hasNext = item.hasNext
-                    submitList(item.list.list)
-                }
-            } else {
-                currentAdapter.apply {
-                    isHorizontal = info.isHorizontalImages
-                    hasNext = item.hasNext
-                    this.clickCallback = this@ParentItemAdapter.clickCallback
-                    nextFocusUp = homeChildRecyclerview.nextFocusUpId
-                    nextFocusDown = homeChildRecyclerview.nextFocusDownId
-                    submitIncomparableList(item.list.list)
-                }
-            }
+            // A reused row gets a new adapter too, with the list already in it. RecyclerView prepares the
+            // cards of the next row between two frames, but not while a change of the list is still waiting
+            homeChildRecyclerview.swapAdapter(HomeChildItemAdapter(
+                id = id + position + 100,
+                clickCallback = clickCallback,
+                nextFocusUp = homeChildRecyclerview.nextFocusUpId,
+                nextFocusDown = homeChildRecyclerview.nextFocusDownId,
+            ).apply {
+                isHorizontal = info.isHorizontalImages
+                hasNext = item.hasNext
+                submitList(item.list.list)
+            }, true)
 
             homeChildRecyclerview.setLinearListLayout(
                 isHorizontal = true,
                 nextLeft = startFocus,
                 nextRight = endFocus,
             )
+            // It prepares 2 cards unless told how many a row shows
+            (homeChildRecyclerview.layoutManager as? LinearLayoutManager)?.initialPrefetchItemCount =
+                HomeChildItemAdapter.cardsInRow(
+                    root.resources.displayMetrics.widthPixels,
+                    if (info.isHorizontalImages) HomeChildItemAdapter.maxPosterSize else HomeChildItemAdapter.minPosterSize
+                )
             homeChildMoreInfo.text = info.name
 
+            // A reused row still has the listener of the row it was before, which loads more of the wrong one
+            homeChildRecyclerview.clearOnScrollListeners()
             homeChildRecyclerview.addOnScrollListener(object :
                 RecyclerView.OnScrollListener() {
                 var expandCount = 0
@@ -183,6 +181,7 @@ open class ParentItemAdapter(
             HomepageParentBinding.inflate(inflater)
         }
 
+        binding.homeChildRecyclerview.setRecycledViewPool(HomeChildItemAdapter.sharedPool)
         return ParentItemHolder(binding)
     }
 }
