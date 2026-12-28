@@ -236,6 +236,12 @@ data class Settings(
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
     val subtitleBackground: Boolean = false,
+    /** A soft shadow around subtitles in place of a line, without the box. Only where the app draws them */
+    val subtitleShadow: Boolean = false,
+    /** Below the picture of a wide film where the screen is black, if there is room */
+    val subtitlesInBar: Boolean = false,
+    /** Draws subtitles at the resolution of the screen, off leaves all of them to VLC. See SubtitleRule. */
+    val appSubtitles: Boolean = true,
     /** Turns on subtitles in [subtitleLanguage] when a video starts */
     val autoSubtitles: Boolean = true,
     /** Language code of the subtitles picked automatically, empty follows the app language */

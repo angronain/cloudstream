@@ -15,17 +15,22 @@ object WebVtt {
     private val assOverride = Regex("""\{[^}]*\}""")
     /** A tag WebVTT has too. Everything else (font colors) is dropped. */
     private val keptTag = Regex("""</?[ibu]>""", RegexOption.IGNORE_CASE)
+    private val colorTag = Regex("""</?font\b[^<>]*>""", RegexOption.IGNORE_CASE)
     private val anyTag = Regex("""</?[a-zA-Z][^<>]*>""")
+    private val assPlace = Regex("""\{[^}]*\\an([1-9])""")
     private val timeTag = Regex("""<$TIME>""")
 
     fun convert(file: File, delayMs: Long = 0): String = convert(subtitleText(file.readBytes()), delayMs)
 
-    /** [text] is SubRip, WebVTT or ASS, told apart by its contents. Lines are shown [delayMs] later. */
-    fun convert(text: String, delayMs: Long = 0): String {
+    /**
+     * [text] is SubRip, WebVTT or ASS, told apart by its contents. Lines are shown [delayMs] later.
+     * [forApp] keeps what only the app shows: colours, and where exactly a line goes.
+     */
+    fun convert(text: String, delayMs: Long = 0, forApp: Boolean = false): String {
         val lines = text.removePrefix("\uFEFF").lines()
         val cues = when {
             lines.any { it.trimStart().startsWith("Dialogue:", ignoreCase = true) } && lines.none { timing.matches(it) } -> assCues(lines)
-            else -> timedCues(lines, isVtt = lines.firstOrNull { it.isNotBlank() }?.trimStart()?.startsWith("WEBVTT") == true)
+            else -> timedCues(lines, forApp, isVtt = lines.firstOrNull { it.isNotBlank() }?.trimStart()?.startsWith("WEBVTT") == true)
         }
         return buildString {
             append("WEBVTT\n")
@@ -64,7 +69,7 @@ object WebVtt {
     /** An empty line would end the cue */
     private fun List<String>.cueText() = map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
 
-    private fun timedCues(lines: List<String>, isVtt: Boolean): List<Cue> {
+    private fun timedCues(lines: List<String>, forApp: Boolean, isVtt: Boolean): List<Cue> {
         val starts = lines.indices.filter { timing.matches(lines[it]) }
         return starts.mapIndexedNotNull { i, at ->
             val (start, end, settings) = timing.find(lines[at])!!.destructured
@@ -82,7 +87,7 @@ object WebVtt {
                 // Regions are defined in a header that is not kept
                 if (isVtt) settings.trim().split(Regex("\\s+")).filterNot { it.startsWith("region:") }.joinToString(" ") else "",
                 if (isVtt) text.replace(timeTag, "") else text,
-                escape = !isVtt,
+                escape = !isVtt, forApp,
             )
         }
     }
@@ -113,7 +118,7 @@ object WebVtt {
         }
     }
 
-    private fun cue(startMs: Long, endMs: Long, settings: String, text: String, escape: Boolean): Cue? {
+    private fun cue(startMs: Long, endMs: Long, settings: String, text: String, escape: Boolean, forApp: Boolean = false): Cue? {
         if (endMs <= startMs) return null
         if (!escape) return Cue(startMs, endMs, settings, text)
         // {\an7} to {\an9} put a line at the top, SubRip files use them too
@@ -123,11 +128,12 @@ object WebVtt {
         var position = 0
         for (tag in anyTag.findAll(plain)) {
             kept.append(escaped(plain.substring(position, tag.range.first)))
-            if (keptTag.matches(tag.value)) kept.append(tag.value.lowercase())
+            if (keptTag.matches(tag.value) || forApp && colorTag.matches(tag.value)) kept.append(tag.value.lowercase())
             position = tag.range.last + 1
         }
         kept.append(escaped(plain.substring(position)))
-        return Cue(startMs, endMs, if (top) "line:0" else settings, kept.toString())
+        val place = if (forApp) assPlace.find(text)?.groupValues?.get(1) else null
+        return Cue(startMs, endMs, if (place != null) "place:$place" else if (top) "line:0" else settings, kept.toString())
     }
 
     private fun escaped(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

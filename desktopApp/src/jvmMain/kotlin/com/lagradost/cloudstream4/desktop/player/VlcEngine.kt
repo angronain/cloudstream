@@ -10,6 +10,7 @@ import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.player.setup.LinuxPlan
 import com.lagradost.cloudstream4.desktop.player.setup.NativeArch
 import com.lagradost.cloudstream4.desktop.player.setup.VlcFolder
+import com.lagradost.cloudstream4.desktop.player.text.SubtitleRule
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
 import uk.co.caprica.vlcj.media.VideoOrientation
@@ -208,6 +209,11 @@ class VlcEngine(
         private set
     override var subtitleFile by mutableStateOf<File?>(null)
         private set
+    /** The lines of the first subtitle while the app draws it, VLC then shows none. See [SubtitleRule] for when that is. */
+    var ownLines by mutableStateOf<SubtitleCues?>(null)
+        private set
+    /** The track of the video [ownLines] are from, which stays the selected one, -1 when they are from a file */
+    private var ownTrack = -1
 
     /** The TV that plays the video in place of this computer. Controls go to it, and the state above is its state. */
     var remote by mutableStateOf<RemotePlayer?>(null)
@@ -426,11 +432,13 @@ class VlcEngine(
             val pictures = player.media().info()?.textTracks().orEmpty().filter { it.codecName() in PICTURE_SUBTITLES }.map { it.id() }
             val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description(), it.id() in pictures) }
             val selectedSub = player.subpictures().track()
+            // VLC picks one by itself when it opens a video
+            if (ownLines != null && selectedSub >= 0) player.subpictures().setTrack(-1)
             ui {
                 audioTracks = audio
                 audioTrack = selectedAudio
                 subtitleTracks = subs
-                subtitleTrack = selectedSub
+                subtitleTrack = if (ownLines != null) ownTrack else selectedSub
             }
         }
     }
@@ -445,6 +453,7 @@ class VlcEngine(
         audioDelayMs = 0
         subtitleDelayMs = 0
         subtitleFile = null
+        ownLines = null
         videoAspect = null
         aspectFromTrack = false
         audioTracks = emptyList()
@@ -528,11 +537,11 @@ class VlcEngine(
                 val subtitle = subtitleFile
                 val tracks = buildList {
                     if (audioTrack >= 0) add(":audio-track-id=$audioTrack")
-                    if (subtitleTrack >= 0 && subtitle == null) add(":sub-track-id=$subtitleTrack")
+                    if (subtitleTrack >= 0 && subtitle == null && ownLines == null) add(":sub-track-id=$subtitleTrack")
                 }
                 open(url, timeMs, ++requestedVideo, chip = false, tracks)
                 audioSources.toList().forEach { (source, select) -> vlc { player.media().addSlave(MediaSlaveType.AUDIO, source, select) } }
-                if (subtitle != null) vlc { player.subpictures().setSubTitleFile(subtitle) }
+                if (subtitle != null && ownLines == null) vlc { player.subpictures().setSubTitleFile(subtitle) }
                 if (audioDelayMs != 0L) changeAudioDelay(audioDelayMs)
                 if (subtitleDelayMs != 0L) changeSubtitleDelay(subtitleDelayMs)
                 refreshTracks()
@@ -639,14 +648,34 @@ class VlcEngine(
 
     fun selectSubtitle(id: Int) {
         subtitleFile = null
+        ownLines = null
         vlc { player.subpictures().setTrack(id) }
         refreshTracks()
     }
 
+    /** The app draws [lines] in place of [track] of the video, which has the same text. Nothing if another one was picked since. */
+    fun showLines(track: Int, lines: SubtitleCues) {
+        if (released || track < 0 || subtitleFile != null || subtitleTrack != track) return
+        ownTrack = track
+        ownLines = lines
+        refreshTracks()
+    }
+
     suspend fun addSubtitleFile(file: File): Boolean {
+        val lines = SubtitleRule.linesOf(file)
+        if (lines != null) {
+            if (released) return false
+            ownTrack = -1
+            ownLines = lines
+            subtitleFile = file
+            refreshTracks()
+            return true
+        }
+        val before = ownLines
+        ownLines = null
         // The TV gets it from the file, VLC may have no video open to add it to
         val added = addSubtitleHere(file) || remote != null
-        if (added) subtitleFile = file
+        if (added) subtitleFile = file else ownLines = before
         return added
     }
 

@@ -40,7 +40,7 @@ abstract class SubtitleSlot {
     }
 }
 
-/** The one VLC draws into the picture */
+/** The one at the bottom. The app draws it if it can, else VLC draws it into the picture. */
 class FirstSubtitle(private val engine: VlcEngine) : SubtitleSlot() {
     override val delayMs: Long get() = engine.subtitleDelayMs
     override fun changeDelay(ms: Long) = engine.changeSubtitleDelay(ms)

@@ -152,7 +152,7 @@ fun PipWindow(
                     contentAlignment = Alignment.Center,
                 ) {
                     VideoFrame(engine)
-                    SecondSubtitleLayer(engine, second, first = first)
+                    SubtitleLayer(engine, second, first = first)
                 }
             }
             if (engine.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)

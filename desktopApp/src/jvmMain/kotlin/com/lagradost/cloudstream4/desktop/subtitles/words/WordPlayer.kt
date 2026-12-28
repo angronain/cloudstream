@@ -75,10 +75,10 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** Languages with a dictionary, none while this is turned off */
     var languages by mutableStateOf(emptySet<WordLanguage>())
         internal set
-    /** What VLC shows, when that is a file with text */
+    /** The first subtitle, when that is a file with text */
     var first by mutableStateOf<WordLines?>(null)
         internal set
-    /** What the app shows */
+    /** The one in the other language */
     var second by mutableStateOf<WordLines?>(null)
         internal set
     internal var secondDelayMs by mutableStateOf(0L)
@@ -96,7 +96,10 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** A TV shows its own subtitles, there is nothing to click here */
     val isOn: Boolean get() = languages.isNotEmpty() && engine.remote == null
 
-    /** The line that VLC shows now, if words of it can be looked up */
+    /** If the app draws the first subtitle, its words are clicked right there */
+    val isFirstOurs: Boolean get() = engine.ownLines != null
+
+    /** The line that the first subtitle shows now, if words of it can be looked up */
     fun firstLine(): WordLine? = first?.takeIf { isOn && it.canLookUp(languages) }?.at(engine.timeMs - engine.subtitleDelayMs)
 
     private fun linesOf(isSecond: Boolean) = (if (isSecond) second else first)?.takeIf { it.canLookUp(languages) }

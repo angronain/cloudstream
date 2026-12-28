@@ -90,7 +90,9 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Sharper picture", "Player", "upscale sharpen anime netteté image 清晰 锐化 动漫", at = "Player"),
 
     QuickSetting("Text size", "Subtitles", "subtitles captions bigger smaller font sous-titres taille police grand petit 字幕 字体 大小"),
-    QuickSetting("Dark background", "Subtitles", "subtitles captions box readable sous-titres fond boîte lisible 字幕 背景"),
+    QuickSetting("Text style", "Subtitles", "subtitles captions dark background box outline shadow readable sous-titres fond sombre boîte contour ombre lisible 字幕 背景 描边 阴影"),
+    QuickSetting("Sharp subtitles", "Subtitles", "captions crisp blurry vlc draw resolution sous-titres nets flous dessin 字幕 清晰 模糊"),
+    QuickSetting("Subtitles in the black bar", "Subtitles", "captions letterbox below picture position place sous-titres bande noire sous image 字幕 黑边 位置", under = "Sharp subtitles"),
 
     QuickSetting("Look up words", "Words", "dictionary vocabulary learn anki cedict dictionnaire vocabulaire apprendre 词典 字典 生词 学习", at = "Words"),
 

@@ -165,6 +165,7 @@ import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import com.lagradost.cloudstream4.desktop.net.Use
 import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
+import com.lagradost.cloudstream4.desktop.subtitles.words.CONTROLS
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
 import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
@@ -696,6 +697,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Kept here, the picture-in-picture window shows it too
     val second = remember(viewModel, state.selectedLink) { SecondSubtitle() }
     DisposableEffect(second) { onDispose { second.cancel() } }
+    SubtitleDrawerEffect(engine, state.subtitles)
 
     val mainWindow = LocalMainWindow.current
     if (inPip) {
@@ -1091,7 +1093,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(engine)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
-                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, first, words.takeIf { controlsVisible })
+                SubtitleLayer(
+                    engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp,
+                    // Above the buttons while they show
+                    if (controlsVisible) CONTROLS + 6.dp else 0.dp, first, words.takeIf { controlsVisible }, hidesFirst = words.card != null,
+                )
             }
         }
         CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
@@ -1551,7 +1557,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             LaunchedEffect(Unit) { focus.requestFocus() }
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
-        // Over the controls, which come up right where VLC draws the subtitles
+        // Over the controls, which come up right where VLC draws its subtitles
         if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }

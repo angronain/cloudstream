@@ -1,5 +1,7 @@
 package com.lagradost.cloudstream4.desktop.player
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -10,8 +12,8 @@ import com.lagradost.cloudstream4.desktop.cast.WebVtt
 import java.io.File
 import kotlin.math.abs
 
-/** A line of a subtitle drawn by the app, [top] when the file asks for it at the top of the picture */
-data class SubtitleCue(val startMs: Long, val endMs: Long, val text: AnnotatedString, val top: Boolean = false)
+/** A line of a subtitle drawn by the app, [top] when the file asks for it at the top of the picture. [place] is where exactly, as on the number keys. */
+data class SubtitleCue(val startMs: Long, val endMs: Long, val text: AnnotatedString, val top: Boolean = false, val place: Int = if (top) 8 else 2)
 
 /** The lines of a subtitle file, for finding the ones to show at a time. A line is gone at the millisecond it ends. */
 class SubtitleCues(cues: List<SubtitleCue>) {
@@ -73,8 +75,44 @@ class SubtitleCues(cues: List<SubtitleCue>) {
                 val values = match.groupValues
                 fun time(from: Int) = ((values[from].toLong() * 60 + values[from + 1].toLong()) * 60 + values[from + 2].toLong()) * 1000 + values[from + 3].toLong()
                 val text = styled(lines.drop(i + 1).takeWhile { it.isNotBlank() }.joinToString("\n"))
-                if (text.isBlank()) null else SubtitleCue(time(1), time(5), text, isTop(values[9]))
+                val place = placeOf(values[9])
+                if (text.isBlank()) null else SubtitleCue(time(1), time(5), text, place >= 7, place)
             })
+        }
+
+        private val numpad = Regex("""\bplace:([1-9])""")
+        private val position = Regex("""\bposition:(\d+)(?:\.\d+)?%""")
+        private val colorOf = Regex("""\bcolor\s*=\s*["']?#?([0-9a-zA-Z]+)""")
+        /** The ones WebVTT has classes for, files use the names in font tags too */
+        private val colors = mapOf(
+            "white" to 0xffffff, "lime" to 0x00ff00, "green" to 0x00ff00, "cyan" to 0x00ffff, "aqua" to 0x00ffff, "red" to 0xff0000,
+            "yellow" to 0xffff00, "magenta" to 0xff00ff, "fuchsia" to 0xff00ff, "blue" to 0x0000ff,
+        )
+
+        /** The colour a tag asks for, null when it has none or one that is too dark to read over a picture */
+        private fun color(tag: String, name: String): Color? {
+            val value = if (name == "c") tag.trim('<', '>').split('.', ' ').firstNotNullOfOrNull(colors::get)
+            else colorOf.find(tag)?.groupValues?.get(1)?.lowercase()?.let { colors[it] ?: it.takeIf { hex -> hex.length == 6 }?.toIntOrNull(16) }
+            return value?.let { Color(0xff000000 or it.toLong()) }?.takeIf { it.luminance() > 0.05f }
+        }
+
+        /** Where a line goes, as on the number keys */
+        private fun placeOf(settings: String): Int {
+            numpad.find(settings)?.let { return it.groupValues[1].toInt() }
+            val (value, percent) = linePosition.find(settings)?.destructured ?: return 2 + side(settings)
+            val row = when {
+                isTop(settings) -> 8
+                percent.isNotEmpty() && value.toDouble() < 66 -> 5
+                else -> 2
+            }
+            return row + side(settings)
+        }
+
+        /** -1 for a line at the left, 1 for one at the right */
+        private fun side(settings: String): Int = when (position.find(settings)?.groupValues?.get(1)?.toIntOrNull() ?: 50) {
+            in 0..29 -> -1
+            in 71..100 -> 1
+            else -> 0
         }
 
         private fun isTop(settings: String): Boolean {
@@ -84,7 +122,7 @@ class SubtitleCues(cues: List<SubtitleCue>) {
             return if (percent.isEmpty()) line in 0.0..5.0 else line < 50
         }
 
-        /** Italics, bold and underline are kept, everything else a file can put around its text is dropped */
+        /** Italics, bold, underline and colours are kept, everything else a file can put around its text is dropped */
         fun styled(text: String): AnnotatedString = buildAnnotatedString {
             val clean = text.replace(override, "")
             val open = mutableListOf<String>()
@@ -97,6 +135,8 @@ class SubtitleCues(cues: List<SubtitleCue>) {
                     "i" -> SpanStyle(fontStyle = FontStyle.Italic)
                     "b" -> SpanStyle(fontWeight = FontWeight.Bold)
                     "u" -> SpanStyle(textDecoration = TextDecoration.Underline)
+                    // Without a colour it still has an end
+                    "font", "c" -> SpanStyle(color = color(match.value, name) ?: Color.Unspecified)
                     else -> continue
                 }
                 if (match.groupValues[1].isEmpty()) {
@@ -123,8 +163,8 @@ class SubtitleCues(cues: List<SubtitleCue>) {
 }
 
 /**
- * Where the video is between two times from VLC, which come 2 to 4 times a second and are exact when they do.
- * Times to give it are System.nanoTime().
+ * Where the video is between two times from VLC, which come 2 to 4 times a second. Each is up to 30 ms early or late, twice
+ * that at double speed, so the last few of them together say where the video is. Times to give it are System.nanoTime().
  */
 class SubtitleClock {
     private var reportedMs = Long.MIN_VALUE
@@ -133,25 +173,48 @@ class SubtitleClock {
     private var running = false
     private var rate = 1f
     private var lastMs = Long.MIN_VALUE
+    /** When the video would have been at 0, by each of the last times. In its own time, which goes on at [rate]. */
+    private val starts = ArrayDeque<Double>()
 
     /** What the player says now: its last time from VLC, if the video moves, and how fast */
     fun update(timeMs: Long, running: Boolean, rate: Float, nowNanos: Long) {
         val expected = estimate(nowNanos)
+        if (running != this.running || rate != this.rate) starts.clear()
         if (timeMs == reportedMs) {
             // Only paused, resumed or at another speed, the time is an old one
             anchorMs = expected
         } else {
             reportedMs = timeMs
-            anchorMs = timeMs.toDouble()
             // A seek. Smaller steps back are corrections, a line that just appeared does not go and come back for them.
-            if (!running || abs(timeMs - expected) > CORRECTION_MS) lastMs = Long.MIN_VALUE
+            if (!running || abs(timeMs - expected) > CORRECTION_MS) {
+                lastMs = Long.MIN_VALUE
+                starts.clear()
+            }
+            val played = nowNanos / 1e6 * rate
+            starts += timeMs - played
+            if (starts.size > REPORTS) starts.removeFirst()
+            anchorMs = if (running) start() + played else timeMs.toDouble()
         }
         anchorNanos = nowNanos
         this.running = running
         this.rate = rate
     }
 
-    fun at(nowNanos: Long): Long = maxOf(estimate(nowNanos).toLong(), lastMs).also { lastMs = it }
+    /** The one in the middle, unless there are too few or the video hung for a moment and all since are later */
+    private fun start(): Double {
+        val middle = starts.sorted()[starts.size / 2]
+        if (starts.size < 3) return starts.last()
+        val (before, last) = starts.takeLast(2).map { it - middle }
+        if (minOf(abs(before), abs(last)) <= HUNG_MS * rate || before > 0 != last > 0) return middle
+        while (starts.size > 2) starts.removeFirst()
+        return starts.last()
+    }
+
+    /** What belongs on the screen now */
+    fun at(nowNanos: Long): Long {
+        val shown = if (running) estimate(nowNanos) - PICTURE_MS * rate else anchorMs
+        return maxOf(shown.toLong(), lastMs).also { lastMs = it }
+    }
 
     private fun estimate(nowNanos: Long): Double {
         if (!running) return anchorMs
@@ -162,5 +225,9 @@ class SubtitleClock {
     private companion object {
         const val CORRECTION_MS = 250
         const val MAX_SILENCE_MS = 1_500.0
+        const val REPORTS = 9
+        const val HUNG_MS = 60
+        /** How long a picture takes from VLC to the screen, measured with VLC 3.0.23. Text is there at once. */
+        const val PICTURE_MS = 14
     }
 }
