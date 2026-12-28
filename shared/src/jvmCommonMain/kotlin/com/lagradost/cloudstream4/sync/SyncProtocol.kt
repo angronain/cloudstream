@@ -42,10 +42,21 @@ internal data class Hello(
     val since: Long? = null,
     /** Forget this pairing instead of syncing */
     val forget: Boolean = false,
+    /** Knows what to do with a [StorageGrant], the password in it is not sent to an app that does not */
+    val storage: Boolean = false,
 )
 
 @Serializable
-internal data class Welcome(val version: Int = SyncProtocol.VERSION, val name: String, val profile: String, val time: Long, val since: Long)
+internal data class Welcome(
+    val version: Int = SyncProtocol.VERSION,
+    val name: String,
+    val profile: String,
+    val time: Long,
+    val since: Long,
+    val storage: StorageGrant? = null,
+    /** There is none (anymore). Without either the phone keeps what it has. */
+    val noStorage: Boolean = false,
+)
 
 @Serializable
 internal data class Index(val version: Int = SyncProtocol.VERSION, val entries: List<SyncEntry>)
@@ -123,6 +134,9 @@ interface DesktopPairings {
     fun library(id: String): DesktopSyncLibrary
     fun synced(id: String, name: String, account: String)
     fun forget(id: String)
+
+    /** What the device syncs with away from home, null if that is off. Fails if it cannot be told right now. */
+    fun storage(id: String): StorageGrant? = null
 }
 
 /** The desktop's side of one connection */
@@ -158,7 +172,15 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
         val time = now()
         // The later of the two, the phone's library can have been put back from a backup since
         val since = pairings.since(id)?.let { paired -> hello.since?.let { maxOf(paired, it + time - hello.time) } } ?: time
-        channel.send(encode(Welcome(name = with(SyncProtocol) { pairings.deviceName.asName() }, profile = with(SyncProtocol) { pairings.profileName(id).asName() }, time = time, since = since)))
+        val storage = if (hello.storage) runCatching { pairings.storage(id) } else Result.success(null)
+        channel.send(
+            encode(
+                Welcome(
+                    name = with(SyncProtocol) { pairings.deviceName.asName() }, profile = with(SyncProtocol) { pairings.profileName(id).asName() }, time = time, since = since,
+                    storage = storage.getOrNull(), noStorage = storage.isSuccess && storage.getOrNull() == null,
+                )
+            )
+        )
         sync(channel, pairings.library(id), since)
         pairings.synced(id, name, account)
     }
@@ -261,8 +283,8 @@ interface PhoneSyncLibrary {
     fun take(records: List<SyncRecord>)
 }
 
-/** What the desktop app said about itself */
-data class DesktopInfo(val name: String, val profile: String)
+/** What the desktop app said about itself, and what to sync with away from home. With [noStorage] an earlier one no longer counts. */
+data class DesktopInfo(val name: String, val profile: String, val storage: StorageGrant? = null, val noStorage: Boolean = false)
 
 /** The phone's side of one connection */
 class PhoneSession(input: InputStream, output: OutputStream, private val now: () -> Long = System::currentTimeMillis) {
@@ -323,9 +345,9 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
         with(SyncProtocol) {
             val channel = connect(key)
             val asked = now()
-            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since)))
+            channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true)))
             val welcome = decode<Welcome>(channel.receive(MAX_OPENING))
-            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName())
+            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage)
             connected(info)
             // Times are sent in the desktop's time, whatever the clock of this device says
             val offset = welcome.time - (asked + now()) / 2

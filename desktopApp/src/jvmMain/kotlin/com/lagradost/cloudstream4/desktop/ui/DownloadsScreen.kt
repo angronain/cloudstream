@@ -82,6 +82,7 @@ fun DownloadsScreen() {
                 runCatching { Desktop.getDesktop().open(DownloadManager.directory) }
             }) { Text(tr("Open folder")) }
         }
+        if (DownloadManager.waitsForVpn.collectAsState().value) VpnDownloadsRow()
         notice?.let { Text(it, Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         if (downloads.isEmpty()) {
             MessageBox(

@@ -226,7 +226,7 @@ internal class ChromiumProcess(path: String, window: Boolean, private val onEven
 }
 
 /** Windows ends the processes in this group when the app is gone, however that happened */
-private class ProcessGroup(pid: Long) {
+internal class ProcessGroup(pid: Long) {
     private val kernel = NativeLibrary.getInstance("kernel32")
     private val job: Pointer = kernel.getFunction("CreateJobObjectW").invokePointer(arrayOf(null, null)) ?: throw IOException("No job object")
 

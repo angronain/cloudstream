@@ -9,8 +9,10 @@ import com.lagradost.cloudstream4.desktop.player.PlaneSize
 import com.lagradost.cloudstream4.desktop.player.PlaneTypes
 import com.lagradost.cloudstream4.desktop.player.SourceFormat
 import com.lagradost.cloudstream4.desktop.player.VideoPicture
+import com.lagradost.cloudstream4.desktop.player.picture.SharpShader
 import com.sun.jna.Pointer
 import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.use
 import kotlin.math.abs
@@ -151,6 +153,59 @@ class PictureFormatTest {
             val format = assertNotNull(PictureFormat.planes(SourceFormat(kind.chroma, 64, 64, 64, 64)))
             format.planes.forEach { assertNotNull(PlaneTypes.of(it, kind), "$kind") }
             assertTrue(PictureShader.takes(format))
+        }
+    }
+
+    /** Red, green and blue of a picture drawn twice as large, the sharper way or as usual */
+    private fun enlarged(format: PictureFormat, sharper: Boolean, sample: (plane: Int, x: Int, y: Int) -> Int): List<List<Int>> {
+        val picture = VideoPicture(format)
+        format.planes.forEachIndexed { i, plane ->
+            val bytes = ByteArray(plane.bytes)
+            for (y in 0 until plane.height) for (x in 0 until plane.width) {
+                val value = sample(i, x, y)
+                for (part in 0 until plane.bytesPerPixel) bytes[y * plane.pitch + x * plane.bytesPerPixel + part] = (value shr (8 * part)).toByte()
+            }
+            Pointer(picture.addresses[i]).write(0, bytes, 0, bytes.size)
+        }
+        picture.finish()
+        Surface.makeRasterN32Premul(format.width * 2, format.height * 2).use { surface ->
+            if (sharper) {
+                val shader = SharpShader.of(picture.shader()!!, 0.5f, 0.5f)
+                Paint().use { paint -> paint.shader = shader; surface.canvas.drawPaint(paint) }
+            } else picture.draw(surface.canvas, format.width * 2f, format.height * 2f)
+            picture.close()
+            Bitmap().use { pixels ->
+                pixels.allocN32Pixels(format.width * 2, format.height * 2, true)
+                surface.readPixels(pixels, 0, 0)
+                return listOf(16, 8, 0).map { shift -> List(format.width * format.height * 4) { pixels.getColor(it % (format.width * 2), it / (format.width * 2)) shr shift and 0xff } }
+            }
+        }
+    }
+
+    @Test
+    fun `the sharper picture has the same colours in the same place`() {
+        val light = { x: Int, y: Int -> if (x in 20..43 && y in 12..35) 190 else 70 }
+        val cases = mapOf<String, Pair<PictureFormat, (Int, Int, Int) -> Int>>(
+            "8 bit" to (PictureFormat.planes(SourceFormat("I420", 64, 48, 64, 48, ColorMatrix.Bt709))!! to { plane, x, y -> listOf(light(x, y), 110, 140)[plane] }),
+            "HDR" to (PictureFormat.planes(SourceFormat("I0AL", 64, 48, 64, 48, ColorMatrix.Bt2020))!! to { plane, x, y -> 4 * listOf(light(x, y), 110, 140)[plane] }),
+            "chip" to (PictureFormat.chipPlanes(SourceFormat("CVPN", 64, 46, 64, 46, ColorMatrix.Bt709))!! to { plane, x, y -> if (plane == 0) light(x, y) else 140 * 256 + 110 }),
+            "colours by VLC" to (PictureFormat.rgb(64, 48) to { _, x, y -> light(x, y) * 0x010101 }),
+        )
+        for ((name, case) in cases) {
+            val (format, sample) = case
+            val usual = enlarged(format, false, sample)
+            val sharp = enlarged(format, true, sample)
+            for (color in 0..2) {
+                assertTrue(abs(usual[color].average() - sharp[color].average()) < 1, "$name: ${usual[color].average()} and ${sharp[color].average()}")
+                // Where the middle of the bright square lies
+                fun middle(of: List<Int>, place: (Int) -> Int): Double {
+                    val least = of.min()
+                    return of.indices.sumOf { (of[it] - least).toDouble() * place(it) } / of.sumOf { it - least }
+                }
+                val across = format.width * 2
+                assertTrue(abs(middle(usual[color]) { it % across } - middle(sharp[color]) { it % across }) < 0.25, "$name moved sideways")
+                assertTrue(abs(middle(usual[color]) { it / across } - middle(sharp[color]) { it / across }) < 0.25, "$name moved up or down")
+            }
         }
     }
 

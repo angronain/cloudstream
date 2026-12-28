@@ -13,6 +13,7 @@ import com.lagradost.cloudstream4.desktop.web.PageAnswer
 import com.lagradost.cloudstream4.desktop.web.PageEvents
 import com.lagradost.cloudstream4.desktop.web.PageOptions
 import com.lagradost.cloudstream4.desktop.web.PageRequest
+import com.lagradost.cloudstream4.desktop.web.UserActions
 import com.lagradost.cloudstream4.desktop.web.WebPage
 import com.lagradost.cloudstream4.desktop.web.WebPages
 import com.lagradost.cloudstream4.desktop.web.callMethod
@@ -41,6 +42,9 @@ open class WebView(context: Context?) : AbsoluteLayout(context) {
     private var client: WebViewClient = WebViewClient()
     private var chromeClient: WebChromeClient? = null
     private val objects = ConcurrentHashMap<String, Any>()
+
+    /** The extension that made it, its pages have the cookies of that one */
+    private val owner = UserActions.ownerOf(UserActions.callingExtension())
     private var work: Channel<(WebPage) -> Unit>? = null
     private var isDestroyed = false
 
@@ -167,7 +171,7 @@ open class WebView(context: Context?) : AbsoluteLayout(context) {
             return
         }
         try {
-            val page = engine.open(PageOptions(settings.chosen), events)
+            val page = engine.open(PageOptions(settings.chosen, owner = owner), events)
             try {
                 objects.forEach { (name, target) -> page.addBridge(Bridge(name, exposedMethods(target))) }
                 // Extensions do not always destroy it, so it does not outlive its last call for long
@@ -189,7 +193,7 @@ open class WebView(context: Context?) : AbsoluteLayout(context) {
         var isGone = false
 
         override fun onRequest(request: PageRequest): PageAnswer {
-            DesktopCookies.refresh()
+            DesktopCookies.of(owner).refresh()
             ui { client.onLoadResource(this@WebView, request.url) }
             val response = client.shouldInterceptRequest(this@WebView, Asked(request)) ?: return PageAnswer.Load
             return PageAnswer.Content(
@@ -218,7 +222,7 @@ open class WebView(context: Context?) : AbsoluteLayout(context) {
             this@WebView.title = title
             progress = 100
             // Extensions read the cookies in onPageFinished, on the UI thread where nothing can wait for them
-            DesktopCookies.readNow()
+            DesktopCookies.of(owner).readNow()
             ui {
                 chromeClient?.onReceivedTitle(this@WebView, title)
                 chromeClient?.onProgressChanged(this@WebView, 100)

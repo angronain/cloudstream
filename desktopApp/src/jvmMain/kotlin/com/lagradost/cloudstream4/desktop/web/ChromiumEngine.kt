@@ -17,10 +17,46 @@ import java.util.concurrent.TimeUnit
 
 /**
  * An installed browser made from Chromium, controlled through its DevTools protocol: Edge on Windows, whichever there is
- * on Linux. One hidden process serves all hidden pages and is ended when none was open for a while.
+ * on Linux. Each owner of pages has a process of its own, which is what keeps their cookies apart: with several profiles
+ * in one, the browser does not reliably tell what happens in a page.
  */
 internal class ChromiumEngine(private val path: String) : WebEngine {
     override val name = "Chromium"
+    private val browsers = LinkedHashMap<String, ChromiumBrowser>()
+
+    /** [isUsed] if it is about to start, then those of others that nobody needs any more end sooner than they would */
+    private fun of(owner: String, isUsed: Boolean = false): ChromiumBrowser {
+        val (browser, others) = synchronized(browsers) {
+            // The one used last comes last
+            val browser = (if (isUsed) browsers.remove(owner) else browsers[owner]) ?: ChromiumBrowser(path)
+            browsers[owner] = browser
+            browser to browsers.values.filter { it !== browser }
+        }
+        if (isUsed) others.dropLast(MOST_IDLE).forEach { it.endSoon() }
+        return browser
+    }
+
+    private fun all() = synchronized(browsers) { browsers.toMap() }
+
+    override fun userAgent(): String = knownUserAgent().ifEmpty { of("").userAgent() }
+    override fun knownUserAgent(): String = all().values.firstNotNullOfOrNull { browser -> browser.knownUserAgent().ifEmpty { null } }.orEmpty()
+    override fun open(options: PageOptions, events: PageEvents): WebPage = ChromiumPage(of(options.owner, isUsed = true), options, events)
+    override suspend fun cookies(owner: String): List<PageCookie> = all()[owner]?.cookies().orEmpty()
+    override suspend fun setCookie(owner: String, cookie: PageCookie) = of(owner).setCookie(cookie)
+    override suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean) {
+        all()[owner]?.removeCookies(which)
+    }
+
+    override suspend fun forgetAll() = all().values.forEach { it.forgetAll() }
+    override fun shutdown() = all().values.forEach { it.shutdown() }
+
+    private companion object {
+        const val MOST_IDLE = 1
+    }
+}
+
+/** The browser of one owner. One hidden process serves all hidden pages and is ended when none was open for a while */
+internal class ChromiumBrowser(private val path: String) {
 
     /** A process and which page each of its sessions belongs to */
     internal inner class Browser(val window: Boolean) {
@@ -83,12 +119,14 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
         ending = timer.schedule({ endHidden() }, IDLE_SECONDS, TimeUnit.SECONDS)
     }
 
+    fun endSoon() = runCatching { timer.execute { endHidden() } }
+
     @Synchronized
-    private fun endHidden() {
+    private fun endHidden(keeps: Boolean = true) {
         if (users > 0) return
         val browser = hidden ?: return
         hidden = null
-        keepCookies(browser)
+        if (keeps) keepCookies(browser)
         browser.process.end()
     }
 
@@ -111,25 +149,23 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
         runCatching { cookies = read(browser.process.send("Storage.getCookies").get(2, TimeUnit.SECONDS)) }
     }
 
-    override fun userAgent(): String = agent ?: enter().let { browser ->
+    fun userAgent(): String = agent ?: enter().let { browser ->
         leave(browser)
         browser.process.userAgent
     }
 
-    override fun knownUserAgent(): String = agent.orEmpty()
+    fun knownUserAgent(): String = agent.orEmpty()
 
-    override fun open(options: PageOptions, events: PageEvents): WebPage = ChromiumPage(this, options, events)
-
-    override suspend fun cookies(): List<PageCookie> = running()?.let { of(it) } ?: cookies
+    suspend fun cookies(): List<PageCookie> = running()?.let { of(it) } ?: cookies
 
     suspend fun of(browser: Browser): List<PageCookie>? = runCatching { read(browser.process.send("Storage.getCookies").await()) }.getOrNull()
 
-    override suspend fun setCookie(cookie: PageCookie) {
+    suspend fun setCookie(cookie: PageCookie) {
         cookies = cookies.filterNot { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path } + cookie
         running()?.let { browser -> runCatching { browser.process.send("Storage.setCookies", mapOf("cookies" to listOf(toProtocol(cookie)))).await() } }
     }
 
-    override suspend fun removeCookies(which: (PageCookie) -> Boolean) {
+    suspend fun removeCookies(which: (PageCookie) -> Boolean = { true }) {
         val browser = running()
         val all = browser?.let { of(it) } ?: cookies
         val kept = all.filterNot(which)
@@ -141,7 +177,14 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
         }
     }
 
-    override fun shutdown() {
+    suspend fun forgetAll() {
+        removeCookies()
+        windows.forEach { runCatching { it.process.send("Storage.clearCookies") } }
+        // What pages stored in other ways goes with the process, if no page needs it
+        withContext(Dispatchers.IO) { endHidden(keeps = false) }
+    }
+
+    fun shutdown() {
         val browser = synchronized(this) { hidden.also { hidden = null } }
         browser?.process?.end()
         windows.forEach { it.process.end() }
@@ -167,7 +210,7 @@ internal class ChromiumEngine(private val path: String) : WebEngine {
     }
 }
 
-internal class ChromiumPage(private val engine: ChromiumEngine, private val options: PageOptions, private val events: PageEvents) : WebPage {
+internal class ChromiumPage(private val engine: ChromiumBrowser, private val options: PageOptions, private val events: PageEvents) : WebPage {
     /** What the app asks for, in order. The first thing it does is wait for the browser */
     private val commands = Executors.newSingleThreadExecutor { Thread(it, "Web page").apply { isDaemon = true } }
 
@@ -179,7 +222,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
     private val token = "cs" + UUID.randomUUID().toString().replace("-", "")
     private val bridges = LinkedHashMap<String, Bridge>()
     private val sessions: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val started = CompletableFuture<ChromiumEngine.Browser>()
+    private val started = CompletableFuture<ChromiumBrowser.Browser>()
     private var note: PersonNote? = null
 
     @Volatile
@@ -206,6 +249,10 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
     @Volatile
     private var customUserAgent = options.userAgent
 
+    // What was told about the page that is loading. Only used on the thread that reads the browser's messages
+    private var isToldStarted = false
+    private var isToldFinished = false
+
     init {
         commands.execute {
             try {
@@ -221,7 +268,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         }
     }
 
-    private fun attach(browser: ChromiumEngine.Browser) {
+    private fun attach(browser: ChromiumBrowser.Browser) {
         fun ask(method: String, parameters: Map<String, Any?> = emptyMap()) = browser.process.send(method, parameters).get(COMMAND_SECONDS, TimeUnit.SECONDS)
         target = if (options.window == null) ask("Target.createTarget", mapOf("url" to "about:blank")).path("targetId").asText()
         // The window it was started with
@@ -231,14 +278,23 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         }
         browser.targets[target] = this
         session = ask("Target.attachToTarget", mapOf("targetId" to target, "flatten" to true)).path("sessionId").asText()
-        prepare(browser, session)
+        await(prepare(browser, session))
         options.window?.let { texts -> if (!ChromiumFinder.isInvisible) note = PersonNote(texts) { gone() } }
     }
 
-    private fun prepare(browser: ChromiumEngine.Browser, session: String) {
+    /**
+     * Waits until the page took over what it was told. The browser carries that over to the process of the next address,
+     * but only what it knows of by then: events and bridges would be missing there.
+     */
+    private fun await(answers: List<CompletableFuture<JsonNode>>) {
+        runCatching { CompletableFuture.allOf(*answers.toTypedArray()).get(2, TimeUnit.SECONDS) }
+    }
+
+    private fun prepare(browser: ChromiumBrowser.Browser, session: String): List<CompletableFuture<JsonNode>> {
+        val answers = ArrayList<CompletableFuture<JsonNode>>()
         browser.pages[session] = this
         sessions += session
-        fun send(method: String, parameters: Map<String, Any?> = emptyMap()) = browser.process.send(method, parameters, session)
+        fun send(method: String, parameters: Map<String, Any?> = emptyMap()) = answers.add(browser.process.send(method, parameters, session))
         send("Page.enable")
         // Requests a service worker makes would not be seen
         send("Network.enable", mapOf("maxTotalBufferSize" to 0))
@@ -246,24 +302,26 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         send("Page.setInterceptFileChooserDialog", mapOf("enabled" to true))
         send("Fetch.enable", mapOf("patterns" to listOf(mapOf("urlPattern" to "*"))))
         customUserAgent?.let { send("Emulation.setUserAgentOverride", mapOf("userAgent" to it)) }
-        synchronized(bridges) { bridges.values.toList() }.forEach { connect(browser, session, it) }
+        synchronized(bridges) { bridges.values.toList() }.forEach { answers += connect(browser, session, it) }
         // Frames of other sites are apart and wait until they are prepared too
         send("Target.setAutoAttach", mapOf("autoAttach" to true, "waitForDebuggerOnStart" to true, "flatten" to true))
+        return answers
     }
 
-    private fun connect(browser: ChromiumEngine.Browser, session: String, bridge: Bridge) {
-        browser.process.send("Runtime.enable", emptyMap(), session)
-        browser.process.send("Runtime.addBinding", mapOf("name" to token), session)
-        val script = WebRules.bridgeScript(token, "window.$token", listOf(bridge))
-        browser.process.send("Page.addScriptToEvaluateOnNewDocument", mapOf("source" to script), session)
-    }
+    private fun connect(browser: ChromiumBrowser.Browser, session: String, bridge: Bridge) = listOf(
+        browser.process.send("Runtime.enable", emptyMap(), session),
+        browser.process.send("Runtime.addBinding", mapOf("name" to token), session),
+        browser.process.send(
+            "Page.addScriptToEvaluateOnNewDocument", mapOf("source" to WebRules.bridgeScript(token, "window.$token", listOf(bridge))), session,
+        ),
+    )
 
     private fun tell(block: () -> Unit) {
         runCatching { teller.execute { runCatching(block).onFailure { logError(it) } } }
     }
 
     /** Runs [code] once the page is there, never if the browser did not start */
-    private fun command(code: (ChromiumEngine.Browser) -> Unit) {
+    private fun command(code: (ChromiumBrowser.Browser) -> Unit) {
         runCatching {
             commands.execute {
                 if (!isClosed && session.isNotEmpty()) runCatching { code(started.get()) }.onFailure { logError(it) }
@@ -271,7 +329,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         }
     }
 
-    private fun ChromiumEngine.Browser.page(method: String, parameters: Map<String, Any?> = emptyMap(), session: String = this@ChromiumPage.session) =
+    private fun ChromiumBrowser.Browser.page(method: String, parameters: Map<String, Any?> = emptyMap(), session: String = this@ChromiumPage.session) =
         process.send(method, parameters, session)
 
     override fun load(url: String, headers: Map<String, String>) = command { browser ->
@@ -286,7 +344,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         navigate(browser, url, referer)
     }
 
-    private fun navigate(browser: ChromiumEngine.Browser, url: String, referer: String?) {
+    private fun navigate(browser: ChromiumBrowser.Browser, url: String, referer: String?) {
         browser.page("Page.navigate", mapOf("url" to url) + (if (referer != null) mapOf("referrer" to referer, "referrerPolicy" to "unsafeUrl") else emptyMap()))
             .whenComplete { result, error ->
                 val message = error?.message ?: result.path("errorText").asText("")
@@ -326,7 +384,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
 
     override fun addBridge(bridge: Bridge) = command { browser ->
         synchronized(bridges) { bridges[bridge.name] = bridge }
-        sessions.forEach { connect(browser, it, bridge) }
+        await(sessions.flatMap { connect(browser, it, bridge) })
     }
 
     override fun stop() = command { it.page("Page.stopLoading") }
@@ -380,17 +438,19 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
                 val url = frame.path("url").asText()
                 if (session == this.session && !frame.has("parentId") && isPage(url)) {
                     note?.setAddress(url)
+                    isToldStarted = true
                     tell { events.onStarted(url) }
                 }
             }
 
-            "Page.loadEventFired" -> if (session == this.session) {
-                browser.page("Runtime.evaluate", mapOf("expression" to "[location.href,document.title]", "returnByValue" to true)).whenComplete { result, _ ->
-                    val value = result?.path("result")?.path("value") ?: return@whenComplete
-                    val url = value.path(0).asText()
-                    if (isPage(url)) tell { events.onFinished(url, value.path(1).asText()) }
-                }
+            "Page.frameStartedLoading" -> if (session == this.session && params.path("frameId").asText() == target) {
+                isToldStarted = false
+                isToldFinished = false
             }
+
+            "Page.loadEventFired" -> if (session == this.session) onLoaded(browser)
+            // The browser can leave the ones above out when the page got a new process, this one always comes
+            "Page.frameStoppedLoading" -> if (session == this.session && params.path("frameId").asText() == target) onLoaded(browser)
 
             "Page.javascriptDialogOpening" -> onDialog(browser, session, params)
             "Runtime.bindingCalled" -> if (params.path("name").asText() == token) {
@@ -412,11 +472,24 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
         }
     }
 
+    private fun onLoaded(browser: ChromiumBrowser.Browser) {
+        if (isToldFinished) return
+        isToldFinished = true
+        val isStartMissing = !isToldStarted
+        browser.page("Runtime.evaluate", mapOf("expression" to "[location.href,document.title]", "returnByValue" to true)).whenComplete { result, _ ->
+            val value = result?.path("result")?.path("value") ?: return@whenComplete
+            val url = value.path(0).asText()
+            if (!isPage(url)) return@whenComplete
+            if (isStartMissing) tell { events.onStarted(url) }
+            tell { events.onFinished(url, value.path(1).asText()) }
+        }
+    }
+
     private fun answer(block: () -> Unit) {
         runCatching { answerer.execute { runCatching(block).onFailure { logError(it) } } }
     }
 
-    private fun onDialog(browser: ChromiumEngine.Browser, session: String, params: JsonNode) {
+    private fun onDialog(browser: ChromiumBrowser.Browser, session: String, params: JsonNode) {
         val message = params.path("message").asText()
         val call = if (message.startsWith(token)) WebRules.parseCall(message.removePrefix(token)) else null
         if (call == null) {
@@ -432,7 +505,7 @@ internal class ChromiumPage(private val engine: ChromiumEngine, private val opti
     }
 
     /** The browser holds each request until it is told what to do with it */
-    private fun onRequest(browser: ChromiumEngine.Browser, session: String, params: JsonNode) {
+    private fun onRequest(browser: ChromiumBrowser.Browser, session: String, params: JsonNode) {
         val id = params.path("requestId").asText()
         val request = params.path("request")
         val url = request.path("url").asText()

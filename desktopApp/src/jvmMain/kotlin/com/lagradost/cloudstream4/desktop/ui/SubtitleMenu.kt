@@ -102,10 +102,13 @@ fun SecondSubtitleItems(
     pick: (SubtitleFile) -> Unit,
     searchOnline: () -> Unit,
     sync: () -> Unit,
+    /** The languages it can be translated to */
+    offered: List<String> = emptyList(),
+    translate: (language: String) -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
     DropdownMenuItem(
-        text = { Text(tr("Second subtitle: {0}", second.active?.lang ?: tr("Off")), fontWeight = if (second.active != null) FontWeight.Bold else null) },
+        text = { Text(tr("Second subtitle: {0}", second.translation?.label() ?: second.active?.lang ?: tr("Off")), fontWeight = if (second.file != null) FontWeight.Bold else null) },
         trailingIcon = { Text(if (open) "−" else "+", color = MaterialTheme.colorScheme.onSurfaceVariant) },
         onClick = { open = !open },
     )
@@ -118,11 +121,12 @@ fun SecondSubtitleItems(
         contentPadding = inset(indent),
     )
     DropdownMenuItem(
-        text = { Text(if (second.active == null) "✓ ${tr("Off")}" else tr("Off")) },
+        text = { Text(if (second.file == null) "✓ ${tr("Off")}" else tr("Off")) },
         onClick = turnOff,
         contentPadding = inset(indent),
     )
     SubtitleFileItems(subtitles, second.active, indent, pick)
+    TranslationItems(second, offered, indent = indent, translate = translate)
     DropdownMenuItem(text = { Text(tr("Search online…")) }, onClick = searchOnline, contentPadding = inset(indent))
-    if (second.active != null) SubtitleTimingItems(second, sync, indent)
+    if (second.file != null) SubtitleTimingItems(second, sync, indent)
 }

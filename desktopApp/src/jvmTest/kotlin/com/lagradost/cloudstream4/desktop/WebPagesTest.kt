@@ -21,8 +21,13 @@ import com.lagradost.cloudstream4.desktop.web.callMethod
 import com.lagradost.cloudstream4.desktop.web.exposedMethods
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Request
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -156,10 +161,26 @@ class WebPagesTest {
     @Test
     fun theTimeSomeoneNeedsForACheckIsNotCounted() = runBlocking {
         assertFailsWith<TimeoutCancellationException> { UserActions.withPatience(20, { 0L }) { delay(5_000) } }
-        // Half a second of it was a window being open
+        // Ten seconds of it were a window being open
         var asked = 0
-        assertEquals("done", UserActions.withPatience(50, { if (asked++ == 0) 0L else 500L }) { delay(150).let { "done" } })
+        assertEquals("done", UserActions.withPatience(50, { if (asked++ == 0) 0L else 10_000L }) { delay(150).let { "done" } })
         assertFailsWith<IllegalStateException> { UserActions.withPatience(1_000, { 0L }) { error("its own") } }
+        Unit
+    }
+
+    @Test
+    fun whatIsDoneWhenTheTimeoutIsNoticedCounts() = runBlocking {
+        /** Ends with [result] after the time ran out, on another thread. The one of the test is busy until then, so it notices both at once */
+        suspend fun elsewhere(result: Result<String>): String {
+            val isDone = CountDownLatch(1)
+            launch { isDone.await() }
+            return suspendCoroutineUninterceptedOrReturn { waiting ->
+                thread { Thread.sleep(150); waiting.resumeWith(result); isDone.countDown() }
+                COROUTINE_SUSPENDED
+            }
+        }
+        assertEquals("done", UserActions.withPatience(50, { 0L }) { elsewhere(Result.success("done")) })
+        assertFailsWith<IllegalStateException> { UserActions.withPatience(50, { 0L }) { elsewhere(Result.failure(IllegalStateException("its own"))) } }
         Unit
     }
 
@@ -192,9 +213,10 @@ class WebPagesTest {
         override val name = "Fake"
         override fun userAgent() = "Fake/1"
         override fun knownUserAgent() = "Fake/1"
-        override suspend fun cookies() = emptyList<PageCookie>()
-        override suspend fun setCookie(cookie: PageCookie) = Unit
-        override suspend fun removeCookies(which: (PageCookie) -> Boolean) = Unit
+        override suspend fun cookies(owner: String) = emptyList<PageCookie>()
+        override suspend fun setCookie(owner: String, cookie: PageCookie) = Unit
+        override suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean) = Unit
+        override suspend fun forgetAll() = Unit
         override fun shutdown() = Unit
         override fun open(options: PageOptions, events: PageEvents) = object : WebPage {
             override fun load(url: String, headers: Map<String, String>) {

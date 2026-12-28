@@ -12,10 +12,16 @@ import com.lagradost.cloudstream4.sync.PhoneSession
 import com.lagradost.cloudstream4.sync.PhoneStore
 import com.lagradost.cloudstream4.sync.PhoneThumb
 import com.lagradost.cloudstream4.sync.PhoneTitle
+import com.lagradost.cloudstream4.sync.PhoneStorage
+import com.lagradost.cloudstream4.sync.StorageException
+import com.lagradost.cloudstream4.sync.StorageFailure
+import com.lagradost.cloudstream4.sync.StorageGrant
+import com.lagradost.cloudstream4.sync.StorageMemory
 import com.lagradost.cloudstream4.sync.SyncAddress
 import com.lagradost.cloudstream4.sync.SyncList
 import com.lagradost.cloudstream4.sync.SyncThumb
 import com.lagradost.cloudstream4.sync.SyncTitle
+import java.net.Socket
 
 /** The library of an Android account, with the numbers the app would give */
 class FakePhoneStore : PhoneStore {
@@ -129,18 +135,54 @@ class FakePhone(private val clock: Long = 0) {
         pages.forEach(library::titleLoaded)
         library.collect()
         val info = session.sync(paired, name, account, null, library) { key = paired }
+        socket.awaitEnd()
         finish()
+        take(info)
         info
     }
 
     fun sync(address: SyncAddress): DesktopInfo = address.connect { socket ->
         library.collect()
         val info = PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).sync(key!!, name, account, since, library)
+        socket.awaitEnd()
         finish()
+        take(info)
         info
     }
 
-    fun forget(address: SyncAddress) = address.connect { PhoneSession(it.getInputStream(), it.getOutputStream(), ::now).forget(key!!, name) }
+    /** For away from home, and what the phone knows of the files there */
+    var grant: StorageGrant? = null
+    var memory = StorageMemory()
+
+    private fun take(info: DesktopInfo) {
+        if (info.noStorage) grant = null else info.storage?.let { grant = it }
+    }
+
+    /** As DesktopSync does when the computer is not on the network */
+    fun syncAway() {
+        library.collect()
+        val storage = PhoneStorage(key!!, name, grant!!, memory, pairedAt, library, ::now, allowHttp = true)
+        try {
+            storage.sync()
+            grant = storage.grant
+        } catch (e: StorageException) {
+            grant = storage.grant.takeIf { e.failure != StorageFailure.Removed }
+            throw e
+        } finally {
+            library.apply()
+            memory = storage.memory
+        }
+    }
+
+    fun forget(address: SyncAddress) = address.connect { socket ->
+        PhoneSession(socket.getInputStream(), socket.getOutputStream(), ::now).forget(key!!, name)
+        socket.awaitEnd()
+    }
+
+    /** The desktop app notes that they synced after its last message, and only then hangs up. The tests look at what it noted. */
+    private fun Socket.awaitEnd() {
+        runCatching { getInputStream().read() }
+    }
 
     private fun finish() {
         library.apply()

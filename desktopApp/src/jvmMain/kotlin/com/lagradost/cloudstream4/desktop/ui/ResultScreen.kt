@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.text.style.TextAlign
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.Tmdb
 import com.lagradost.cloudstream4.desktop.data.TmdbTitle
 import com.lagradost.cloudstream4.desktop.generated.resources.add
@@ -94,6 +95,8 @@ import com.lagradost.cloudstream4.desktop.generated.resources.bookmark_border
 import com.lagradost.cloudstream4.desktop.generated.resources.open_in_new
 import com.lagradost.cloudstream4.desktop.generated.resources.play
 import com.lagradost.cloudstream4.desktop.generated.resources.star
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
+import com.lagradost.cloudstream4.desktop.plugins.ExtensionUse
 import com.lagradost.cloudstream4.desktop.web.UserActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -141,7 +144,7 @@ private suspend fun load(media: MediaEntry): ResultState {
         ?: return ResultState.Error(tr("The extension {0} is not installed or failed to load", media.apiName))
     return try {
         val response = withContext(Dispatchers.IO) {
-            UserActions.during(api, api.loadTimeoutMs ?: 60_000L) { api.load(media.url) }
+            ExtensionHealth.shared.measure(api, ExtensionUse.Page, media.url) { UserActions.during(api, api.loadTimeoutMs ?: 60_000L) { api.load(media.url) } }
         }
         response?.let {
             KnownTitles.remember(media.url, it)
@@ -355,7 +358,7 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                             response.contentRating,
                             response.score?.let { "★ $it" },
                         )
-                        Text(meta.joinToString("  ·  "), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+                        TitleMeta(meta, response.name, rememberTrailers(remember(entry) { RatedTitle.of(entry) }, response.trailers))
                         response.tags?.takeIf { it.isNotEmpty() }?.let { tags ->
                             Text(tags.take(5).joinToString(" · "), color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
                         }
@@ -428,6 +431,10 @@ private fun ResultContent(media: MediaEntry, response: LoadResponse) {
                                             listMenu = false
                                             AppData.toggleBookmark(entry)
                                         })
+                                    }
+                                    OwnListMenuPart(entry) {
+                                        listMenu = false
+                                        navigator.ownListDialog = OwnListDialog.New(entry)
                                     }
                                 }
                             }

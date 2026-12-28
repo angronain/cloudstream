@@ -1,8 +1,9 @@
 package com.lagradost.cloudstream4.desktop.cast
 
-import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.player.HlsPlaylist
+import com.lagradost.cloudstream4.desktop.net.StreamClients
+import com.lagradost.cloudstream4.desktop.net.Use
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -18,7 +19,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class CastServer(
     address: InetAddress,
-    private val client: OkHttpClient = app.baseClient.newBuilder().followRedirects(true).readTimeout(60, TimeUnit.SECONDS).build(),
+    private val client: OkHttpClient = StreamClients.usual(Use.Playback),
     /** Who may ask, private addresses only. The tests replace it. */
     private val allows: (InetAddress) -> Boolean = { it.isPrivate },
 ) {

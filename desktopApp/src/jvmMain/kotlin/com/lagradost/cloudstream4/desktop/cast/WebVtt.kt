@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream4.desktop.cast
 
+import androidx.compose.ui.text.font.FontStyle
 import com.lagradost.cloudstream4.desktop.data.subtitleText
+import com.lagradost.cloudstream4.desktop.player.SubtitleCue
 import java.io.File
 import java.util.Locale
 
@@ -35,6 +37,18 @@ object WebVtt {
                 if (cue.settings.isNotEmpty()) append(' ').append(cue.settings)
                 append('\n').append(cue.text).append('\n')
             }
+        }
+    }
+
+    /** A file of lines the app made itself. They are plain text, only whole lines in italics are kept so. */
+    fun write(cues: List<SubtitleCue>): String = buildString {
+        append("WEBVTT\n")
+        for (cue in cues) {
+            val text = escaped(cue.text.text.lines().cueText())
+            if (text.isEmpty()) continue
+            val italic = cue.text.spanStyles.any { it.item.fontStyle == FontStyle.Italic && it.start == 0 && it.end == cue.text.length }
+            append('\n').append(time(cue.startMs)).append(" --> ").append(time(cue.endMs)).append(if (cue.top) " line:0" else "").append('\n')
+            append(if (italic) "<i>$text</i>" else text).append('\n')
         }
     }
 

@@ -56,6 +56,8 @@ internal class PageOptions(
     val loadPictures: Boolean = true,
     /** Shown to the person in a window with these texts, hidden without */
     val window: WindowTexts? = null,
+    /** The extension it is for, pages only see the cookies of their own, see [UserActions.ownerOf] */
+    val owner: String = "",
 )
 
 internal class WindowTexts(val title: String, val explanation: String, val cancel: String)
@@ -92,12 +94,15 @@ internal interface WebEngine {
     fun knownUserAgent(): String
     fun open(options: PageOptions, events: PageEvents): WebPage
 
-    /** Cookies of every page opened since the app started, they are never written to the disk */
-    suspend fun cookies(): List<PageCookie>
-    suspend fun setCookie(cookie: PageCookie)
+    /** Cookies of every page opened for [owner] since the app started, they are never written to the disk */
+    suspend fun cookies(owner: String): List<PageCookie>
+    suspend fun setCookie(owner: String, cookie: PageCookie)
 
-    /** All cookies, or those [which] is true for */
-    suspend fun removeCookies(which: (PageCookie) -> Boolean = { true })
+    /** All cookies of [owner], or those [which] is true for */
+    suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean = { true })
+
+    /** Everything pages of all owners left */
+    suspend fun forgetAll()
 
     /** Ends every process */
     fun shutdown()

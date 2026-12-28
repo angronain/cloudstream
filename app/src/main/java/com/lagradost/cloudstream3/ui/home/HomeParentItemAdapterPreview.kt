@@ -340,8 +340,16 @@ class HomeParentItemAdapterPreview(
 
         private val homeNonePadding: View = itemView.findViewById(R.id.home_none_padding)
 
+        private var shownItem: LoadResponse? = null
+        private var shownPosition = -1
+
         fun onSelect(item: LoadResponse, position: Int) {
             (binding as? FragmentHomeHeadTvBinding)?.apply {
+                // Called twice for the first one, and again each time the header scrolls back on screen
+                if (shownItem === item && shownPosition == position) return@apply
+                shownItem = item
+                shownPosition = position
+
                 homePreviewDescription.isGone = item.plot.isNullOrBlank()
                 homePreviewDescription.text = item.plot?.html() ?: ""
 

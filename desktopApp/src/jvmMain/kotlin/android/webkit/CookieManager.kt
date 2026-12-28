@@ -2,7 +2,10 @@
 
 package android.webkit
 
+import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream4.desktop.web.PageCookie
+import com.lagradost.cloudstream4.desktop.web.SiteChecks
+import com.lagradost.cloudstream4.desktop.web.UserActions
 import com.lagradost.cloudstream4.desktop.web.WebPages
 import com.lagradost.cloudstream4.desktop.web.WebRules
 import kotlinx.coroutines.CoroutineScope
@@ -10,9 +13,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
 import javax.swing.SwingUtilities
 
-/** The cookies of the pages extensions open, in memory only and apart from every real browser */
+/** The cookies of the pages an extension opens, in memory only and apart from other extensions and every real browser */
 abstract class CookieManager {
     abstract fun getCookie(url: String?): String?
     abstract fun setCookie(url: String?, value: String?)
@@ -30,13 +34,11 @@ abstract class CookieManager {
 
     companion object {
         @JvmStatic
-        fun getInstance(): CookieManager = DesktopCookies
+        fun getInstance(): CookieManager = DesktopCookies.of(UserActions.ownerOf(UserActions.callingExtension()))
     }
 }
 
-internal object DesktopCookies : CookieManager() {
-    private val scope = CoroutineScope(Dispatchers.IO)
-
+internal class DesktopCookies private constructor(private val owner: String) : CookieManager() {
     /** What the UI thread is told, as it cannot wait for the browser */
     @Volatile
     private var known = emptyList<PageCookie>()
@@ -52,7 +54,7 @@ internal object DesktopCookies : CookieManager() {
     }
 
     private suspend fun read(): List<PageCookie> {
-        withTimeoutOrNull(WAIT_MS) { WebPages.engine()?.cookies() }?.let { known = it }
+        withTimeoutOrNull(WAIT_MS) { WebPages.engine()?.cookies(owner) }?.let { known = it }
         return known
     }
 
@@ -82,7 +84,7 @@ internal object DesktopCookies : CookieManager() {
         // Seen right away by whoever asks next
         known = known.filterNot(::same) + if (removes) emptyList() else listOf(cookie)
         change(callback) {
-            if (removes) WebPages.engine()?.removeCookies(::same) else WebPages.engine()?.setCookie(cookie)
+            if (removes) WebPages.engine()?.removeCookies(owner, ::same) else WebPages.engine()?.setCookie(owner, cookie)
             true
         }
     }
@@ -91,7 +93,7 @@ internal object DesktopCookies : CookieManager() {
         val had = known.isNotEmpty()
         known = emptyList()
         change(callback) {
-            WebPages.engine()?.removeCookies()
+            WebPages.engine()?.removeCookies(owner)
             had
         }
     }
@@ -102,7 +104,22 @@ internal object DesktopCookies : CookieManager() {
     override fun hasCookies(): Boolean = all().isNotEmpty()
     override fun flush() = Unit
 
-    private const val WAIT_MS = 2_000L
+    companion object {
+        private const val WAIT_MS = 2_000L
+        private val scope = CoroutineScope(Dispatchers.IO)
+        private val all = ConcurrentHashMap<String, DesktopCookies>()
+
+        /** Those of one extension, see [UserActions.ownerOf] */
+        fun of(owner: String): DesktopCookies = all.computeIfAbsent(owner, ::DesktopCookies)
+
+        /** The cookies of all extensions, everywhere they are kept */
+        suspend fun forgetAll() {
+            all.values.forEach { it.known = emptyList() }
+            CloudflareKiller.forgetAll()
+            SiteChecks.forgetAll()
+            WebPages.engine()?.forgetAll()
+        }
+    }
 }
 
 /** What pages stored themselves is gone with them, there is nothing left to delete */

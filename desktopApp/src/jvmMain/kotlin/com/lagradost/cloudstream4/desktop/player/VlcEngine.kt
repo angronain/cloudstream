@@ -31,7 +31,11 @@ import java.util.Optional
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.SwingUtilities
 
-data class Track(val id: Int, val name: String)
+/** [isPicture] is for subtitles that are images, like those of a DVD or Blu-ray, which have no text to read */
+data class Track(val id: Int, val name: String, val isPicture: Boolean = false)
+
+/** VLC's names for them: DVD, DVB and Blu-ray subtitles, and the ones of old discs */
+private val PICTURE_SUBTITLES = setOf("spu ", "dvbs", "bdpg", "XSUB", "svcd", "cvd ")
 
 object Vlc {
     private val systems = listOf(LinuxNativeDiscoveryStrategy(), OsxNativeDiscoveryStrategy(), WindowsNativeDiscoveryStrategy())
@@ -151,7 +155,11 @@ object Vlc {
  * Wraps a LibVLC media player that gives its pictures to Compose, so the video
  * can be drawn with regular Compose UI layered on top, on every desktop platform.
  */
-class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
+class VlcEngine(
+    factory: MediaPlayerFactory,
+    /** Off for a trailer: it starts at normal speed and never louder than recorded, and what is changed is not kept */
+    private val keepsSettings: Boolean = true,
+) : RemoteHost {
     init {
         AppLog.log("Player: opening")
     }
@@ -170,9 +178,9 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         private set
     var lengthMs by mutableStateOf(0L)
         private set
-    var volume by mutableStateOf(AppData.settings.value.playerVolume)
+    var volume by mutableStateOf(AppData.settings.value.playerVolume.let { if (keepsSettings) it else it.coerceIn(0, 100) })
         private set
-    var rate by mutableStateOf(AppData.settings.value.playerRate)
+    var rate by mutableStateOf(if (keepsSettings) AppData.settings.value.playerRate else 1f)
         private set
     var audioTracks by mutableStateOf(emptyList<Track>())
         private set
@@ -245,6 +253,9 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
 
     /** Called when the user moves to another place in the video */
     var onSeek: ((Long) -> Unit)? = null
+
+    /** Asked first when someone plays or seeks, true if that was meant for something else, like a question over the video */
+    var onControl: (() -> Boolean)? = null
 
     private val player: EmbeddedMediaPlayer = factory.mediaPlayers().newEmbeddedMediaPlayer()
 
@@ -412,7 +423,8 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         player.submit {
             val audio = player.audio().trackDescriptions().map { Track(it.id(), it.description()) }
             val selectedAudio = player.audio().track()
-            val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description()) }
+            val pictures = player.media().info()?.textTracks().orEmpty().filter { it.codecName() in PICTURE_SUBTITLES }.map { it.id() }
+            val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description(), it.id() in pictures) }
             val selectedSub = player.subpictures().track()
             ui {
                 audioTracks = audio
@@ -529,6 +541,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     }
 
     fun togglePause() {
+        if (onControl?.invoke() == true) return
         remote?.let { return it.setPaused(isPlaying) }
         if (hasFinished) {
             hasFinished = false
@@ -543,11 +556,13 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     }
 
     fun setPaused(paused: Boolean) {
+        if (!paused && onControl?.invoke() == true) return
         remote?.let { return it.setPaused(paused) }
         vlc { player.controls().setPause(paused) }
     }
 
     fun seekTo(ms: Long) {
+        if (onControl?.invoke() == true) return
         val clamped = if (lengthMs > 0) ms.coerceIn(0, lengthMs) else ms.coerceAtLeast(0)
         timeMs = clamped
         onSeek?.invoke(clamped)
@@ -566,7 +581,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         val volume = volume
         vlc { player.audio().setVolume(volume) }
         // Muting is for now, the next launch starts with sound
-        if (volume > 0) AppData.updateSettings { it.copy(playerVolume = volume) }
+        if (volume > 0 && keepsSettings) AppData.updateSettings { it.copy(playerVolume = volume) }
     }
 
     /** Plays at a [fraction] of the volume for now, the volume itself and the saved one stay */

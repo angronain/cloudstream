@@ -44,25 +44,27 @@ internal class MacWebEngine : WebEngine {
         MacObjects.delegateClass
     }
 
-    /** One for the whole app and only in memory. Only read on the main thread, WebKit ends an app that starts it on another */
-    private val store: Pointer by lazy {
+    /** One for each extension and only in memory. Only used on the main thread, WebKit ends an app that starts it on another */
+    private val stores = HashMap<String, Pointer>()
+
+    private fun store(owner: String): Pointer = stores.getOrPut(owner) {
         pool { send(send(cls("WKWebsiteDataStore"), "nonPersistentDataStore"), "retain") } ?: error("No website data store")
     }
 
     override fun userAgent() = agent
     override fun knownUserAgent() = agent
 
-    override fun open(options: PageOptions, events: PageEvents): WebPage = MacWebPage({ store }, options, events) { agent = it }
+    override fun open(options: PageOptions, events: PageEvents): WebPage = MacWebPage({ store(options.owner) }, options, events) { agent = it }
 
-    override suspend fun cookies(): List<PageCookie> {
+    override suspend fun cookies(owner: String): List<PageCookie> {
         val result = CompletableDeferred<List<PageCookie>>()
         MacObjects.onMain {
-            send(cookieStore(), "getAllCookies:", MacObjects.block { list, _ -> result.complete(readAll(list).map { it.first }) })
+            send(cookieStore(owner), "getAllCookies:", MacObjects.block { list, _ -> result.complete(readAll(list).map { it.first }) })
         }
         return withTimeoutOrNull(WAIT_MS) { result.await() }.orEmpty()
     }
 
-    override suspend fun setCookie(cookie: PageCookie) {
+    override suspend fun setCookie(owner: String, cookie: PageCookie) {
         val done = CompletableDeferred<Unit>()
         MacObjects.onMain {
             val properties = send(cls("NSMutableDictionary"), "dictionary")
@@ -75,17 +77,17 @@ internal class MacWebEngine : WebEngine {
             if (cookie.secure) put("Secure", "TRUE")
             val made = send(cls("NSHTTPCookie"), "cookieWithProperties:", properties)
             if (made == null) done.complete(Unit)
-            else send(cookieStore(), "setCookie:completionHandler:", made, MacObjects.block { _, _ -> done.complete(Unit) })
+            else send(cookieStore(owner), "setCookie:completionHandler:", made, MacObjects.block { _, _ -> done.complete(Unit) })
         }
         withTimeoutOrNull(WAIT_MS) { done.await() }
     }
 
-    override suspend fun removeCookies(which: (PageCookie) -> Boolean) {
+    override suspend fun removeCookies(owner: String, which: (PageCookie) -> Boolean) {
         val done = CompletableDeferred<Unit>()
         MacObjects.onMain {
-            send(cookieStore(), "getAllCookies:", MacObjects.block { list, _ ->
+            send(cookieStore(owner), "getAllCookies:", MacObjects.block { list, _ ->
                 readAll(list).filter { which(it.first) }.forEach { (_, cookie) ->
-                    send(cookieStore(), "deleteCookie:completionHandler:", cookie, MacObjects.block { _, _ -> })
+                    send(cookieStore(owner), "deleteCookie:completionHandler:", cookie, MacObjects.block { _, _ -> })
                 }
                 done.complete(Unit)
             })
@@ -93,7 +95,18 @@ internal class MacWebEngine : WebEngine {
         withTimeoutOrNull(WAIT_MS) { done.await() }
     }
 
-    private fun cookieStore() = send(store, "httpCookieStore")
+    override suspend fun forgetAll() {
+        val owners = CompletableDeferred<Set<String>>()
+        MacObjects.onMain { owners.complete(stores.keys.toSet()) }
+        // Pages that are still open keep their store, so the cookies in it go too
+        withTimeoutOrNull(WAIT_MS) { owners.await() }?.forEach { removeCookies(it) }
+        MacObjects.onMain {
+            stores.values.forEach { send(it, "release") }
+            stores.clear()
+        }
+    }
+
+    private fun cookieStore(owner: String) = send(store(owner), "httpCookieStore")
 
     private fun readAll(list: Pointer?): List<Pair<PageCookie, Pointer>> {
         val count = send(list, "count")?.let(Pointer::nativeValue) ?: 0
@@ -487,7 +500,7 @@ internal class MacWebPage(
     override fun goBack() = withView { send(it, "goBack") }
     override fun goForward() = withView { send(it, "goForward") }
 
-    override suspend fun cookies(): List<PageCookie> = WebPages.engine()?.cookies().orEmpty()
+    override suspend fun cookies(): List<PageCookie> = WebPages.engine()?.cookies(options.owner).orEmpty()
     override suspend fun userAgent(): String = WebPages.engine()?.userAgent() ?: MacWebEngine.DEFAULT_USER_AGENT
 
     override fun close() = MacObjects.onMain {

@@ -775,7 +775,7 @@
     <string name="installed_plugins">Modules installés</string>
     <string name="compressor_makeup_label">Montage de Gain : +%d dB</string>
     <string name="desktop_sync">Synchroniser avec un ordinateur</string>
-    <string name="desktop_sync_info">Garde les mêmes favoris, historique et progression dans l\'application CloudStream de votre ordinateur, par votre réseau domestique et sans compte. Les deux applications doivent être ouvertes.</string>
+    <string name="desktop_sync_info">Garde les mêmes favoris, historique et progression dans l\'application CloudStream de votre ordinateur, par votre réseau domestique et sans compte. Les deux applications doivent être ouvertes. Hors de la maison, cela passe par un stockage que vous configurez sur l\'ordinateur, tout y est chiffré.</string>
     <string name="desktop_sync_computers">Ordinateurs</string>
     <string name="desktop_sync_add">Ajouter un ordinateur</string>
     <string name="desktop_sync_add_des">Sur l\'ordinateur, ouvrez Paramètres, activez Synchroniser avec des téléphones et téléviseurs, puis choisissez Ajouter un téléphone ou un téléviseur</string>
@@ -800,6 +800,11 @@
     <string name="desktop_sync_wrong_code">Code incorrect, réessayez</string>
     <string name="desktop_sync_unreachable">Ordinateur introuvable. Les deux appareils doivent être sur le même réseau, avec l\'application ouverte sur l\'ordinateur.</string>
     <string name="desktop_sync_broken">La connexion a été coupée, réessayez</string>
+    <string name="desktop_sync_away">Se synchronise aussi hors de la maison</string>
+    <string name="desktop_sync_away_password">Le stockage pour la synchronisation hors de la maison n\'accepte plus le mot de passe. Définissez-en un nouveau sur l\'ordinateur, cet appareil le reçoit à la maison.</string>
+    <string name="desktop_sync_away_full">Le stockage pour la synchronisation hors de la maison est plein, les changements d\'ici n\'arrivent donc pas</string>
+    <string name="desktop_sync_away_clock">L\'horloge de cet appareil est décalée de plusieurs jours, réglez-la d\'abord</string>
+    <string name="desktop_sync_away_failed">Le stockage pour la synchronisation hors de la maison ne fonctionne plus depuis un moment</string>
     <string name="thumb_down">Pas pour moi</string>
     <string name="thumb_up">J\'aime</string>
     <string name="thumb_love">J\'adore</string>

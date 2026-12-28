@@ -37,6 +37,9 @@ internal object UserActions {
         frames.map { it.declaringClass.classLoader }.filter { it is ExtensionClassLoader }.findFirst().orElse(null)
     }
 
+    /** Whose cookies [extension] uses. Everything that belongs to no extension shares the ones of "" */
+    fun ownerOf(extension: ClassLoader?): String = (extension as? ExtensionClassLoader)?.owner.orEmpty()
+
     /**
      * Runs [block], which uses [api] because of something the person did if [byPerson]. The time a check is open does
      * not count towards [timeoutMs], they may need longer than the source.
@@ -61,8 +64,8 @@ internal object UserActions {
             try {
                 return@coroutineScope withTimeout(budget) { work.await() }
             } catch (e: TimeoutCancellationException) {
-                // The work's own time ran out, not this one
-                if (work.isCompleted) throw e
+                // Done just now after all, or its own time ran out
+                if (work.isCompleted) return@coroutineScope work.await()
                 val now = pausedMs()
                 budget = now - counted
                 counted = now

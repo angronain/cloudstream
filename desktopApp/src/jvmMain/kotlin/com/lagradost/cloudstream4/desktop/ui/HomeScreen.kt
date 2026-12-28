@@ -184,10 +184,12 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val history = rememberAllowed(AppData.history.collectAsState().value) { RatedTitle.of(it.media) }.items
     val positions by AppData.positions.collectAsState()
     val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value) { RatedTitle.of(it) }.items
+    val ownLists = AppData.ownLists.collectAsState().value.lists
     val episodeChecks by AppData.episodeChecks.collectAsState()
     val newEpisodesOn = AppData.settings.collectAsState().value.newEpisodeChecks
     val suggestions = rememberSuggestions(atTop = !navigator.heroScrolled)
 
+    val recapOffer = rememberRecapOffer()
     val upcoming = rememberAllowed(rememberUpcoming()) { RatedTitle.of(it.media) }.items
 
     LaunchedEffect(providersVersion) { viewModel.ensureLoaded() }
@@ -235,6 +237,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 item { Spacer(Modifier.height(72.dp)) }
             }
 
+            recapOffer?.let { year -> item(key = "recap") { RecapOffer(year) } }
+
             if (withNew.isNotEmpty()) {
                 item {
                     SectionTitle(tr("New episodes"))
@@ -275,6 +279,8 @@ fun HomeScreen(viewModel: HomeViewModel) {
                     }
                 }
             }
+
+            ownListRows(ownLists)
 
             if (providers.isNotEmpty()) {
                 item { SourceHeader(state, providers, viewModel) }

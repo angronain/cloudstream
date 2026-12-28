@@ -50,6 +50,28 @@ object HlsPlaylist {
         return lines.drop(index + 1).firstOrNull { !it.startsWith("#") }
     }
 
+    /** The full url of every quality a master playlist read from [baseUrl] offers, none for a playlist of segments */
+    fun variants(baseUrl: String, playlist: String): Set<String> {
+        val base = baseUrl.toHttpUrlOrNull() ?: return emptySet()
+        val lines = playlist.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        return lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }
+            .mapNotNullTo(LinkedHashSet()) { i -> lines.drop(i + 1).firstOrNull { !it.startsWith("#") }?.let { base.resolve(it)?.toString() } }
+    }
+
+    /**
+     * The full urls of the segments [playlist] lists, in order. Null when they cannot be loaded on their own ahead of
+     * time: encrypted ones, parts of a file, and playlists of playlists.
+     */
+    fun segments(baseUrl: String, playlist: String): List<String>? {
+        val base = baseUrl.toHttpUrlOrNull() ?: return null
+        val lines = playlist.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.none { it.startsWith("#EXTINF") }) return null
+        if (lines.any { it.startsWith("#EXT-X-BYTERANGE") || it.startsWith("#EXT-X-KEY") && "METHOD=NONE" !in it }) return null
+        val segments = lines.filter { !it.startsWith("#") }.map { base.resolve(it)?.toString() ?: return null }
+        // The same file again and again are parts of it, whatever the playlist says
+        return segments.takeIf { it.toHashSet().size == it.size }
+    }
+
     fun isLive(playlist: String): Boolean =
         "#EXTINF" in playlist && "#EXT-X-ENDLIST" !in playlist && "#EXT-X-PLAYLIST-TYPE:VOD" !in playlist
 

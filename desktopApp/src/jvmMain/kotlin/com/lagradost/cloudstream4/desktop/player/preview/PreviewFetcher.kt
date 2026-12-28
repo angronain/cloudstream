@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.player.preview
 
+import com.lagradost.cloudstream4.desktop.net.connections
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -77,6 +78,10 @@ internal class PreviewFetcher(client: OkHttpClient, private val headers: Map<Str
         if (cancelled || closed) throw IOException("cancelled")
         if (System.currentTimeMillis() > deadline) throw IOException("timeout")
         requests.incrementAndGet()
+        return connections.brief(part.url) { read(next, part, read) }
+    }
+
+    private fun <T> read(next: Call, part: HlsPart, read: (Response) -> T): T {
         next.execute().use { response ->
             if (response.code in REFUSALS) throw PreviewRefused(response.code)
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")

@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream4.desktop.player.picture.SharpPicture
 import com.sun.jna.Pointer
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
@@ -22,6 +23,7 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.RuntimeEffect
 import org.jetbrains.skia.RuntimeShaderBuilder
+import org.jetbrains.skia.Shader
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.use
 import java.util.zip.CRC32C
@@ -54,12 +56,16 @@ internal class VideoPicture(val format: PictureFormat) {
         memory.forEach { it.close() }
     }
 
-    /** Fills all there is to draw on, unless it should [keepShape] and sit in the middle of that */
-    fun draw(scope: DrawScope, keepShape: Boolean = false) {
+    /** Fills all there is to draw on, unless it should [keepShape] and sit in the middle of that. [sharp] when it may be drawn sharper. */
+    fun draw(scope: DrawScope, keepShape: Boolean = false, sharp: SharpPicture? = null) {
         val fit = minOf(scope.size.width / format.width, scope.size.height / format.height)
         val size = if (keepShape) Size(format.width * fit, format.height * fit) else scope.size
         scope.translate((scope.size.width - size.width) / 2, (scope.size.height - size.height) / 2) {
-            drawIntoCanvas { draw(it.nativeCanvas, size.width, size.height) }
+            drawIntoCanvas {
+                // Also below the sharper one, Skia leaves that out if the driver refuses it
+                draw(it.nativeCanvas, size.width, size.height)
+                sharp?.draw(it.nativeCanvas, this@VideoPicture, size.width, size.height)
+            }
         }
     }
 
@@ -78,6 +84,12 @@ internal class VideoPicture(val format: PictureFormat) {
                 canvas.drawRect(area, paint)
             }
         }
+    }
+
+    /** Its colours as a shader with the pixels one apart, null when there is nothing to show */
+    fun shader(): Shader? {
+        val images = images?.takeIf { it.isNotEmpty() } ?: return null
+        return if (format.colors == null) images[0].makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, LINEAR) else PictureShader.of(format.colors, images, 1f, 1f)
     }
 
     /** Only once nothing draws it anymore. What was drawn already keeps what it needs. */

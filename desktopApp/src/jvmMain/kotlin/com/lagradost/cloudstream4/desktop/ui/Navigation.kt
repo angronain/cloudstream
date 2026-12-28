@@ -43,6 +43,15 @@ sealed interface Route {
 
     /** [index] is the item in [playlist] to start with, so next/previous episode works */
     data class Player(val media: MediaEntry, val playlist: List<Playable>, val index: Int) : Route
+
+    /** One of the person's own lists */
+    data class OwnList(val id: String) : Route
+
+    /** What the profile watched, in numbers */
+    data object Statistics : Route
+
+    /** The same for one year, as a picture to keep */
+    data class Recap(val year: Int) : Route
 }
 
 class Navigator {
@@ -54,6 +63,7 @@ class Navigator {
 
     fun select(tab: Tab) {
         this.tab = tab
+        trailer = null
         stack.clear()
     }
 
@@ -73,7 +83,17 @@ class Navigator {
     var pip by mutableStateOf<Route.Player?>(null)
         private set
 
+    /** The trailer that plays over the screen it was opened on, null for none */
+    var trailer by mutableStateOf<TrailerRequest?>(null)
+
+    /** What is asked about the person's own lists, null for nothing */
+    var ownListDialog by mutableStateOf<OwnListDialog?>(null)
+
+    /** What was just done with them, null for nothing */
+    var ownListNotice by mutableStateOf<OwnListNotice?>(null)
+
     fun push(route: Route) {
+        trailer = null
         // Playing something else replaces the picture-in-picture playback
         if (route is Route.Player) pip = null
         stack.add(route)
@@ -95,6 +115,7 @@ class Navigator {
     /** Brings the picture-in-picture playback back into the main window */
     fun expandPip() {
         val route = pip ?: return
+        trailer = null
         stack.add(route)
         pip = null
     }
@@ -128,6 +149,8 @@ class Navigator {
         heroScrolled = false
         profilePage = null
         pinRequest = null
+        ownListDialog = null
+        ownListNotice = null
     }
 
     fun back(): Boolean {
@@ -137,6 +160,14 @@ class Navigator {
         }
         profilePage?.let {
             profilePage = if (it is ProfilePage.Edit) ProfilePage.Manage else null
+            return true
+        }
+        if (ownListDialog != null) {
+            ownListDialog = null
+            return true
+        }
+        if (trailer != null) {
+            trailer = null
             return true
         }
         if (stack.isEmpty()) return false

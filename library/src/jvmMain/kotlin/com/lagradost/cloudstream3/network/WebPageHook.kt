@@ -12,6 +12,8 @@ class WebPageSearch(
     val script: String?,
     val scriptCallback: ((String) -> Unit)?,
     val timeout: Long,
+    /** Whose code made the resolver. Where it is used the extension may be out of sight, on a thread of the network */
+    val owner: Any? = WebPageHook.current?.owner(),
 )
 
 /** Opens web pages for [WebViewResolver]. The library has no browser of its own, the desktop app fills this in. */
@@ -22,6 +24,9 @@ interface WebPageHook {
 
     /** If the calling thread draws the app and must not wait */
     fun isUiThread(): Boolean
+
+    /** What tells the extension whose code is running from others, null if there is nothing to tell */
+    fun owner(): Any? = null
 
     /** Same result as [WebViewResolver.resolveUsingWebView], nothing found if there is no browser */
     suspend fun search(request: Request, search: WebPageSearch, requestCallBack: (Request) -> Boolean): Pair<Request?, List<Request>>

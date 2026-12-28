@@ -44,7 +44,10 @@ object NowPlaying {
     }
 
     internal fun onCommand(block: NowPlayingControls.() -> Unit) {
-        SwingUtilities.invokeLater { controls?.block() }
+        SwingUtilities.invokeLater {
+            StillWatching.shared.sign()
+            controls?.block()
+        }
     }
 }
 

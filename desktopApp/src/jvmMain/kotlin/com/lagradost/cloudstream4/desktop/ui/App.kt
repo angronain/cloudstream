@@ -165,7 +165,7 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
     val home = remember { HomeViewModel(scope) }
     val search = remember { SearchViewModel(scope) }
     // What it found is not for a profile that hides other genres now
-    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { WishViewModel(scope) }
+    val wish = remember(Profiles.active.collectAsState().value.hiddenGenres) { TonightViewModel(scope) }
     val stateHolder = rememberSaveableStateHolder()
     val route = navigator.current
 
@@ -176,7 +176,10 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
             when (route) {
                 is Route.Result -> stateHolder.SaveableStateProvider(route.toString()) { ResultScreen(route.media) }
                 is Route.Person -> stateHolder.SaveableStateProvider(route.toString()) { PersonScreen(route) }
-                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { WishScreen(wish) }
+                is Route.OwnList -> stateHolder.SaveableStateProvider(route.toString()) { OwnListScreen(route.id) }
+                is Route.Statistics -> stateHolder.SaveableStateProvider(route.toString()) { StatisticsScreen() }
+                is Route.Recap -> stateHolder.SaveableStateProvider(route.toString()) { RecapScreen(route.year) }
+                Route.Wish -> stateHolder.SaveableStateProvider(route.toString()) { TonightScreen(wish) }
                 null -> stateHolder.SaveableStateProvider(navigator.tab.name) {
                     when (navigator.tab) {
                         Tab.Home -> HomeScreen(home)
@@ -195,6 +198,8 @@ private fun ProfileContent(navigator: Navigator, extensions: ExtensionsViewModel
         if (loadingPlugins) {
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
+        navigator.trailer?.let { TrailerPlayer(it) { navigator.trailer = null } }
+        OwnListsHost(navigator)
     }
     // The player takes over the whole window, or plays in its own window in picture-in-picture.
     // It stays at this one call site so moving between the two keeps the same playback going.
