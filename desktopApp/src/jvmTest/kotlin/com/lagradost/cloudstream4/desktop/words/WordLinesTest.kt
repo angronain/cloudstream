@@ -1,8 +1,10 @@
 package com.lagradost.cloudstream4.desktop.words
 
 import androidx.compose.ui.geometry.Size
+import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream4.desktop.cast.WebVtt
 import com.lagradost.cloudstream4.desktop.player.SubtitleCues
+import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.subtitles.words.AssDialogue
 import com.lagradost.cloudstream4.desktop.subtitles.words.DictionaryEntry
 import com.lagradost.cloudstream4.desktop.subtitles.words.DictionarySources
@@ -16,8 +18,10 @@ import com.lagradost.cloudstream4.desktop.subtitles.words.WordLine
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLines
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordMeaning
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordSpan
+import com.lagradost.cloudstream4.desktop.subtitles.words.fileOfTrack
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -127,17 +131,32 @@ class WordLinesTest {
     }
 
     @Test
+    fun `finds the downloaded file that vlc opened by itself`() {
+        fun track(id: Int, name: String) = Track(id, name)
+        val off = track(-1, "Disable")
+        val files = listOf(SubtitleFile("en", "file:///films/a%20film.en.srt"), SubtitleFile("zh", "file:///films/a%20film.zh.srt"))
+        val tracks = listOf(off, track(1, "Track 1 - [English]"), track(2, "Track 2 - [Chinese]"))
+        assertEquals(File("/films/a film.en.srt"), fileOfTrack(tracks, 1, files))
+        assertEquals(File("/films/a film.zh.srt"), fileOfTrack(tracks, 2, files))
+        assertNull(fileOfTrack(tracks, -1, files))
+        assertNull(fileOfTrack(tracks, 5, files))
+        // It may be the one in the video
+        assertNull(fileOfTrack(tracks + track(3, "Track 3 - [English]"), 1, files))
+        assertNull(fileOfTrack(tracks, 1, listOf(SubtitleFile("en", "https://example.com/a.srt"))))
+    }
+
+    @Test
     fun `picks a plain voice of the right country`() {
         val voices = Speech.voices(
             """
             Albert              en_US    # Hello! My name is Albert.
-            Samantha            en_US    # Hello! My name is Samantha.
+            Samantha (English (US)) en_US    # Hello! My name is Samantha.
             Amélie              fr_CA    # Bonjour! Je m’appelle Amélie.
             Eddy (Chinese (Taiwan)) zh_TW    # 你好，我叫Eddy。
             Eddy (Chinese (China mainland)) zh_CN    # 你好！我叫Eddy。
             Anna                de_DE    # Hallo! Ich heiße Anna.
             """.trimIndent(),
         )
-        assertEquals(mapOf(WordLanguage.English to "Samantha", WordLanguage.French to "Amélie", WordLanguage.Chinese to "Eddy (Chinese (China mainland))"), voices)
+        assertEquals(mapOf(WordLanguage.English to "Samantha (English (US))", WordLanguage.French to "Amélie", WordLanguage.Chinese to "Eddy (Chinese (China mainland))"), voices)
     }
 }

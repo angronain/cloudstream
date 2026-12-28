@@ -18,7 +18,7 @@ object Speech {
     internal fun voices(list: String): Map<WordLanguage, String> = list.lines().mapNotNull { voiceLine.find(it)?.destructured }
         .mapNotNull { (name, language, region) -> WordLanguage.of(language)?.let { Triple(it, region, name) } }
         .groupBy { it.first }
-        .mapValues { (language, found) -> found.sortedWith(compareBy({ it.third !in plain }, { it.second != regions[language] })).first().third }
+        .mapValues { (language, found) -> found.sortedWith(compareBy({ it.third.substringBefore(" (") !in plain }, { it.second != regions[language] })).first().third }
 
     private val voices: Map<WordLanguage, String> by lazy {
         if (AppDirs.os != OperatingSystem.MacOS) emptyMap() else runCatching {

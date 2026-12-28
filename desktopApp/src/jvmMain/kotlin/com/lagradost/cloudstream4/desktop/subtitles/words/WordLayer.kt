@@ -2,6 +2,7 @@ package com.lagradost.cloudstream4.desktop.subtitles.words
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -221,22 +224,28 @@ fun WordLineText(text: String, words: List<LineWord>, chosen: WordSpan?, style: 
         lines.forEach { line ->
             FlowRow(horizontalArrangement = if (center) Arrangement.Center else Arrangement.Start) {
                 var at = line.start
+                var before: LineWord? = null
                 words.filter { it.span.start >= line.start && it.span.end <= line.end }.forEach { word ->
-                    // One piece per space, so the line can break there
-                    if (word.span.start > at) Between(text.substring(at, word.span.start), style)
+                    // A click between two words is for the one before, and does not go on to the video
+                    if (word.span.start > at) Between(text.substring(at, word.span.start), style, before ?: word, onWord)
                     val isChosen = chosen != null && word.span.start < chosen.end && word.span.end > chosen.start
                     WordBox(word.span.of(text), Modifier, 0.18f, { Text(word.span.of(text), style = style, fontWeight = if (isChosen) FontWeight.Bold else null, color = if (isChosen) Color.White else Color.Unspecified) }) { onWord(word) }
                     at = word.span.end
+                    before = word
                 }
-                if (at < line.end) Between(text.substring(at, line.end), style)
+                if (at < line.end) Between(text.substring(at, line.end), style, before, onWord)
             }
         }
     }
 }
 
+/** One piece per space, so the line can break there */
 @Composable
-private fun Between(text: String, style: TextStyle) =
-    text.split(Regex("(?<= )")).filter { it.isNotEmpty() }.forEach { Text(it, style = style, softWrap = false) }
+private fun Between(text: String, style: TextStyle, word: LineWord?, onWord: (LineWord) -> Unit) {
+    val current by rememberUpdatedState(onWord)
+    val click = if (word == null) Modifier else Modifier.pointerInput(word) { detectTapGestures { current(word) } }
+    text.split(Regex("(?<= )")).filter { it.isNotEmpty() }.forEach { Text(it, click, style = style, softWrap = false) }
+}
 
 private val soft = Color.White.copy(alpha = 0.65f)
 

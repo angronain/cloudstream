@@ -668,7 +668,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable)
+    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
     fun toggleFullscreen() {

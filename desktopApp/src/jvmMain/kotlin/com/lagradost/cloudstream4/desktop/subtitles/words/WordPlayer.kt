@@ -13,12 +13,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.I18n
 import com.lagradost.cloudstream4.desktop.data.LoggedTitle
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.ProfileData
 import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
+import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import com.lagradost.cloudstream4.desktop.ui.SecondSubtitle
@@ -29,6 +32,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.net.URI
 import java.time.LocalDate
 
 /** A word that is being looked up, with the line it is in */
@@ -194,9 +199,20 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     }
 }
 
+/**
+ * The file behind track [id], null when that is one of the video's own. VLC opens the subtitles next to a downloaded video by
+ * itself and only tells their language, so with two tracks in one language there is no knowing which of them it is.
+ */
+internal fun fileOfTrack(tracks: List<Track>, id: Int, files: List<SubtitleFile>): File? {
+    val language = tracks.firstOrNull { it.id == id && id >= 0 }?.let { SubtitleLanguage.codeOf(it.name, null) } ?: return null
+    if (tracks.count { it.id >= 0 && SubtitleLanguage.codeOf(it.name, null) == language } > 1) return null
+    val local = files.filter { it.url.startsWith("file:") && SubtitleLanguage.codeOf(it.lang, it.langTag) == language }
+    return runCatching { local.singleOrNull()?.let { File(URI(it.url)) } }.getOrNull()
+}
+
 /** [WordPlayer] for what plays in the player, only reads the subtitle files while a dictionary for them is there */
 @Composable
-fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable): WordPlayer {
+fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable, files: List<SubtitleFile>): WordPlayer {
     val scope = rememberCoroutineScope()
     val player = remember(engine) { WordPlayer(engine, scope) }
     if (!isOn) {
@@ -216,7 +232,7 @@ fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean,
             LoggedTitle.of(media, if (playable.episode != null) false else null).copy(posterUrl = null) to episode
         }
     }
-    val file = engine.subtitleFile
+    val file = engine.subtitleFile ?: remember(files, engine.subtitleTracks, engine.subtitleTrack) { fileOfTrack(engine.subtitleTracks, engine.subtitleTrack, files) }
     LaunchedEffect(file, installed.isEmpty()) {
         player.first = null
         if (file != null && installed.isNotEmpty()) player.first = withContext(Dispatchers.IO) { runCatching { WordLines.read(file) }.onFailure { logError(it) }.getOrNull() }
