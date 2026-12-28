@@ -72,6 +72,7 @@ import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
 import com.lagradost.cloudstream4.desktop.player.ExternalPlayer
 import com.lagradost.cloudstream4.desktop.player.NightMode
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
+import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
 import com.lagradost.cloudstream4.desktop.update.UpdateState
@@ -223,6 +224,11 @@ fun SettingsScreen() {
                 tr("Loud scenes are quieter and voices easier to hear. It can also be changed in the player's Audio menu, and does nothing while casting."),
                 settings.nightMode,
             ) { on -> AppData.updateSettings { it.copy(nightMode = on) } }
+            if (VideoDecoding.canUseChip) SwitchRow(
+                tr("Decode video on the graphics chip"),
+                tr("Uses much less power and keeps 4K smooth. Turn it off if the picture has errors, it counts from the next video on."),
+                settings.hardwareDecoding,
+            ) { on -> AppData.updateSettings { it.copy(hardwareDecoding = on) } }
             Text(tr("Maximum quality"), style = MaterialTheme.typography.bodyMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(0, 2160, 1080, 720, 480).forEach { quality ->

@@ -9,7 +9,6 @@ import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.AppLog
-import com.lagradost.cloudstream4.desktop.data.OperatingSystem
 import com.lagradost.cloudstream4.desktop.player.setup.LinuxPlan
 import com.lagradost.cloudstream4.desktop.player.setup.NativeArch
 import com.lagradost.cloudstream4.desktop.player.setup.VlcFolder
@@ -18,6 +17,7 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ImageInfo
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
+import uk.co.caprica.vlcj.media.VideoOrientation
 import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
 import uk.co.caprica.vlcj.factory.discovery.strategy.LinuxNativeDiscoveryStrategy
 import uk.co.caprica.vlcj.factory.discovery.strategy.NativeDiscoveryStrategy
@@ -118,10 +118,7 @@ object Vlc {
             AppLog.log("VLC: starting")
             val settings = AppData.settings.value
             val playerOptions = buildList {
-                // VLC 3 cannot blend subtitle overlays into VideoToolbox frames in the callback video output.
-                if (AppDirs.os == OperatingSystem.MacOS) {
-                    addAll(listOf("--codec=avcodec,any", "--avcodec-hw=none"))
-                }
+                addAll(VideoDecoding.factoryOptions)
                 add("--sub-text-scale=${settings.subtitleScale.coerceIn(10, 500)}")
                 if (settings.subtitleBackground) addAll(listOf("--freetype-background-opacity=160", "--freetype-background-color=0"))
             }
@@ -230,6 +227,19 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
     @Volatile
     private var released = false
 
+    /** If the open video may come from the video chip, see [VideoDecoding] */
+    @Volatile
+    private var onChip = false
+    /** Only counted by VLC's video thread, also the ones that are not drawn */
+    @Volatile
+    private var framesOfVideo = 0
+
+    /** What was opened, only touched on the UI thread */
+    private var url = ""
+    private val audioSources = mutableListOf<Pair<String, Boolean>>()
+    /** How long the video played, by its clock, without ever showing a picture */
+    private var blankMs = 0L
+
     /**
      * Off while nothing shows the video (window minimized or app hidden). Every frame is copied and
      * uploaded to the GPU, skipping that saves most of the CPU and battery the player uses, audio keeps playing.
@@ -254,7 +264,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         val formatCallback = object : BufferFormatCallback {
             override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
                 // Never block on the UI thread here, release() on the UI thread waits for VLC threads
-                val (width, height) = frameSize(sourceWidth, sourceHeight)
+                val (width, height) = if (onChip) VideoDecoding.frameSize(sourceWidth, sourceHeight) else frameSize(sourceWidth, sourceHeight)
                 AppLog.log("Player: video is ${sourceWidth}x$sourceHeight, drawn at ${width}x$height")
                 // A first guess until the track info arrives
                 if (sourceHeight > 0) ui { if (videoAspect == null) videoAspect = sourceWidth.toFloat() / sourceHeight }
@@ -279,6 +289,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
                 displayWidth: Int,
                 displayHeight: Int,
             ) {
+                framesOfVideo++
                 if (!renderFrames) return
                 // Drop frames instead of queueing them if the UI thread falls behind
                 if (!framePending.compareAndSet(false, true)) return
@@ -335,7 +346,13 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
             }
             override fun videoOutput(mediaPlayer: MediaPlayer, newCount: Int) = refreshAspect()
             override fun buffering(mediaPlayer: MediaPlayer, newCache: Float) = ofVideo { isBuffering = newCache < 100f }
-            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) = ofVideo { timeMs = newTime }
+            override fun timeChanged(mediaPlayer: MediaPlayer, newTime: Long) = ofVideo {
+                if (onChip && framesOfVideo == 0) {
+                    blankMs += VideoDecoding.played(timeMs, newTime)
+                    if (blankMs >= VideoDecoding.BLANK_MS) leaveChip()
+                }
+                timeMs = newTime
+            }
             override fun lengthChanged(mediaPlayer: MediaPlayer, newLength: Long) = ofVideo { lengthMs = newLength }
             override fun elementaryStreamAdded(
                 mediaPlayer: MediaPlayer,
@@ -406,7 +423,14 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
             } else 1f
             val aspect = track.width() * sar / track.height()
             aspectFromTrack = true
-            ui { videoAspect = aspect }
+            // VLC cannot turn a picture of the chip, no need to wait for one that never comes
+            val turned = track.orientation() != VideoOrientation.TOP_LEFT
+            // Known before the size of the picture is asked for
+            if (VideoDecoding.neverOnChip(track.codecName())) onChip = false
+            ofVideo {
+                videoAspect = aspect
+                if (turned && onChip) leaveChip()
+            }
         }
     }
 
@@ -481,18 +505,51 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
         AppLog.log("Player: playing ${runCatching { java.net.URI(url).let { "${it.scheme}://${it.host ?: ""}" } }.getOrDefault("?")} from ${startMs / 1000}s")
         val video = ++requestedVideo
         reset(startMs)
-        val options = buildList {
-            if (startMs > 0) add(":start-time=${startMs / 1000.0}")
-        }.toTypedArray()
+        this.url = url
+        audioSources.clear()
+        open(url, startMs, video, chip = VideoDecoding.wantsChip)
+    }
+
+    private fun open(url: String, startMs: Long, video: Int, chip: Boolean, tracks: List<String> = emptyList()) {
+        val options = (if (chip) tracks + VideoDecoding.chipOptions else tracks).toMutableList()
+        if (startMs > 0) options += ":start-time=${startMs / 1000.0}"
+        blankMs = 0
         val volume = volume
         val rate = rate
         vlc {
+            onChip = chip
             // Preparing closes the previous video, everything VLC says from then on is about this one
-            player.media().prepare(url, *options)
+            player.media().prepare(url, *options.toTypedArray())
+            framesOfVideo = 0
             openedVideo = video
             player.controls().play()
             player.audio().setVolume(volume)
             if (rate != 1f) player.controls().setRate(rate)
+        }
+    }
+
+    /** The chip took the video but no picture came: the same video goes on from here without it */
+    private fun leaveChip() {
+        onChip = false
+        val video = requestedVideo
+        vlc {
+            // Only sound, nothing is missing
+            if (player.video().trackCount() <= 0) return@vlc
+            ui {
+                if (video != requestedVideo || remote != null || released) return@ui
+                AppLog.log("Player: no picture from the video chip, decoding without it")
+                val subtitle = subtitleFile
+                val tracks = buildList {
+                    if (audioTrack >= 0) add(":audio-track-id=$audioTrack")
+                    if (subtitleTrack >= 0 && subtitle == null) add(":sub-track-id=$subtitleTrack")
+                }
+                open(url, timeMs, ++requestedVideo, chip = false, tracks)
+                audioSources.toList().forEach { (source, select) -> vlc { player.media().addSlave(MediaSlaveType.AUDIO, source, select) } }
+                if (subtitle != null) vlc { player.subpictures().setSubTitleFile(subtitle) }
+                if (audioDelayMs != 0L) changeAudioDelay(audioDelayMs)
+                if (subtitleDelayMs != 0L) changeSubtitleDelay(subtitleDelayMs)
+                refreshTracks()
+            }
         }
     }
 
@@ -575,6 +632,7 @@ class VlcEngine(factory: MediaPlayerFactory) : RemoteHost {
      * The other stream is downloaded in full, only its audio is used.
      */
     fun addAudioSource(url: String, select: Boolean) {
+        audioSources += url to select
         vlc { player.media().addSlave(MediaSlaveType.AUDIO, url, select) }
         refreshTracks()
     }
