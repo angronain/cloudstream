@@ -78,14 +78,14 @@ internal class PictureWatch(private val tooMuch: TooMuch) {
             }
             Step.Sharp -> when {
                 tooMuch.isKnown(pixels * usual, nowMs) -> usual = rate
-                rate < usual * 0.9 && nowMs >= noCheckUntilMs -> {
+                rate < usual * 0.95 && nowMs >= noCheckUntilMs -> {
                     slow = rate
                     step = Step.Checking
                 }
                 else -> usual = maxOf(usual, rate)
             }
             Step.Checking -> {
-                if (rate > slow * 1.08) tooMuch.remember(pixels * rate, nowMs) else noCheckUntilMs = nowMs + QUIET_MS
+                if (rate > slow * 1.04) tooMuch.remember(pixels * rate, nowMs) else noCheckUntilMs = nowMs + QUIET_MS
                 usual = rate
                 step = Step.Sharp
             }
