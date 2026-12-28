@@ -12,6 +12,8 @@ data class TitleCandidate(
     val year: Int? = null,
     /** Country codes like US or GB */
     val countries: List<String> = emptyList(),
+    /** How many people rated it on TMDB, tells how well known it is */
+    val votes: Int = 0,
 )
 
 /** Tells titles of the same or a similar name apart by year and country */

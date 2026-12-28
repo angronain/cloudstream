@@ -21,8 +21,6 @@ data class CatalogMemory(
     val lists: Map<String, CatalogList> = emptyMap(),
     /** English names by TMDB key, only for an app in another language */
     val english: Map<String, String> = emptyMap(),
-    /** Ages by TMDB key, only the ones that are known */
-    val ages: Map<String, Int> = emptyMap(),
 )
 
 /** Keys of the titles TMDB recommends next to one, or has for a genre */
@@ -48,12 +46,13 @@ class CatalogSession(
     memory: CatalogMemory,
     private val now: Long,
     today: LocalDate,
-    private val ageOf: suspend (TmdbTitle) -> Int?,
+    private val allows: suspend (TmdbTitle, Int) -> Boolean,
 ) {
     private val limit = Semaphore(PARALLEL)
     private val asked = AtomicInteger()
     private val answered = AtomicInteger()
     private val failures = AtomicInteger()
+    /** Without those for age limits, which [ContentLimit] makes and keeps */
     val calls: Int get() = asked.get()
     val failed: Int get() = failures.get()
 
@@ -62,7 +61,6 @@ class CatalogSession(
     private val titles: MutableMap<String, CatalogTitle> = ConcurrentHashMap(memory.titles)
     private val lists: MutableMap<String, CatalogList> = ConcurrentHashMap(memory.lists.filterValues { now - it.at in 0..LIST_AGE_MS })
     private val english = ConcurrentHashMap(memory.english)
-    private val ages = ConcurrentHashMap(memory.ages)
     private val today = today.toString()
 
     private class Lookup(val title: CatalogTitle?)
@@ -136,14 +134,9 @@ class CatalogSession(
     fun accepts(title: CatalogTitle, known: KnownLibrary): Boolean = title.title.posterPath != null && title.date != null && title.date <= today &&
         RecommendationRules.genresFit(profile.hiddenGenres, title.genres) && !known.has(title)
 
-    fun age(title: CatalogTitle): Int? = ages[title.key]
-
     /** Asks what the lists do not say: the age it is for, and its English name when the library could have it under that */
     private suspend fun fits(title: CatalogTitle, known: KnownLibrary): Boolean {
-        if (profile.maxAge != null) {
-            val age = ages[title.key] ?: ask { ageOf(title.title) }?.getOrNull()?.also { ages[title.key] = it }
-            if (!RecommendationRules.ageFits(profile.maxAge, age)) return false
-        }
+        if (profile.maxAge != null && !allows(title.title, profile.maxAge)) return false
         // The library mostly has English names. TMDB gives the translated and the original one, for a movie in English that is it
         if (catalog.isTranslated && title.language != "en" && known.mayHave(title.title)) {
             val name = english[title.key] ?: ask { catalog.englishName(title.title) }?.getOrNull()?.also { english[title.key] = it }
@@ -170,7 +163,7 @@ class CatalogSession(
         val used = kept.values.flatMap { it.keys }.toSet()
         return CatalogMemory(
             found.filterKeys { it in names }.mapValues { it.value.title }, titles.filterKeys { it in used }, kept,
-            english.filterKeys { it in used }, ages.filterKeys { it in used },
+            english.filterKeys { it in used },
         )
     }
 

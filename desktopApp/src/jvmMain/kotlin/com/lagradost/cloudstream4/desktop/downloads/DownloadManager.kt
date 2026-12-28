@@ -15,6 +15,7 @@ import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.SavedSource
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
@@ -76,6 +77,8 @@ data class DownloadItem(
     val runtimeMs: Long? = null,
     /** The link the file comes from, without its url. Only that one can go on with a file that is not finished. */
     val source: SavedSource? = null,
+    /** The profile it was downloaded for. The files themselves are shared */
+    val profile: String = Profile.MAIN,
 ) {
     val progress: Float
         get() = when {
@@ -139,7 +142,7 @@ object DownloadManager {
         store.set("declined", next)
     }
 
-    private fun newItem(media: MediaEntry, playable: Playable, automatic: Boolean, createdAt: Long): DownloadItem {
+    private fun newItem(media: MediaEntry, playable: Playable, automatic: Boolean, createdAt: Long, profile: String = AppData.library.id): DownloadItem {
         val folder = File(directory, sanitize(media.name))
         // The extension is picked once the link type is known
         val path = File(folder, sanitize(playable.title.removePrefix(media.name).removePrefix(" · ").ifBlank { media.name })).path
@@ -156,6 +159,7 @@ object DownloadManager {
             createdAt = createdAt,
             automatic = automatic,
             runtimeMs = playable.runtimeMs,
+            profile = profile,
         )
     }
 
@@ -194,16 +198,16 @@ object DownloadManager {
 
     /** Queues the ones of [episodes] that should be downloaded without asking, returns how many that was */
     @Synchronized
-    fun enqueueAutomatic(media: MediaEntry, episodes: List<Playable>): Int =
-        queue(media, DownloadRules.automatic(episodes, _downloads.value, declined, System.currentTimeMillis()), automatic = true)
+    fun enqueueAutomatic(media: MediaEntry, episodes: List<Playable>, profile: String = AppData.library.id): Int =
+        queue(media, DownloadRules.automatic(episodes, _downloads.value, declined, System.currentTimeMillis()), automatic = true, profile)
 
-    private fun queue(media: MediaEntry, episodes: List<Playable>, automatic: Boolean): Int {
+    private fun queue(media: MediaEntry, episodes: List<Playable>, automatic: Boolean, profile: String = AppData.library.id): Int {
         val items = _downloads.value
         val free = freeBytes()
         val fitting = episodes.take(DownloadRules.fitting(episodes.size, DownloadRules.expectedBytes(items, media.url), free, items))
         val now = System.currentTimeMillis()
         // Created one after the other, so they are resumed in the same order
-        val added = fitting.filter { forEpisode(it.data) == null }.mapIndexed { i, playable -> newItem(media, playable, automatic, now + i) }
+        val added = fitting.filter { forEpisode(it.data) == null }.mapIndexed { i, playable -> newItem(media, playable, automatic, now + i, profile) }
         _downloads.update { added.reversed() + it }
         persist()
         fitting.forEach { playable -> if (added.any { it.id == playable.data }) start(playable.data, null) else restart(playable.data, null) }
@@ -377,7 +381,7 @@ object DownloadManager {
         type = item.media.type,
         isEpisode = item.episode != null,
         runtimeMs = item.runtimeMs,
-        storedMs = AppData.positions.value[item.id]?.durationMs,
+        storedMs = AppData.store.data(item.profile)?.positions?.value?.get(item.id)?.durationMs,
     )
 
     /**
@@ -388,7 +392,7 @@ object DownloadManager {
         val known = item.source
             ?: _downloads.value.filter { it.status == DownloadStatus.Completed && it.media.url == item.media.url && it.source != null }
                 .maxByOrNull { it.createdAt }?.source
-            ?: AppData.showSource(item.media.url)
+            ?: AppData.store.data(item.profile)?.showSource(item.media.url)
         return LinkPicker(links, remembered = known, maxQuality = AppData.settings.value.maxQuality).candidates
     }
 

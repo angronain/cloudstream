@@ -115,7 +115,6 @@ import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.data.SUBTITLES_OFF
 import com.lagradost.cloudstream4.desktop.data.DiscordPresence
 import com.lagradost.cloudstream4.desktop.data.Presence
-import com.lagradost.cloudstream4.desktop.data.Trakt
 import com.lagradost.cloudstream4.desktop.data.AniList
 import com.lagradost.cloudstream4.desktop.data.PlayerKind
 import com.lagradost.cloudstream4.desktop.data.SavedSource
@@ -192,6 +191,8 @@ private fun formatTime(ms: Long): String {
 fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val navigator = LocalNavigator.current
     val settings by AppData.settings.collectAsState()
+    // Whoever started the video, what is saved while it closes is still theirs when the profile changes
+    val library = remember { AppData.library }
     val playable = route.playlist[route.index]
     TrackForDownloads(route.media, playable)
     val scope = rememberCoroutineScope()
@@ -255,7 +256,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     // Where the user is, whatever the links tried on the way do
     val place = remember(playable.data) {
-        val stored = AppData.positions.value[playable.data]?.takeIf { it.fraction < 0.95f && !expected.isTooShort(it.durationMs) }
+        val stored = library.positions.value[playable.data]?.takeIf { it.fraction < 0.95f && !expected.isTooShort(it.durationMs) }
         ResumePlace(stored?.positionMs ?: 0L)
     }
 
@@ -273,7 +274,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     fun saveProgress() {
         if (!isReal()) return
-        AppData.saveProgress(
+        library.saveProgress(
             WatchProgress(
                 media = route.media,
                 episodeName = if (route.playlist.size > 1 || playable.episode != null) playable.title else null,
@@ -338,7 +339,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         val link = state.selectedLink ?: return@LaunchedEffect
         if (audioAppliedFor === link || engine.audioTracks.count { it.id >= 0 } < 2) return@LaunchedEffect
         audioAppliedFor = link
-        val preferred = AppData.audioPreference(route.media.url) ?: return@LaunchedEffect
+        val preferred = library.audioPreference(route.media.url) ?: return@LaunchedEffect
         pickAudioTrack(engine.audioTracks, preferred)?.takeIf { it.id != engine.audioTrack }?.let { engine.selectAudio(it.id) }
     }
     // A source that fails moves on to the next one, saying so for a few seconds
@@ -404,7 +405,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         if (prefetched?.data != next.data) {
             // Saved first, so the next episode prefers the source playing now
             saveProgress()
-            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce() }
+            prefetched = PlayerViewModel(scope, route.media.apiName, next.data, route.media.url, expectedLength(route.media, next)).also { it.loadLinksOnce(byPerson = false) }
         }
     }
 
@@ -552,18 +553,18 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     LaunchedEffect(playable, engine.isPlaying, real) {
         if (!real) return@LaunchedEffect
         scrobbledProgress = traktProgress()
-        Trakt.scrobble(if (engine.isPlaying) "start" else "pause", route.media, playable.season, playable.episode, traktProgress())
+        library.trakt.scrobble(if (engine.isPlaying) "start" else "pause", route.media, playable.season, playable.episode, traktProgress())
     }
     DisposableEffect(playable) {
         onDispose {
             val progress = if (isReal()) traktProgress() else scrobbledProgress
-            if (progress != null) Trakt.scrobble("stop", route.media, playable.season, playable.episode, progress)
+            if (progress != null) library.trakt.scrobble("stop", route.media, playable.season, playable.episode, progress)
         }
     }
     // AniList is told near the end, or when leaving there. Not right away, the user may only be looking for a scene.
     val watched = real && traktProgress() >= AniList.WATCHED_FRACTION
     fun tellAniList() {
-        if (isReal()) AniList.watched(route.media, playable.season, playable.episode, traktProgress())
+        if (isReal()) library.aniList.watched(route.media, playable.season, playable.episode, traktProgress())
     }
     LaunchedEffect(playable, watched) {
         if (!watched) return@LaunchedEffect
@@ -734,8 +735,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }.also { job -> job.invokeOnCompletion { if (it != null) AppLog.log("Subtitles: loading stopped, ${it.message}") } }
     }
     fun savePreference(slot: SubtitleSlot, language: String) {
-        if (slot === second) AppData.setSecondSubtitlePreference(route.media.url, language)
-        else AppData.setSubtitlePreference(route.media.url, language)
+        if (slot === second) library.setSecondSubtitlePreference(route.media.url, language)
+        else library.setSubtitlePreference(route.media.url, language)
     }
     fun applySubtitle(slot: SubtitleSlot, subtitle: SubtitleFile) {
         showSubtitle(slot, listOf(subtitle))
@@ -757,7 +758,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         engine.selectSubtitle(id)
         if (!byUser) return
         val language = if (id < 0) SUBTITLES_OFF else SubtitleLanguage.codeOf(engine.subtitleTracks.firstOrNull { it.id == id }?.name, null)
-        language?.let { AppData.setSubtitlePreference(route.media.url, it) }
+        language?.let { library.setSubtitlePreference(route.media.url, it) }
     }
 
     /** The best subtitle in [language] on the subtitle sites, added to the menu */
@@ -1245,7 +1246,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         onClick = {
                                             close()
                                             engine.selectAudio(track.id)
-                                            AppData.setAudioPreference(route.media.url, track.name)
+                                            library.setAudioPreference(route.media.url, track.name)
                                         },
                                     )
                                 }

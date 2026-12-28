@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.layout.Arrangement
@@ -180,14 +181,14 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val navigator = LocalNavigator.current
     val providersVersion by PluginManager.providersVersion.collectAsState()
     val state by viewModel.state.collectAsState()
-    val history by AppData.history.collectAsState()
+    val history = rememberAllowed(AppData.history.collectAsState().value) { RatedTitle.of(it.media) }.items
     val positions by AppData.positions.collectAsState()
-    val bookmarks by AppData.bookmarks.collectAsState()
+    val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value) { RatedTitle.of(it) }.items
     val episodeChecks by AppData.episodeChecks.collectAsState()
     val newEpisodesOn = AppData.settings.collectAsState().value.newEpisodeChecks
     val suggestions = rememberSuggestions(atTop = !navigator.heroScrolled)
 
-    val upcoming = rememberUpcoming()
+    val upcoming = rememberAllowed(rememberUpcoming()) { RatedTitle.of(it.media) }.items
 
     LaunchedEffect(providersVersion) { viewModel.ensureLoaded() }
     val providers = remember(providersVersion) { PluginManager.providers().filter { it.hasMainPage } }
@@ -198,14 +199,15 @@ fun HomeScreen(viewModel: HomeViewModel) {
         (it.episodeName != null || it.episodeData?.let { data -> positions[data]?.isFinished } != true) && it !in withNew
     }
     val suggested = suggestions.feed.items
+    val featured = rememberAllowed(state.rows.firstOrNull()?.list.orEmpty()) { RatedTitle.of(it) }.items
 
     // The spotlight: new episodes first, then what is being watched, then recommendations, or the Home source on a fresh install
-    val spotlight = remember(withNew, watching, suggested, state.rows.isEmpty(), episodeChecks) {
+    val spotlight = remember(withNew, watching, suggested, featured.take(8), episodeChecks) {
         val items = withNew.take(3).map { spotlightFromProgress(it, episodeChecks[it.media.url]?.newCount ?: 0) } +
             watching.take(4).map { spotlightFromProgress(it, 0) } +
             suggested.take(6).map { spotlightFromRecommendation(it) }
         items.ifEmpty {
-            state.rows.firstOrNull()?.let { row -> row.list.take(8).map { spotlightFromSearch(it, row.name) } }.orEmpty()
+            state.rows.firstOrNull()?.let { row -> featured.take(8).map { spotlightFromSearch(it, row.name) } }.orEmpty()
         }.distinctBy { it.key }.take(12)
     }
 
@@ -286,9 +288,11 @@ fun HomeScreen(viewModel: HomeViewModel) {
             // The saved rows stand in until the provider has returned as many
             if (state.rows.size < state.cached.size) {
                 items(state.cached, key = { "cached" + it.name + it.items.firstOrNull()?.url }) { row ->
+                    val allowed = rememberAllowed(row.items) { RatedTitle.of(it) }
+                    if (allowed.items.isEmpty() && row.items.isNotEmpty()) return@items AllowedPlaceholder(allowed, row.horizontal)
                     SectionTitle(row.name)
                     LazyRow(contentPadding = RowPadding, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(row.items, key = { it.url + it.apiName }) {
+                        items(allowed.items, key = { it.url + it.apiName }) {
                             MediaEntryCard(it, subtitle = it.type?.name ?: "", horizontal = row.horizontal)
                         }
                     }

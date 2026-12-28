@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.I18n
 import com.lagradost.cloudstream4.desktop.data.Profiles
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.Recommendation
 import com.lagradost.cloudstream4.desktop.data.RecommendationFeed
 import com.lagradost.cloudstream4.desktop.data.RecommendationRow
@@ -63,7 +64,10 @@ fun rememberSuggestions(atTop: Boolean): Suggestions {
         if (!busy) asked = false
     }
     val feed = remember(shown, dismissed, on) { if (on) shown.filter { it.title.key !in dismissed } else empty }
-    return Suggestions(feed, asked && loading) {
+    // They were checked when the list was made, so this mostly knows already
+    val allowed = rememberAllowed(remember(feed) { feed.items + feed.rows.flatMap { it.items } }, all = true) { RatedTitle.of(it.title) }.items
+    val seen = remember(feed, allowed) { allowed.mapTo(HashSet()) { it.title.key }.let { keys -> feed.filter { it.title.key in keys } } }
+    return Suggestions(seen, asked && loading) {
         Recommendations.refresh(another = true)
         asked = true
     }

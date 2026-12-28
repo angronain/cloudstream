@@ -339,8 +339,5 @@ object RecommendationRules {
             }
             .sortedByDescending { it.score }
 
-    /** What a profile may see. Without a known age a title is only for profiles without a limit */
-    fun ageFits(maxAge: Int?, age: Int?): Boolean = maxAge == null || (age != null && age <= maxAge)
-
     fun genresFit(hidden: Set<Int>, genres: List<Int>): Boolean = hidden.isEmpty() || genres.none { it in related(hidden) }
 }

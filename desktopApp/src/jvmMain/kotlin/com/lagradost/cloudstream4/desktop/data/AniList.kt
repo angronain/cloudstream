@@ -41,23 +41,48 @@ sealed interface AniListState {
  * takes AniList's ratings for the recommendations. What it changes is decided in [AniListRules].
  */
 object AniList {
-    private const val HOST = "https://graphql.anilist.co"
     /** An episode is watched from here, the rest is credits */
     const val WATCHED_FRACTION = 0.9f
-    private const val MAX_TRIES = 4
-    private const val PAUSE_MS = 700L
 
     /** The app's own client on AniList, public like any client ID. One entered in Settings goes before it */
     private const val DEFAULT_CLIENT_ID = "61154"
 
     val clientId: String get() = AppData.settings.value.aniListClientId.trim().ifEmpty { DEFAULT_CLIENT_ID }
 
+    /** Of the active profile, each is signed in on its own */
+    val state: StateFlow<AniListState> = ActiveFlow(AppData.store) { it.aniList.state }
+    val message: StateFlow<String?> = ActiveFlow(AppData.store) { it.aniList.message }
+
+    fun signIn(pasted: String) = AppData.library.aniList.signIn(pasted)
+    fun signOut() = AppData.library.aniList.signOut()
+    fun syncLibrary() = AppData.library.aniList.syncLibrary()
+
+    /** One request at a time for all profiles, AniList counts them together */
+    internal val requests = Mutex()
+
+    /** Ids the extensions gave for the user's anime, by url, since the Library only keeps names. Only while someone is signed in. */
+    internal val idStore by lazy { JsonFileStore(File(AppDirs.dataDir, "anilist.json")) }
+
+    private fun anyoneSignedIn() = AppData.store.all.any { it.aniListAccount != null }
+
+    fun remember(url: String, ids: TitleIds) {
+        if (ids.anilist == null && ids.mal == null || !anyoneSignedIn()) return
+        idStore.set(url, ids)
+    }
+
+    internal fun forgetIds() {
+        if (!anyoneSignedIn()) idStore.clear()
+    }
+}
+
+/** The AniList account of one profile. What it still sends when the profile changes goes to that same account */
+class AniListSession internal constructor(private val data: ProfileData) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var signInJob: Job? = null
     private var syncJob: Job? = null
 
     private val _state = MutableStateFlow(
-        AppData.aniListAccount?.let { if (it.expiresAt > System.currentTimeMillis()) AniListState.SignedIn(it.username) else expired() } ?: AniListState.SignedOut
+        data.aniListAccount?.let { if (it.expiresAt > System.currentTimeMillis()) AniListState.SignedIn(it.username) else expired() } ?: AniListState.SignedOut
     )
     val state: StateFlow<AniListState> = _state.asStateFlow()
 
@@ -80,7 +105,7 @@ object AniList {
                 val viewer = request(AniListRules.viewer(), token).path("Viewer")
                 val name = viewer.path("name").asText()
                 val expiresAt = AniListRules.expiresAt(token) ?: (System.currentTimeMillis() + 365L * 24 * 60 * 60 * 1000)
-                AppData.aniListAccount = AniListAccount(token, expiresAt, viewer.path("id").asInt(), name)
+                data.aniListAccount = AniListAccount(token, expiresAt, viewer.path("id").asInt(), name)
                 _message.value = null
                 _state.value = AniListState.SignedIn(name)
             } catch (t: Throwable) {
@@ -94,8 +119,8 @@ object AniList {
     fun signOut() {
         signInJob?.cancel()
         syncJob?.cancel()
-        AppData.aniListAccount = null
-        idStore.clear()
+        data.aniListAccount = null
+        AniList.forgetIds()
         _message.value = null
         _state.value = AniListState.SignedOut
     }
@@ -104,8 +129,8 @@ object AniList {
 
     /** The account, null if there is none or its token ran out */
     private suspend fun account(): AniListAccount? {
-        AppData.accountsReady()
-        val account = AppData.aniListAccount
+        data.accountsReady()
+        val account = data.aniListAccount
         // The system's store did not give the token, Settings then offers to sign in again
         if (account == null && _state.value is AniListState.SignedIn) _state.value = AniListState.SignedOut
         if (account == null || account.accessToken.isEmpty()) return null
@@ -115,14 +140,12 @@ object AniList {
     }
 
     private fun dropAccount() {
-        AppData.aniListAccount = null
+        data.aniListAccount = null
         _state.value = expired()
     }
 
-    private val requests = Mutex()
-
     /** One request at a time: AniList allows few a minute, and when it says to wait the others have to wait too */
-    private suspend fun request(body: Map<String, Any>, token: String?): JsonNode = requests.withLock {
+    private suspend fun request(body: Map<String, Any>, token: String?): JsonNode = AniList.requests.withLock {
         repeat(MAX_TRIES) {
             val response = app.post(
                 HOST, json = body,
@@ -149,21 +172,13 @@ object AniList {
         request(body, account.accessToken)
     } catch (t: TokenRefused) {
         // Not if they signed in again meanwhile
-        if (AppData.aniListAccount?.accessToken == account.accessToken) dropAccount()
+        if (data.aniListAccount?.accessToken == account.accessToken) dropAccount()
         throw t
     }
 
     // Which anime a page is
 
-    /** Ids the extensions gave for the user's anime, by url, since the Library only keeps names. Only while signed in. */
-    private val idStore by lazy { JsonFileStore(File(AppDirs.dataDir, "anilist.json")) }
-
-    fun remember(url: String, ids: TitleIds) {
-        if (ids.anilist == null && ids.mal == null || AppData.aniListAccount == null) return
-        idStore.set(url, ids)
-    }
-
-    private fun idsOf(url: String): TitleIds? = KnownTitles.of(url) ?: idStore.get<TitleIds>(url)
+    private fun idsOf(url: String): TitleIds? = KnownTitles.of(url) ?: AniList.idStore.get<TitleIds>(url)
 
     private fun TitleIds?.known() = this?.anilist != null || this?.mal != null
 
@@ -197,7 +212,7 @@ object AniList {
 
     /** Called when an episode or movie was played up to [fraction], updates AniList once it was watched */
     fun watched(media: MediaEntry, season: Int?, episode: Int?, fraction: Float) {
-        if (fraction < WATCHED_FRACTION || AppData.aniListAccount == null || !AppData.settings.value.aniListProgress) return
+        if (fraction < AniList.WATCHED_FRACTION || data.aniListAccount == null || !data.settings.value.aniListProgress) return
         if (!isAnime(media)) return
         val key = "${media.url}|$season|$episode"
         // Said both when the end is near and when the player closes
@@ -231,8 +246,8 @@ object AniList {
                 _message.value = tr("Syncing with AniList…")
                 val theirs = AniListRules.readLists(request(AniListRules.lists(account.userId), account))
 
-                val ratings = AppData.ratings.value
-                val titles = (AppData.bookmarks.value + ratings.values.filter { it.stars != null }.map { it.media })
+                val ratings = data.ratings.value
+                val titles = (data.bookmarks.value + ratings.values.filter { it.stars != null }.map { it.media })
                     .distinctBy { it.url }.filter(::isAnime)
                     // A page with several seasons is several titles on AniList, a list or rating does not say for which
                     .filter { idsOf(it.url)?.severalSeasons != true }
@@ -247,7 +262,7 @@ object AniList {
                             unknown++
                             return@withLock
                         }
-                        val change = AniListRules.forLibrary(title, AppData.watchList(media.url), rating?.stars) ?: return@withLock
+                        val change = AniListRules.forLibrary(title, data.watchList(media.url), rating?.stars) ?: return@withLock
                         save(title, change, account)
                         sent++
                     }
@@ -260,8 +275,8 @@ object AniList {
                         source = "AniList", movie = title.isMovie, date = entry.updatedAt,
                     )
                 }
-                AppData.clearImportedRatings("AniList")
-                AppData.importRatings(rated)
+                data.clearImportedRatings("AniList")
+                data.importRatings(rated)
                 _message.value = tr("Updated {0} titles on AniList, got {1} ratings. {2} titles were not found for sure and left out.", sent, rated.size, unknown)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -269,5 +284,11 @@ object AniList {
                 _message.value = if (t is TokenRefused) null else tr("Could not sync with AniList: {0}", t.message)
             }
         }
+    }
+
+    private companion object {
+        const val HOST = "https://graphql.anilist.co"
+        const val MAX_TRIES = 4
+        const val PAUSE_MS = 700L
     }
 }

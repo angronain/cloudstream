@@ -37,6 +37,7 @@ import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.ui.App
 import com.lagradost.cloudstream4.desktop.update.Updater
+import com.lagradost.cloudstream4.desktop.web.WebPages
 import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.ui.LocalMainWindow
 import com.lagradost.cloudstream4.desktop.ui.LocalWindowState
@@ -60,11 +61,13 @@ fun main() {
     AppDns.install()
     // Before any extension loads
     KnownTitles.install()
+    WebPages.install()
     // Covers closing the window, Cmd+Q and logging out
     Runtime.getRuntime().addShutdownHook(Thread {
         ActivePlayback.saveNow()
         AppData.finishAccountWrites()
         JsonFileStore.flushAll()
+        WebPages.shutdown()
         Updater.installOnExitIfReady()
     })
 

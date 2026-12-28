@@ -1,6 +1,8 @@
 package com.lagradost.cloudstream4.desktop.data
 
-import com.fasterxml.jackson.module.kotlin.readValue
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
+import com.fasterxml.jackson.module.kotlin.convertValue
 import com.lagradost.cloudstream3.mapper
 import com.lagradost.cloudstream3.mvvm.logError
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +20,46 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.net.InetAddress
 
+/** A profile and its library, as another computer has them. Its PIN is never in it */
+data class SyncedProfile(val profile: Profile, val library: SyncSnapshot)
+
+/**
+ * A computer's file in the sync folder. The library of the main profile is the file itself, that is all versions from
+ * before there were profiles write and look for. The others are next to it, where those versions ignore them.
+ */
+data class SyncFile(
+    val main: SyncSnapshot,
+    /** Name, picture and tastes of the main profile */
+    val profile: Profile? = null,
+    val profiles: List<SyncedProfile> = emptyList(),
+    /** When profiles were deleted, by id */
+    val deleted: Map<String, Long> = emptyMap(),
+) {
+    /** Tells if anything changed, whenever it was saved */
+    fun contentHash(): Int = copy(main = main.copy(savedAt = 0), profiles = profiles.map { it.copy(library = it.library.copy(savedAt = 0)) }).hashCode()
+
+    fun write(file: File) {
+        val root = mapper.valueToTree<ObjectNode>(main)
+        root.set<JsonNode>("profile", mapper.valueToTree(profile))
+        root.set<JsonNode>("profiles", mapper.valueToTree(profiles))
+        root.set<JsonNode>("deletedProfiles", mapper.valueToTree(deleted))
+        mapper.writeValue(file, root)
+    }
+
+    companion object {
+        fun read(file: File): SyncFile {
+            val root = mapper.readTree(file)
+            return SyncFile(
+                mapper.convertValue(root),
+                // A profile that cannot be read does not keep the others from syncing
+                root.get("profile")?.let { node -> runCatching { mapper.convertValue<Profile?>(node) }.onFailure { logError(it) }.getOrNull() },
+                root.path("profiles").mapNotNull { node -> runCatching { mapper.convertValue<SyncedProfile>(node) }.onFailure { logError(it) }.getOrNull() },
+                root.get("deletedProfiles")?.let { mapper.convertValue<Map<String, Long>?>(it) }.orEmpty(),
+            )
+        }
+    }
+}
+
 /** Another computer seen in the sync folder */
 data class SyncDevice(val name: String, val savedAt: Long)
 
@@ -28,7 +70,7 @@ data class SyncStatus(
 )
 
 /**
- * Syncs the library between computers through a folder that a cloud drive keeps in sync (iCloud Drive, Dropbox,
+ * Syncs the libraries of all profiles between computers through a folder that a cloud drive keeps in sync (iCloud Drive, Dropbox,
  * Google Drive, OneDrive, Syncthing...). Each computer writes its own file and reads the others', so two
  * computers never write the same file and the cloud drive never has conflicting copies.
  */
@@ -82,20 +124,20 @@ object Sync {
             val devices = mutableListOf<SyncDevice>()
             dir.listFiles { file -> file.extension == "json" && file != own }.orEmpty().forEach { file ->
                 val modified = file.lastModified()
-                val remote = runCatching { mapper.readValue<SyncSnapshot>(file) }.onFailure { logError(it) }.getOrNull()
+                val remote = runCatching { SyncFile.read(file) }.onFailure { logError(it) }.getOrNull()
                     ?: return@forEach
-                devices += SyncDevice(remote.deviceName, remote.savedAt)
+                devices += SyncDevice(remote.main.deviceName, remote.main.savedAt)
                 if (seen[file.name] == modified) return@forEach
-                AppData.mergeSync(remote)
+                AppData.store.merge(remote)
                 seen[file.name] = modified
             }
             // Written after merging, so the others get what this computer just took in too
-            val snapshot = AppData.syncSnapshot(deviceName)
-            val content = snapshot.copy(savedAt = 0).hashCode()
+            val snapshot = AppData.store.syncFile(deviceName)
+            val content = snapshot.contentHash()
             if (content != lastWritten || !own.exists()) {
                 // A hidden temporary file first, so the cloud drive never uploads half a file
                 val temp = File(dir, ".${own.name}.tmp")
-                mapper.writeValue(temp, snapshot)
+                snapshot.write(temp)
                 if (!temp.renameTo(own)) {
                     own.delete()
                     temp.renameTo(own)

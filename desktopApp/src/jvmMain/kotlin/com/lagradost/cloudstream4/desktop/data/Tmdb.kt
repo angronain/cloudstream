@@ -100,10 +100,11 @@ object Tmdb {
         @JsonProperty("original_name") val originalName: String? = null,
         @JsonProperty("origin_country") val countries: List<String>? = null,
         @JsonProperty("external_ids") val externalIds: ExternalIds? = null,
+        @JsonProperty("vote_count") val votes: Int = 0,
     ) {
         fun toCandidate(movie: Boolean) = TitleCandidate(
             id, movie, listOfNotNull(title ?: name, originalTitle ?: originalName).distinct(),
-            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(),
+            (releaseDate ?: firstAirDate)?.take(4)?.toIntOrNull(), countries.orEmpty(), votes,
         )
 
         fun toTitle(movie: Boolean) = TmdbTitle(
@@ -150,9 +151,9 @@ object Tmdb {
 
     private fun kind(movie: Boolean) = if (movie) "movie" else "tv"
 
-    /** Titles named like [name], best known first, to choose from with [TitleMatch.pick]. [english] ignores the app language */
-    suspend fun candidates(name: String, year: Int?, movie: Boolean?, english: Boolean = false): List<TitleCandidate> {
-        val params = mapOf("query" to name) + if (english) mapOf("language" to "en-US") else emptyMap()
+    /** Titles named like [name], best known first, to choose from with [TitleMatch.pick]. [english] or another [searchLanguage] ignores the app language */
+    suspend fun candidates(name: String, year: Int?, movie: Boolean?, english: Boolean = false, searchLanguage: String? = null): List<TitleCandidate> {
+        val params = mapOf("query" to name) + ((if (english) "en-US" else searchLanguage)?.let { mapOf("language" to it) } ?: emptyMap())
         return when (movie) {
             true -> page("search/movie", params + (year?.let { mapOf("year" to "$it") } ?: emptyMap())).map { it.toCandidate(true) }
             false -> page("search/tv", params + (year?.let { mapOf("first_air_date_year" to "$it") } ?: emptyMap())).map { it.toCandidate(false) }
@@ -174,6 +175,33 @@ object Tmdb {
     suspend fun otherNames(candidate: TitleCandidate): List<String> {
         val text = app.get("$HOST/${kind(candidate.movie)}/${candidate.id}/alternative_titles", params = mapOf("api_key" to API_KEY)).text
         return mapper.readValue<AlternativeTitles>(text).let { it.titles + it.results }.map { it.title }.filter { it.isNotBlank() }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class Release(val certification: String? = null)
+
+    /** Shows have one rating per country, movies one per release: in cinemas, on disc... */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class CountryRatings(
+        @JsonProperty("iso_3166_1") val country: String = "",
+        val rating: String? = null,
+        @JsonProperty("release_dates") val releases: List<Release> = emptyList(),
+    )
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private data class AllRatings(val id: Int? = null, val results: List<CountryRatings> = emptyList())
+
+    /** The age ratings of a title by country, like FR to 12, for [AgeRating]. An exception when TMDB does not answer with that title */
+    suspend fun ageRatings(id: Int, movie: Boolean): Map<String, List<String>> = parseAgeRatings(
+        app.get("$HOST/${kind(movie)}/$id/${if (movie) "release_dates" else "content_ratings"}", params = mapOf("api_key" to API_KEY)).text, id,
+    )
+
+    internal fun parseAgeRatings(text: String, id: Int): Map<String, List<String>> {
+        val all = mapper.readValue<AllRatings>(text)
+        check(all.id == id) { "TMDB has no title $id" }
+        return all.results.associate { country ->
+            country.country to (listOfNotNull(country.rating) + country.releases.mapNotNull { it.certification }).filter { it.isNotBlank() }.distinct()
+        }.filterValues { it.isNotEmpty() }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

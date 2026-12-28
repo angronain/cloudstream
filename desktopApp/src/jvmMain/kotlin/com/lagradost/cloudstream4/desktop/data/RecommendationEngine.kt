@@ -14,8 +14,6 @@ data class Recommendation(
     val because: String = "",
     /** TMDB genre ids */
     val genres: List<Int> = emptyList(),
-    /** The youngest age it is for, null when it was not asked or is not known */
-    val age: Int? = null,
 )
 
 data class RecommendationResult(
@@ -31,10 +29,10 @@ data class RecommendationResult(
 class RecommendationEngine(
     private val catalog: Catalog,
     private val weights: ScoreWeights = ScoreWeights(),
-    /** The youngest age a title is for, null when that is not known. Only asked for profiles with an age limit */
-    private val ageOf: suspend (TmdbTitle) -> Int?,
+    /** If someone of that age may see a title. Only asked for profiles with an age limit */
+    private val allows: suspend (TmdbTitle, Int) -> Boolean = ContentLimit::allows,
 ) {
-    fun session(profile: Profile, memory: CatalogMemory, now: Long, today: LocalDate) = CatalogSession(catalog, profile, memory, now, today, ageOf)
+    fun session(profile: Profile, memory: CatalogMemory, now: Long, today: LocalDate) = CatalogSession(catalog, profile, memory, now, today, allows)
 
     /** An exception when TMDB cannot be reached. Another [turn] on the same day gives another list */
     suspend fun build(library: TasteLibrary, profile: Profile, memory: CatalogMemory, now: Long, today: LocalDate, turn: Int = 0): RecommendationResult =
@@ -85,7 +83,7 @@ class RecommendationEngine(
         }
 
         private fun recommendation(candidate: Candidate) = Recommendation(
-            candidate.title.title, candidate.score, candidate.seeds.firstOrNull()?.first?.name ?: "", candidate.title.genres, session.age(candidate.title),
+            candidate.title.title, candidate.score, candidate.seeds.firstOrNull()?.first?.name ?: "", candidate.title.genres,
         )
 
         /** Both kinds in turn, so the ones that are well known are checked too when not many are */

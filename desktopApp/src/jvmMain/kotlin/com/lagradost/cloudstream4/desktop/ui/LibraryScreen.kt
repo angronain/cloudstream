@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,8 +48,8 @@ private enum class BookmarkSort(private val english: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen() {
-    val bookmarks by AppData.bookmarks.collectAsState()
-    val history by AppData.history.collectAsState()
+    val bookmarks = rememberAllowed(AppData.bookmarks.collectAsState().value, all = true) { RatedTitle.of(it) }.items
+    val history = rememberAllowed(AppData.history.collectAsState().value, all = true) { RatedTitle.of(it.media) }.items
     val positions by AppData.positions.collectAsState()
     val watchLists by AppData.watchLists.collectAsState()
     val ratings by AppData.ratings.collectAsState()

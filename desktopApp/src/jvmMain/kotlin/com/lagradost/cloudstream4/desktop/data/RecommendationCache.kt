@@ -27,6 +27,8 @@ data class RecommendationCache(
     /** Hashes of the library and of the preferences it was made from */
     val library: Int = 0,
     val preferences: Int = 0,
+    /** The age limit its titles were checked for */
+    val maxAge: Int? = null,
     val language: String = "",
     /** The day it was made, as days since 1970 */
     val day: Long = 0,
@@ -47,11 +49,12 @@ data class RecommendationCache(
 
     /** What of it can be shown to [profile] now: its preferences or library can have changed since */
     fun feed(profile: Profile, library: TasteLibrary): RecommendationFeed {
-        val strict = profile.maxAge != null || profile.hiddenGenres.isNotEmpty()
-        if (version != VERSION && strict) return RecommendationFeed(profile.id)
+        // Older lists do not say what their titles are, and one for a higher age would have to be checked again
+        if (version != VERSION && profile.hiddenGenres.isNotEmpty()) return RecommendationFeed(profile.id)
+        if (profile.maxAge != null && (maxAge == null || maxAge > profile.maxAge)) return RecommendationFeed(profile.id)
         val known = KnownLibrary(library)
         return RecommendationFeed(profile.id, items, rows).filter {
-            RecommendationRules.ageFits(profile.maxAge, it.age) && RecommendationRules.genresFit(profile.hiddenGenres, it.genres) && !known.has(it.title)
+            RecommendationRules.genresFit(profile.hiddenGenres, it.genres) && !known.has(it.title)
         }
     }
 
@@ -70,6 +73,12 @@ data class RecommendationCache(
         fun file(folder: File, profileId: String): File = File(
             folder, if (profileId == Profile.MAIN) "recommendations.json" else "recommendations-${profileId.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json",
         )
+
+        /** Deletes the lists of profiles that are not in [profileIds] */
+        fun deleteOthers(folder: File, profileIds: List<String>) {
+            val kept = profileIds.map { file(folder, it).name }
+            folder.listFiles { file -> file.name.startsWith("recommendations-") && file.name.endsWith(".json") && file.name !in kept }?.forEach { it.delete() }
+        }
 
         fun read(file: File): RecommendationCache =
             if (!file.exists()) RecommendationCache()

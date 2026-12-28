@@ -60,8 +60,8 @@ class RecommendationsTest {
 
     private fun build(
         library: TasteLibrary, profile: Profile = me, catalog: FakeCatalog = FakeCatalog(titles), memory: CatalogMemory = CatalogMemory(), date: LocalDate = today,
-        turn: Int = 0, ageOf: suspend (TmdbTitle) -> Int? = { null },
-    ): RecommendationResult = runBlocking { RecommendationEngine(catalog, ageOf = ageOf).build(library, profile, memory, now, date, turn) }
+        turn: Int = 0, allows: suspend (TmdbTitle, Int) -> Boolean = { _, _ -> false },
+    ): RecommendationResult = runBlocking { RecommendationEngine(catalog, allows = allows).build(library, profile, memory, now, date, turn) }
 
     private val comedies = (1000..1019).toList().toIntArray()
 
@@ -108,14 +108,12 @@ class RecommendationsTest {
         // Without the ages nothing is known to be right
         val child = me.copy(maxAge = 10)
         build(library, child).let { assertTrue(it.items.isEmpty() && it.rows.isEmpty()) }
-        val result = build(library, child, ageOf = { if (it.id % 3 == 0) null else if (it.id % 3 == 1) 7 else 16 })
+        val result = build(library, child, allows = { title, age -> assertEquals(10, age); title.id % 3 == 1 })
         assertTrue(result.items.isNotEmpty())
-        assertTrue((result.items + result.rows.flatMap { it.items }).all { it.title.id % 3 == 1 && it.age == 7 })
+        assertTrue((result.items + result.rows.flatMap { it.items }).all { it.title.id % 3 == 1 })
         // Action & Adventure is one genre for shows
         assertFalse(RecommendationRules.genresFit(setOf(28), listOf(10759)))
         assertTrue(RecommendationRules.genresFit(setOf(28), listOf(35)))
-        assertFalse(RecommendationRules.ageFits(12, null))
-        assertTrue(RecommendationRules.ageFits(null, null))
     }
 
     @Test
@@ -169,7 +167,7 @@ class RecommendationsTest {
     fun findsRomanisedNames() = runBlocking {
         val tiger = catalogTitle(1, "Crouching Tiger, Hidden Dragon", language = "zh", year = 2000, original = "臥虎藏龍")
         val catalog = FakeCatalog(listOf(tiger), others = mapOf(tiger.key to listOf("Wo Hu Cang Long", "卧虎藏龙")))
-        val session = RecommendationEngine(catalog) { null }.session(me, CatalogMemory(), now, today)
+        val session = RecommendationEngine(catalog).session(me, CatalogMemory(), now, today)
         val names = listOf("Wo hu cang long", "卧虎藏龙", "臥虎藏龍", "Crouching Tiger Hidden Dragon", "Something else")
         val opinions = names.map { Opinion(it, null, true, value = 1.0, weight = 1.0) }
         session.lookUp(opinions)
@@ -255,7 +253,7 @@ class RecommendationsTest {
             assertEquals(RecommendationCache(), RecommendationCache.read(file))
 
             val result = build(library(*comedies))
-            val cache = RecommendationCache(RecommendationCache.VERSION, 1, 2, "fr", 3, 0, result.items, result.rows, result.memory, result.calls)
+            val cache = RecommendationCache(RecommendationCache.VERSION, 1, 2, 12, "fr", 3, 0, result.items, result.rows, result.memory, result.calls)
             cache.write(file)
             assertEquals(cache, RecommendationCache.read(file))
             assertFalse(cache.isDue(1, 2, "fr", 3))
@@ -270,7 +268,9 @@ class RecommendationsTest {
         val result = build(library(*comedies, 3000, 3001, 3002))
         val cache = RecommendationCache(RecommendationCache.VERSION, items = result.items, rows = result.rows)
         assertTrue(cache.feed(me.copy(hiddenGenres = setOf(comedy)), TasteLibrary()).let { feed -> (feed.items + feed.rows.flatMap { it.items }).none { comedy in it.genres } })
-        assertTrue(cache.feed(me.copy(maxAge = 12), TasteLibrary()).isEmpty)
+        // Checked for nobody, or for someone older
+        assertTrue(cache.feed(me.copy(maxAge = 12), TasteLibrary()).isEmpty && cache.copy(maxAge = 16).feed(me.copy(maxAge = 12), TasteLibrary()).isEmpty)
+        assertEquals(result.items, cache.copy(maxAge = 10).feed(me.copy(maxAge = 12), TasteLibrary()).items)
         val seen = result.items.first()
         val library = TasteLibrary(history = listOf(watched(titles.first { it.key == seen.title.key })))
         assertTrue(cache.feed(me, library).items.none { it.title.key == seen.title.key })

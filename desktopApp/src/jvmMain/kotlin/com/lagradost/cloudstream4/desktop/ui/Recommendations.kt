@@ -6,6 +6,7 @@ import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.CatalogMemory
 import com.lagradost.cloudstream4.desktop.data.I18n
 import com.lagradost.cloudstream4.desktop.data.Profile
+import com.lagradost.cloudstream4.desktop.data.ProfileData
 import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.Recommendation
 import com.lagradost.cloudstream4.desktop.data.RecommendationCache
@@ -13,8 +14,6 @@ import com.lagradost.cloudstream4.desktop.data.RecommendationEngine
 import com.lagradost.cloudstream4.desktop.data.RecommendationFeed
 import com.lagradost.cloudstream4.desktop.data.TasteLibrary
 import com.lagradost.cloudstream4.desktop.data.TmdbCatalog
-import com.lagradost.cloudstream4.desktop.data.TmdbTitle
-import com.lagradost.cloudstream4.desktop.data.WatchHabits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,11 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object Recommendations {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** The youngest age a title is for, null when that is not known. Only asked for profiles with an age limit */
-    @Volatile
-    var ageOf: suspend (TmdbTitle) -> Int? = { null }
-
-    internal val engine = RecommendationEngine(TmdbCatalog, ageOf = { ageOf(it) })
+    internal val engine = RecommendationEngine(TmdbCatalog)
 
     private val lock = Any()
     private var shownFor: Profile = Profiles.active.value
@@ -56,7 +51,7 @@ object Recommendations {
     private var failures = 0
     private var failedAt = 0L
 
-    private val _feed = MutableStateFlow(cache.feed(shownFor, library()))
+    private val _feed = MutableStateFlow(cache.feed(shownFor, library(shownFor)))
 
     /** The newest list. Home does not change what is on screen when there is a new one, see [rememberSuggestions] */
     val feed: StateFlow<RecommendationFeed> = _feed.asStateFlow()
@@ -68,10 +63,12 @@ object Recommendations {
 
     private fun file(profileId: String) = RecommendationCache.file(AppDirs.cacheDir, profileId)
 
-    internal fun library() = TasteLibrary(
-        AppData.ratings.value.values.toList(), AppData.history.value, AppData.importedRatings.value.values.toList(),
-        AppData.bookmarks.value, AppData.watchLists.value, AppData.dismissedRecommendations.value,
-        AppData.episodeChecks.value.mapValues { it.value.count }, WatchHabits.of(Profiles.active.value.id),
+    /** What [profile] watched and rated. Never another one's, also when the profile changes meanwhile */
+    internal fun library(profile: Profile): TasteLibrary = AppData.store.data(profile.id)?.let(::libraryOf) ?: TasteLibrary()
+
+    private fun libraryOf(data: ProfileData) = TasteLibrary(
+        data.ratings.value.values.toList(), data.history.value, data.importedRatings.value.values.toList(), data.bookmarks.value, data.watchLists.value,
+        data.dismissedRecommendations.value, data.episodeChecks.value.mapValues { it.value.count }, data.watchHabits.value,
     )
 
     init {
@@ -83,14 +80,17 @@ object Recommendations {
                 if (started.get()) refreshIfDue()
             }
         }
-        scope.launch { WatchHabits.follow() }
+        // What is saved for a profile goes with it
+        scope.launch {
+            Profiles.list.map { all -> all.map { it.id } }.distinctUntilChanged().collect { RecommendationCache.deleteOthers(AppDirs.cacheDir, it) }
+        }
         // What is watched, rated or saved is not suggested any more from that moment. A playback position is no change
         scope.launch {
             val history = AppData.history.map { list -> list.map { it.media.url }.toSet() }.distinctUntilChanged()
             combine(AppData.ratings, history, AppData.importedRatings, AppData.bookmarks, AppData.dismissedRecommendations) { _, _, _, _, _ -> }
                 .drop(1).collectLatest {
                     delay(300)
-                    synchronized(lock) { if (shownFor.id == Profiles.active.value.id) _feed.value = cache.feed(shownFor, library()) }
+                    synchronized(lock) { if (shownFor.id == Profiles.active.value.id) _feed.value = cache.feed(shownFor, library(shownFor)) }
                 }
         }
     }
@@ -102,7 +102,7 @@ object Recommendations {
         scope.launch {
             // Several titles rated in a row are one change
             combine(AppData.ratings, AppData.history, AppData.importedRatings, AppData.bookmarks, AppData.watchLists) { _, _, _, _, _ -> }
-                .conflate().map { library().fingerprint() }.distinctUntilChanged().drop(1).debounce(CHANGED_MS).collect { refreshIfDue() }
+                .conflate().map { library(Profiles.active.value).fingerprint() }.distinctUntilChanged().drop(1).debounce(CHANGED_MS).collect { refreshIfDue() }
         }
         scope.launch {
             // Looks at the clock instead of waiting for a day, which would not count the time the computer sleeps
@@ -122,14 +122,8 @@ object Recommendations {
             cache = RecommendationCache.read(file(profile.id))
             failures = 0
         }
-        _feed.value = cache.feed(profile, library())
+        _feed.value = cache.feed(profile, library(profile))
         profile.id != before.id || RecommendationCache.preferences(before) != RecommendationCache.preferences(profile)
-    }
-
-    /** Deletes what is saved for a profile that was removed */
-    fun forget(profileId: String) {
-        file(profileId).delete()
-        WatchHabits.forget(profileId)
     }
 
     private fun today() = LocalDate.now().toEpochDay()
@@ -142,10 +136,12 @@ object Recommendations {
         start()
         if (!AppData.settings.value.recommendations) return
         val profile = Profiles.active.value
-        val library = library()
+        // The app can ask before the change of profile was seen here
+        if (shownFor.id != profile.id) show(profile)
+        val library = library(profile)
         val due = synchronized(lock) {
             System.currentTimeMillis() - failedAt !in 0 until waitsAfter(failures) &&
-                (shownFor.id != profile.id || cache.isDue(library.fingerprint(), RecommendationCache.preferences(profile), I18n.current, today()))
+                cache.isDue(library.fingerprint(), RecommendationCache.preferences(profile), I18n.current, today())
         }
         if (due) refresh()
     }
@@ -177,7 +173,7 @@ object Recommendations {
     /** False if the library changed while the list was made */
     private suspend fun build(another: Boolean): Boolean {
         val profile = Profiles.active.value
-        val library = library()
+        val library = library(profile)
         val language = I18n.current
         val today = LocalDate.now()
         val saved = synchronized(lock) { cache.takeIf { shownFor.id == profile.id && it.version == RecommendationCache.VERSION } }
@@ -195,9 +191,9 @@ object Recommendations {
             }
             failures = 0
             cache = RecommendationCache(
-                RecommendationCache.VERSION, library.fingerprint(), preferences, language, today.toEpochDay(), turn, result.items, result.rows, result.memory, result.calls,
+                RecommendationCache.VERSION, library.fingerprint(), preferences, profile.maxAge, language, today.toEpochDay(), turn, result.items, result.rows, result.memory, result.calls,
             )
-            val latest = library()
+            val latest = library(profile)
             _feed.value = cache.feed(Profiles.active.value, latest)
             cache.write(file(profile.id))
             return latest.fingerprint() == library.fingerprint() && RecommendationCache.preferences(Profiles.active.value) == preferences

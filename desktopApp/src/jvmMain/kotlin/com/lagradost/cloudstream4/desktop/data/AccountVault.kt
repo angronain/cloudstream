@@ -8,6 +8,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+/** [store] with the names of its secrets starting with [prefix], so each profile has its own */
+internal class PrefixedSecretStore(private val store: SecretStore, private val prefix: String) : SecretStore {
+    override val name get() = store.name
+    override fun get(key: String) = store.get(prefix + key)
+    override fun set(key: String, value: String) = store.set(prefix + key, value)
+    override fun remove(key: String) = store.remove(prefix + key)
+}
+
 /**
  * The signed in accounts. Their names stay in [store], their passwords and tokens go to the system's secret store,
  * which can be slow, so a thread of its own does that work and everything else sees a copy in memory.

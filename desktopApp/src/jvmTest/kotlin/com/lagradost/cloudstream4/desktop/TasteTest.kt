@@ -161,16 +161,16 @@ class TasteTest {
     fun countsEpisodesAsTheyArePlayed() {
         val zone = ZoneId.of("UTC")
         fun play(habits: Map<String, WatchHabit>, episode: Int, part: Double, at: Long) =
-            WatchHabits.add(habits, show("s", episode, part).copy(episodeData = "e$episode", updatedAt = at), at, zone) ?: habits
+            WatchHabits.add(habits, show("s", episode, part).copy(episodeData = "e$episode", updatedAt = at), zone) ?: habits
         var habits = emptyMap<String, WatchHabit>()
         listOf(0.1, 0.5, 0.85, 0.95).forEach { habits = play(habits, 1, it, now) }
         assertEquals(WatchHabit(1, now, now, 1, "e1".hashCode()), habits["url/s"])
         habits = play(habits, 2, 0.9, now + hour)
         habits = play(habits, 3, 0.9, now + 2 * day)
         assertEquals(3 to 2, habits.getValue("url/s").let { it.episodes to it.days })
-        // Synced from another computer, or the history of another profile
-        assertNull(WatchHabits.add(habits, show("t", 5), now, zone))
-        assertNull(WatchHabits.add(habits, movie("m").copy(updatedAt = now), now, zone))
+        assertNull(WatchHabits.add(habits, movie("m"), zone))
+        // An extension's placeholder is over in 15 seconds
+        assertNull(WatchHabits.add(habits, show("t", 5).copy(positionMs = 15_000, durationMs = 15_000), zone))
         val same = WatchHabit(1, now, now, 1, "e1".hashCode())
         assertSame(same, same.watching("e1", 0.99, now, zone))
     }
