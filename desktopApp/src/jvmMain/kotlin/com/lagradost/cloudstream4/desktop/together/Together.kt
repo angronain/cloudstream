@@ -32,7 +32,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -111,7 +114,19 @@ internal object Together {
     val relay: RelayAddress? get() = RelayAddress.read(AppData.settings.value.togetherRelay)
     private val name get() = AppData.settings.value.togetherName.ifBlank { tr("Somebody") }
 
-    /** Links open the app on macOS. On other systems they are pasted. */
+    private val _clickedLinks = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The window comes to the front for each one that comes from another start of the app */
+    val clickedLinks: SharedFlow<Unit> = _clickedLinks
+
+    /** A link that Windows or Linux opened the app with, see [LinkHandover] */
+    fun linkClicked(link: String) {
+        scope.launch {
+            openLink(link)
+            _clickedLinks.emit(Unit)
+        }
+    }
+
+    /** Links open the app that runs on macOS. For other systems see [LinkHandover] and [LinkRegistration]. */
     fun install() {
         runCatching {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
