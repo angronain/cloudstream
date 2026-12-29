@@ -84,6 +84,14 @@ class Navigator {
         select(Tab.Search)
     }
 
+    /** The address of a repository somebody in a room told of. It is only filled in on the Extensions tab, adding it is up to the person. */
+    var pendingRepository by mutableStateOf<String?>(null)
+
+    fun showRepository(url: String) {
+        pendingRepository = url
+        select(Tab.Extensions)
+    }
+
     /** The search over whatever is on screen is open, see [openQuickSearch] */
     var quickSearch by mutableStateOf(false)
 
@@ -158,6 +166,7 @@ class Navigator {
         select(Tab.Home)
         pip = null
         pendingSearch = null
+        pendingRepository = null
         heroScrolled = false
         profilePage = null
         pinRequest = null

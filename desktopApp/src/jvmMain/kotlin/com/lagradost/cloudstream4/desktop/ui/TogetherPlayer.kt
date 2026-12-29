@@ -96,6 +96,12 @@ internal fun rememberPlayerTogether(
         }
     }
     val steering = together.steering
+    LaunchedEffect(together.isFollowing, route.media) {
+        Together.ownSource = if (together.isFollowing) Together.sourceOf(route.media) else null
+        // Found, so the others need not think about it anymore
+        if (together.isFollowing) session?.room?.let { if (it.asksSource) it.asksSource = false }
+    }
+    DisposableEffect(Unit) { onDispose { Together.ownSource = null } }
     LaunchedEffect(steering, own) { steering?.title = own }
     LaunchedEffect(steering) {
         steering ?: return@LaunchedEffect

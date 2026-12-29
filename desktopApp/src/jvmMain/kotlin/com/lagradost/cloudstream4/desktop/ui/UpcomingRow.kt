@@ -16,6 +16,9 @@ import com.lagradost.cloudstream4.desktop.data.Upcoming
 import com.lagradost.cloudstream4.desktop.data.UpcomingEpisode
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.notify.AppNotification
+import com.lagradost.cloudstream4.desktop.together.Evenings
+import com.lagradost.cloudstream4.desktop.together.Together
+import com.lagradost.cloudstream4.desktop.together.TogetherDialog
 import java.awt.Desktop
 import java.time.Instant
 
@@ -48,6 +51,10 @@ fun UpcomingRow(episodes: List<UpcomingEpisode>) {
 /** Brings the app forward and opens the show a clicked notification is about, Home for several */
 fun openNotification(notification: AppNotification, navigator: Navigator, window: ComposeWindow?) {
     bringToFront(window)
+    if (notification.id == Evenings.NOTIFICATION) {
+        Together.dialog = TogetherDialog.Main
+        return
+    }
     val media = notification.url?.let { url ->
         AppData.history.value.firstOrNull { it.media.url == url }?.media ?: AppData.bookmarks.value.firstOrNull { it.url == url }
     }

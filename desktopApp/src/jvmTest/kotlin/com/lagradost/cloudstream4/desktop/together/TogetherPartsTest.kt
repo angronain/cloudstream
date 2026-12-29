@@ -1,14 +1,21 @@
 package com.lagradost.cloudstream4.desktop.together
 
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
+import com.lagradost.cloudstream4.desktop.downloads.DownloadItem
+import com.lagradost.cloudstream4.desktop.downloads.DownloadStatus
 import com.lagradost.cloudstream4.desktop.ui.displaysOf
 import com.lagradost.cloudstream4.desktop.ui.noticeSize
 import com.lagradost.cloudstream4.desktop.ui.placeOf
 import com.lagradost.cloudstream4.desktop.ui.placeOn
+import com.lagradost.cloudstream4.together.Evening
+import com.lagradost.cloudstream4.together.PlannedEvening
 import com.lagradost.cloudstream4.together.RoomTitle
 import com.lagradost.cloudstream4.together.ShiftFinder
 import androidx.compose.ui.unit.dp
 import java.awt.Rectangle
+import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.Test
@@ -83,5 +90,32 @@ class TogetherPartsTest {
         val title = roomTitleOf(MediaEntry(name = "A Film", url = "https://site.example/secret", apiName = "Site"), null)
         assertEquals("A Film", title.name)
         assertTrue("example" !in title.toString() && "Site" !in title.toString())
+    }
+
+    @Test
+    fun `the room's title is found among the downloads, with the other episodes that are there`() {
+        val file = File.createTempFile("episode", ".mp4").apply { deleteOnExit() }
+        val show = MediaEntry(name = "A Show", url = "https://site.example/show", apiName = "Site")
+        fun item(episode: Int, status: DownloadStatus = DownloadStatus.Completed, media: MediaEntry = show, path: String = file.path) =
+            DownloadItem("$episode", media, "Episode $episode", 1, episode, path, status)
+        val items = listOf(item(3), item(1), item(2, DownloadStatus.Downloading), item(4, path = "/gone"), item(9, media = show.copy(name = "Another Show", url = "https://site.example/other")))
+        fun wanted(episode: Int) = RoomTitle("A Show", null, movie = false, season = 1, episode = episode)
+        val found = assertNotNull(Together.downloaded(wanted(3), items))
+        assertEquals(listOf(1, 3, 4), found.playlist.map { it.episode })
+        assertEquals(1, found.index)
+        for (episode in listOf(2, 4, 9)) assertNull(Together.downloaded(wanted(episode), items))
+    }
+
+    @Test
+    fun `today's evening is on Home until it is long under way`() {
+        val at = LocalDate.now().atTime(20, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val evening = PlannedEvening.plan(Evening(at), null, "")
+        val hour = 60 * 60_000L
+        assertEquals(evening, Evenings.today(listOf(evening), at - 8 * hour))
+        assertEquals(evening, Evenings.today(listOf(evening), at + 3 * hour))
+        assertNull(Evenings.today(listOf(evening), at + 5 * hour))
+        assertNull(Evenings.today(listOf(evening), at - 24 * hour))
+        val words = Evenings.message(evening).substringBefore("\n")
+        assertTrue("(" in words && "20" in words || "8:30" in words, words)
     }
 }
