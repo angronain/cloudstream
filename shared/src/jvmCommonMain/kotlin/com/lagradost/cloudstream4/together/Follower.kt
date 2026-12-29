@@ -11,6 +11,8 @@ interface SteeredPlayer {
     fun look(): PlayerLook
     /** A TV cannot play a little faster */
     val canChangeSpeed: Boolean
+    /** Someone can pause it without this app hearing of it, with the remote of a TV that only shows the video */
+    val hasOtherRemote: Boolean get() = !canChangeSpeed
     fun pause()
     fun resume()
     fun seekTo(ms: Long)
