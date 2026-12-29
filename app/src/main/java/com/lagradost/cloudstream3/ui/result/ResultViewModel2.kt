@@ -74,6 +74,7 @@ import com.lagradost.cloudstream3.syncproviders.AccountManager
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.secondsToReadable
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
 import com.lagradost.cloudstream3.syncproviders.providers.Kitsu
+import com.lagradost.cloudstream3.together.movieTitleOf
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.player.GeneratorPlayer
@@ -145,6 +146,7 @@ import com.lagradost.cloudstream3.utils.downloader.DownloadUtils.downloadSubtitl
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.txt
+import com.lagradost.cloudstream4.together.RoomTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -463,6 +465,9 @@ data class ExtractedTrailerData(
 
 class ResultViewModel2 : ViewModel() {
     private var currentResponse: LoadResponse? = null
+
+    /** What a room can begin with from here, null for a show, where an episode has to be played first */
+    val movieForRoom: RoomTitle? get() = currentResponse?.let(::movieTitleOf)
     var EPISODE_RANGE_SIZE: Int = 20
     fun clear() {
         currentResponse = null

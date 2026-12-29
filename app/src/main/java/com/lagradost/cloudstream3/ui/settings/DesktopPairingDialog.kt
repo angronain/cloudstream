@@ -253,7 +253,7 @@ internal fun Keys(extra: List<Char>, enabled: Boolean, onDelete: () -> Unit, onK
 }
 
 @Composable
-private fun PadKey(text: String, description: String, modifier: Modifier, onClick: () -> Unit) = Box(
+internal fun PadKey(text: String, description: String, modifier: Modifier, onClick: () -> Unit) = Box(
     modifier.height(48.dp).focusOutline().rounded().clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
     contentAlignment = Alignment.Center,
 ) {

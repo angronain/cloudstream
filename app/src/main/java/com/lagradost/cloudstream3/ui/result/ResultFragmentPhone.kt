@@ -57,6 +57,7 @@ import com.lagradost.cloudstream3.mvvm.observeNullable
 import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.cloudstream3.services.SubscriptionWorkManager
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.APP_STRING_SHARE
+import com.lagradost.cloudstream3.together.TogetherHost
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_DOWNLOAD
@@ -811,6 +812,7 @@ open class ResultFragmentPhone : BaseFragment<FragmentResultSwipeBinding>(
 
         resultBinding?.apply {
             resultPlayOnComputer.setOnClickListener { viewModel.playOnComputer() }
+            resultTogether.setOnClickListener { TogetherHost.showFor(viewModel.movieForRoom) }
             fun showPlayOnComputer() {
                 val hasEpisodes = (viewModel.episodes.value as? Resource.Success)?.value?.isNotEmpty() == true
                 resultPlayOnComputer.isVisible = (hasEpisodes || viewModel.movie.value is Resource.Success) && ComputerRemote.computers().isNotEmpty()

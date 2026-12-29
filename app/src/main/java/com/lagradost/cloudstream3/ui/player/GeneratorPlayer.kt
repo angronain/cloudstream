@@ -77,6 +77,12 @@ import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.cloudstream3.subtitles.AbstractSubtitleEntities
 import com.lagradost.cloudstream3.subtitles.AbstractSubtitleEntities.SubtitleSearch
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.subtitleProviders
+import com.lagradost.cloudstream3.together.OpenPlayer
+import com.lagradost.cloudstream3.together.PlayerScreen
+import com.lagradost.cloudstream3.together.PlayerTie
+import com.lagradost.cloudstream3.together.Together
+import com.lagradost.cloudstream3.together.TogetherHost
+import com.lagradost.cloudstream3.together.roomTitlesOf
 import com.lagradost.cloudstream3.ui.download.DownloadButtonSetup
 import com.lagradost.cloudstream3.ui.player.CS3IPlayer.Companion.preferredAudioTrackLanguage
 import com.lagradost.cloudstream3.ui.player.CustomDecoder.Companion.updateForcedEncoding
@@ -136,10 +142,17 @@ import com.lagradost.cloudstream3.utils.txt
 import com.lagradost.cloudstream3.utils.videoskip.VideoSkipStamp
 import com.lagradost.cloudstream4.AppSettings
 import com.lagradost.safefile.SafeFile
+import com.lagradost.cloudstream4.together.RoomTitle
+import com.lagradost.cloudstream4.together.ShiftFinder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import java.io.Serializable
 import java.util.Calendar
@@ -465,7 +478,7 @@ class GeneratorPlayer : FullScreenPlayer() {
         if (player is ExoPlayer) {
             val ctx = context ?: return
             getMediaNotification(ctx).apply {
-                setPlayer(player)
+                setPlayer((this@GeneratorPlayer.player as? CS3IPlayer)?.askingPlayer ?: player)
                 mMediaSession?.platformToken?.let {
                     setMediaSessionToken(it)
                 }
@@ -548,7 +561,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 url,
                 uri,
                 startPosition = if (sameEpisode) null else {
-                    if (isNextEpisode) 0L else getPos()
+                    roomTie?.startMs() ?: if (isNextEpisode) 0L else getPos()
                 },
                 subtitles,
                 (if (sameEpisode) currentSelectedSubtitles else null) ?: getAutoSelectSubtitle(
@@ -1031,8 +1044,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             currentSelectedSubtitles = player.getCurrentPreferredSubtitle()
             //println("CURRENT SELECTED :$currentSelectedSubtitles of $currentSubs")
             context?.let { ctx ->
-                val isPlaying = player.getIsPlaying()
-                player.handleEvent(CSPlayerEvent.Pause, PlayerEventSource.UI)
+                val isPlaying = pauseForMenu()
                 val currentSubtitles = sortSubs(viewModel.state.subtitles)
 
                 val sourceDialog = Dialog(ctx, R.style.DialogFullscreenPlayer)
@@ -1068,9 +1080,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 }
 
                 fun dismiss() {
-                    if (isPlaying) {
-                        player.handleEvent(CSPlayerEvent.Play)
-                    }
+                    resumeAfterMenu(isPlaying)
                     activity?.hideSystemUI()
                 }
 
@@ -1391,7 +1401,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                         }
                         updateForcedEncoding(ctx)
                         dismiss()
-                        player.seekTime(-1) // to update subtitles, a dirty trick
+                        player.seekTime(-1, PlayerEventSource.Player) // to update subtitles, a dirty trick
                     }
                 }
 
@@ -1429,8 +1439,7 @@ class GeneratorPlayer : FullScreenPlayer() {
             context?.let { ctx ->
                 val tracks = player.getVideoTracks()
 
-                val isPlaying = player.getIsPlaying()
-                player.handleEvent(CSPlayerEvent.Pause)
+                val isPlaying = pauseForMenu()
 
                 val currentVideoTracks = tracks.allVideoTracks.sortedBy {
                     it.height?.times(-1)
@@ -1454,9 +1463,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 binding.audioTracksHolder.isVisible = currentAudioTracks.size > 1
 
                 fun dismiss() {
-                    if (isPlaying) {
-                        player.handleEvent(CSPlayerEvent.Play)
-                    }
+                    resumeAfterMenu(isPlaying)
                     activity?.hideSystemUI()
                 }
 
@@ -1869,7 +1876,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 if (setSubtitles(current, false)) {
                     player.saveData()
                     player.reloadPlayer(ctx)
-                    player.handleEvent(CSPlayerEvent.Play)
+                    player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.Player)
                     return true
                 }
             } else if (!langCode.isNullOrEmpty()) {
@@ -1879,7 +1886,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                     if (setSubtitles(sub, false)) {
                         player.saveData()
                         player.reloadPlayer(ctx)
-                        player.handleEvent(CSPlayerEvent.Play)
+                        player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.Player)
                         return true
                     }
                 }
@@ -1901,7 +1908,7 @@ class GeneratorPlayer : FullScreenPlayer() {
         }
         player.saveData()
         player.reloadPlayer(ctx)
-        player.handleEvent(CSPlayerEvent.Play)
+        player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.Player)
     }
 
     private fun autoSelectSubtitles() {
@@ -2174,6 +2181,8 @@ class GeneratorPlayer : FullScreenPlayer() {
         cancelAutoSkipCountdown()
         if (!isAutoSkipEnabled(timestamp)) return false
         if (timestamp == declinedTimestamp) return false
+        // One person's setting is no reason to take the others along
+        if (playerHostView?.isInCompany == true) return false
         if (currentPlayerStatus == CSPlayerLoading.IsPaused) return false
         declinedTimestamp = null
 
@@ -2415,10 +2424,84 @@ class GeneratorPlayer : FullScreenPlayer() {
         val episode = currentMeta as? ResultEpisode ?: return
         val wasPlaying = player.getIsPlaying()
         val request = ComputerRemote.request(page.url, episode, page.posterUrl, page.year, player.getPosition(), player.getDuration())
-        PlayOnComputer.send(act, request, starts = { player.handleEvent(CSPlayerEvent.Pause) }) { opens ->
+        PlayOnComputer.send(act, request, starts = { player.handleEvent(CSPlayerEvent.Pause, PlayerEventSource.Player) }) { opens ->
             // Left meanwhile
             if (!isAdded) return@send
-            if (opens) exitPlayer() else if (wasPlaying) player.handleEvent(CSPlayerEvent.Play)
+            if (opens) exitPlayer() else if (wasPlaying) player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.Player)
+        }
+    }
+
+    private var roomTie: PlayerTie? = null
+
+    /** What is open here for the people in a room, see [PlayerTie] */
+    private val roomScreen = object : PlayerScreen {
+        private var state: GeneratorState? = null
+        private var titles = emptyList<RoomTitle>()
+
+        override val playlist: List<RoomTitle>
+            get() {
+                val now = viewModel.state.generatorState
+                if (now !== state) {
+                    state = now
+                    titles = now?.let { roomTitlesOf(it.allMeta ?: listOf(it.meta), it.response) }.orEmpty()
+                }
+                return titles
+            }
+        override val index: Int get() = viewModel.state.generatorState?.let { if (it.allMeta == null) 0 else it.index } ?: 0
+        override val resumeMs: Long get() = if (isNextEpisode) 0L else getPos()
+
+        override fun open(index: Int) {
+            isNextEpisode = false
+            releasePlayer()
+            viewModel.loadThisEpisode(index)
+        }
+
+        override fun openNext() = nextEpisode()
+    }
+
+    /** While this screen is there and the app is in a room, whenever that begins or ends */
+    private fun followRoom(binding: FragmentPlayerBinding) {
+        TogetherHost.addNotices(binding.playerBackground)
+        viewLifecycleOwner.lifecycleScope.launch {
+            // Its dialog brought the bars of the system back
+            Together.dialog.drop(1).collect { if (it == null) activity?.hideSystemUI() }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            Together.session.collectLatest { session ->
+                val player = player as? CS3IPlayer
+                if (session == null || player == null) return@collectLatest
+                val tie = PlayerTie(session.room, player.engine, roomScreen, { Together.view.value?.title })
+                roomTie = tie
+                player.company = tie
+                Together.player.value = OpenPlayer(tie)
+                try {
+                    coroutineScope {
+                        launch { compareSubtitles(tie, player) }
+                        while (true) {
+                            delay(100.milliseconds)
+                            tie.tick()
+                        }
+                    }
+                } finally {
+                    tie.release()
+                    if (player.company === tie) player.company = null
+                    if (roomTie === tie) roomTie = null
+                    if (Together.player.value?.tie === tie) Together.player.value = null
+                }
+            }
+        }
+    }
+
+    /** Finds out from the subtitles if this version of the film has another beginning than the host's */
+    private suspend fun compareSubtitles(tie: PlayerTie, player: CS3IPlayer) {
+        while (true) {
+            delay(3000.milliseconds)
+            val starts = player.getSubtitleCues().map { it.startTimeMs - subtitleDelay }
+            val marks = tie.marks(starts)
+            // Thousands of lines against each other
+            val shift = marks?.let { (own, theirs) -> withContext(Dispatchers.Default) { ShiftFinder.find(own, theirs) } }
+            Together.suggestedShiftMs.value = shift
+            if (shift != null) delay(20_000.milliseconds)
         }
     }
 
@@ -2453,6 +2536,8 @@ class GeneratorPlayer : FullScreenPlayer() {
             return
         }
         viewModel.attachGenerator(generator, index)
+        // Before anything loads, which has to wait for the others then
+        followRoom(binding)
 
         context?.let { ctx ->
             val settingsManager = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -2514,6 +2599,14 @@ class GeneratorPlayer : FullScreenPlayer() {
             // Only what has a page can be opened there, not a download or a file
             isVisible = generator is RepoLinkGenerator && generator.page != null && ComputerRemote.computers().isNotEmpty()
             setOnClickListener { goOnOnComputer() }
+        }
+
+        playerBinding?.playerTogetherBtt?.apply {
+            isVisible = true
+            setOnClickListener {
+                onPlayerInteraction()
+                TogetherHost.show()
+            }
         }
 
         playerBinding?.downloadHeader?.setOnClickListener {

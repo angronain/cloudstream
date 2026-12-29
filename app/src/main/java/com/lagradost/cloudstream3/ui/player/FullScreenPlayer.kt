@@ -41,6 +41,7 @@ import androidx.recyclerview.widget.SimpleItemAnimator
 import com.google.android.material.button.MaterialButton
 import com.lagradost.cloudstream3.CommonActivity.keyEventListener
 import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.CommonActivity.showToast
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.databinding.FragmentPlayerBinding
 import com.lagradost.cloudstream3.databinding.PlayerCustomLayoutBinding
@@ -511,14 +512,26 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
         player.seekTime(85000) // skip 85s
     }
 
+    /**
+     * Pauses for a menu over the video. In a room with others it goes on, or they would all have to wait for it. Give the
+     * answer to [resumeAfterMenu].
+     */
+    protected fun pauseForMenu(): Boolean {
+        if (playerHostView?.isInCompany == true) return false
+        val wasPlaying = player.getIsPlaying()
+        player.handleEvent(CSPlayerEvent.Pause, PlayerEventSource.UI)
+        return wasPlaying
+    }
+
+    protected fun resumeAfterMenu(wasPlaying: Boolean) {
+        if (wasPlaying && playerHostView?.isInCompany != true) player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.UI)
+    }
+
     private fun showSubtitleOffsetDialog() {
         onPlayerInteraction()
         val ctx = context ?: return
         // Pause player because the subtitles cannot be continuously updated to follow playback.
-        player.handleEvent(
-            CSPlayerEvent.Pause,
-            PlayerEventSource.UI
-        )
+        pauseForMenu()
 
         val binding = SubtitleOffsetBinding.inflate(LayoutInflater.from(ctx), null, false)
 
@@ -623,13 +636,13 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
                 selectSubtitlesDialog = null
                 subtitleDelay = currentOffset
                 dialog.dismissSafe(activity)
-                player.seekTime(1L)
+                player.seekTime(1L, PlayerEventSource.Player)
             }
             resetBtt.setOnClickListener {
                 selectSubtitlesDialog = null
                 subtitleDelay = 0
                 dialog.dismissSafe(activity)
-                player.seekTime(1L)
+                player.seekTime(1L, PlayerEventSource.Player)
             }
             cancelBtt.setOnClickListener {
                 selectSubtitlesDialog = null
@@ -651,8 +664,11 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
     private fun showSpeedDialog() {
         onPlayerInteraction()
         val act = activity ?: return
-        val isPlaying = player.getIsPlaying()
-        player.handleEvent(CSPlayerEvent.Pause, PlayerEventSource.UI)
+        if (playerHostView?.isInCompany == true) {
+            showToast(R.string.together_same_speed)
+            return
+        }
+        val isPlaying = pauseForMenu()
 
         val binding: SpeedDialogBinding = SpeedDialogBinding.inflate(
             LayoutInflater.from(act)
@@ -691,9 +707,7 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
 
         val dismiss = DialogInterface.OnDismissListener {
             activity?.hideSystemUI()
-            if (isPlaying) {
-                player.handleEvent(CSPlayerEvent.Play, PlayerEventSource.UI)
-            }
+            resumeAfterMenu(isPlaying)
             selectSpeedDialog = null
         }
 
@@ -1062,6 +1076,7 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
             playerSourcesBtt.isGone = isGone
             shadowOverlay.isGone = isGone
             playerSkipEpisode.isClickable = !isGone
+            playerTogetherBtt.isClickable = !isGone
         }
     }
 
@@ -1658,13 +1673,12 @@ open class FullScreenPlayer : AbstractPlayerFragment<FragmentPlayerBinding>(
     private fun toggleEpisodesOverlay(show: Boolean) {
         if (show) onPlayerInteraction()
         if (show && !isShowingEpisodeOverlay) {
-            previousPlayStatus = player.getIsPlaying()
-            player.handleEvent(CSPlayerEvent.Pause)
+            previousPlayStatus = pauseForMenu()
             showEpisodesOverlay()
             isShowingEpisodeOverlay = true
             animateEpisodesOverlay(true)
         } else if (isShowingEpisodeOverlay) {
-            if (previousPlayStatus) player.handleEvent(CSPlayerEvent.Play)
+            resumeAfterMenu(previousPlayStatus)
             isShowingEpisodeOverlay = false
             animateEpisodesOverlay(false)
         }

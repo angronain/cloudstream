@@ -965,9 +965,19 @@
                                 android:id="@+id/player_skip_episode"
                                 style="@style/VideoButton"
                                 android:nextFocusLeft="@id/player_skip_op"
-                                android:nextFocusRight="@id/player_lock"
+                                android:nextFocusRight="@+id/player_together_btt"
                                 android:text="@string/next_episode"
                                 app:icon="@drawable/ic_baseline_skip_next_24" />
+
+                            <!-- At the end, so on a narrow phone it moves none of the others off the screen -->
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/player_together_btt"
+                                style="@style/VideoButton"
+                                android:nextFocusLeft="@id/player_skip_episode"
+                                android:nextFocusRight="@id/player_lock"
+                                android:text="@string/together"
+                                android:visibility="gone"
+                                app:icon="@drawable/ic_baseline_people_24" />
 
                         </LinearLayout>
                     </LinearLayout>

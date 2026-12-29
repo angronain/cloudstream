@@ -104,6 +104,8 @@ import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.APP_STR
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.APP_STRING_SHARE
 import com.lagradost.cloudstream3.syncproviders.AccountManager.Companion.localListApi
 import com.lagradost.cloudstream3.syncproviders.SyncAPI
+import com.lagradost.cloudstream3.together.Together
+import com.lagradost.cloudstream3.together.TogetherHost
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.SyncWatchType
 import com.lagradost.cloudstream3.ui.WatchType
@@ -187,6 +189,7 @@ import com.lagradost.cloudstream3.utils.txt
 import com.lagradost.cloudstream4.compose.CloudStreamThemeAppSettings
 import com.lagradost.cloudstream4.theme.CloudStreamTheme
 import com.lagradost.safefile.SafeFile
+import com.lagradost.cloudstream4.together.Invite
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
@@ -298,7 +301,11 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                 fun safeURI(uri: String) = safe { URI(uri) }
 
                 if (str != null && this != null) {
-                    if (str.startsWith("https://cs.repo")) {
+                    if (str.startsWith("${Invite.SCHEME}:")) {
+                        // Only asks, and is in no log, as it is enough to get into the room
+                        Together.openLink(str)
+                        return true
+                    } else if (str.startsWith("https://cs.repo")) {
                         val realUrl = "https://" + str.substringAfter("?")
                         println("Repository url: $realUrl")
                         loadRepository(realUrl)
@@ -526,6 +533,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
             R.id.navigation_settings_ui,
             R.id.navigation_settings_account,
             R.id.navigation_settings_desktop_sync,
+            R.id.navigation_settings_together,
             R.id.navigation_computer_remote,
             R.id.navigation_settings_providers,
             R.id.navigation_settings_general,
@@ -604,6 +612,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
                     R.id.navigation_settings_ui,
                     R.id.navigation_settings_account,
                     R.id.navigation_settings_desktop_sync,
+                    R.id.navigation_settings_together,
                     R.id.navigation_settings_providers,
                     R.id.navigation_settings_general,
                     R.id.navigation_settings_extensions,
@@ -656,6 +665,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         super.onResume()
         afterPluginsLoadedEvent += ::onAllPluginsLoaded
         DesktopSync.onResume()
+        Together.hurry()
         setActivityInstance(this)
         try {
             if (isCastApiAvailable()) {
@@ -1230,6 +1240,7 @@ class MainActivity : AppCompatActivity(), ColorPickerDialogListener, BiometricCa
         setNavigationBarColorCompat(R.attr.primaryGrayBackground)
         updateLocale()
         super.onCreate(savedInstanceState)
+        TogetherHost.attach(this)
         try {
             if (isCastApiAvailable()) {
                 CastContext.getSharedInstance(this) { it.run() }

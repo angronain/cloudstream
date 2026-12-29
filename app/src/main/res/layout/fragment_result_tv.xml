@@ -577,6 +577,32 @@ https://developer.android.com/design/ui/tv/samples/jet-fit
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/result_together"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:orientation="vertical">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/result_together_Button"
+                        style="@style/ResultSmallButtonTV"
+                        android:contentDescription="@string/together"
+                        android:focusable="true"
+                        android:nextFocusUp="@id/result_together_Button"
+                        android:nextFocusDown="@id/result_description"
+                        android:tag="@string/tv_no_focus_tag"
+                        app:icon="@drawable/ic_baseline_people_24"
+                        app:iconPadding="0dp" />
+
+                    <TextView
+                        android:id="@+id/result_together_text"
+                        style="@style/ResultMarqueeButtonText"
+                        android:importantForAccessibility="no"
+                        android:text="@string/together" />
+
+                </LinearLayout>
+
+                <LinearLayout
                     android:id="@+id/result_search"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

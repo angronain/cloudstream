@@ -30,6 +30,7 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.mvvm.observeNullable
 import com.lagradost.cloudstream3.services.SubscriptionWorkManager
+import com.lagradost.cloudstream3.together.TogetherHost
 import com.lagradost.cloudstream3.ui.BaseFragment
 import com.lagradost.cloudstream3.ui.WatchType
 import com.lagradost.cloudstream3.ui.download.DownloadButtonSetup
@@ -299,6 +300,7 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                         resultThumbUpButton,
                         resultThumbLoveButton,
                         resultSubscribeButton,
+                        resultTogetherButton,
                         resultSearchButton
                     )
                     for (requestView in views) {
@@ -337,6 +339,7 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                 resultThumbUpButton to resultThumbUpText,
                 resultThumbLoveButton to resultThumbLoveText,
                 resultSubscribeButton to resultSubscribeText,
+                resultTogetherButton to resultTogetherText,
                 resultSearchButton to resultSearchText,
                 resultEpisodesShowButton to resultEpisodesShowText
             ).forEach { (button, text) ->
@@ -959,6 +962,7 @@ class ResultFragmentTv : BaseFragment<FragmentResultTvBinding>(
                             resultMetaContentRating.width = 0
                         }
 
+                        resultTogetherButton.setOnClickListener { TogetherHost.showFor(viewModel.movieForRoom) }
                         resultSearchButton.setOnClickListener {
                             QuickSearchFragment.pushSearch(activity, d.title)
                         }
