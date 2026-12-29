@@ -123,7 +123,12 @@ internal fun rememberPlayerTogether(
         if (steering == null || view == null) return@LaunchedEffect
         val current = room.state?.title
         val isNext = together.hasOpened && current?.isSameTitle(own) == true
-        if (current?.isSameEpisode(own) != true && (room.isHost || current == null || isNext)) room.move(MoveKind.Open, resumeMs(), own)
+        if (current?.isSameEpisode(own) != true && (room.isHost || current == null || isNext)) {
+            val at = resumeMs()
+            room.move(MoveKind.Open, at, own)
+            // A room that is opened from a video that stands does not start it
+            if (!together.hasOpened && open() && !held() && !engine.isPlaying && !engine.isBuffering && !engine.hasFinished) room.move(MoveKind.Pause, at)
+        }
         together.hasOpened = true
     }
 

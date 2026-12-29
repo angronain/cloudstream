@@ -13,6 +13,7 @@ import com.lagradost.cloudstream3.sortUrls
 import com.lagradost.cloudstream3.utils.DrmExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.AppDns
 import com.lagradost.cloudstream4.desktop.data.AppLog
@@ -100,7 +101,8 @@ private fun ExtractorLink.isPlayable(): Boolean =
 
 fun ExtractorLink.label(): String {
     val quality = when {
-        quality <= 0 -> null
+        // What extensions and downloads give when they do not know is a number as well
+        quality <= 0 || quality == Qualities.Unknown.value -> null
         quality >= 2160 -> "4K"
         else -> "${quality}p"
     }

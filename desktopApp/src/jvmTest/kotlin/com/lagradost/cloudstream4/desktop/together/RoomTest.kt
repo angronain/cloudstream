@@ -54,6 +54,20 @@ class RoomTest {
     }
 
     @Test
+    fun `a room for a video that stands does not start it`() {
+        val world = World(1)
+        val host = world.app("Alex", offsetMs = 0, code = secrets)
+        // As the player does it, one right after the other
+        host.room.move(MoveKind.Open, 90_000, film)
+        host.room.move(MoveKind.Pause, 90_000)
+        world.run(3_000) {
+            assertEquals(false, host.room.state?.isPlaying)
+            assertTrue(host.room.goal()?.isRunning != true)
+        }
+        assertEquals(90_000, host.room.goal()?.positionMs)
+    }
+
+    @Test
     fun `everybody plays the same moment`() {
         val party = party()
         assertTrue(party.arePlaying())
