@@ -37,6 +37,8 @@ class RoomHost(private val now: () -> Long, /** Nobody is waited for after this 
         private set
 
     val size: Int get() = people.size
+    /** What people say of where the title is, as far as it is about this one */
+    val words: Map<Int, SourceWord> get() = people.values.mapNotNull { person -> person.status?.word?.takeIf { it.opened == opened }?.let { person.id to it } }.toMap()
     val position: Long get() = timeline.positionAt(now())
 
     private fun tell(kind: NewsKind, person: Person, positionMs: Long = 0) {
@@ -213,12 +215,15 @@ class RoomHost(private val now: () -> Long, /** Nobody is waited for after this 
 
     fun stateFor(id: Int): RoomState {
         val person = people[id]
+        val words = words
         return RoomState(
             now(), person?.status?.sentAt ?: 0, person?.heardAt ?: 0, id, person?.acknowledged ?: 0, title, opened, isPlaying, timeline, jump,
             people.values.map {
                 PersonState(it.id, it.name, it.status?.doing ?: Doing.Away, it.status?.lengthMs ?: 0, isPlaying && isWaitedFor(it), isSilent(it), it.status?.reaction)
             },
             news.toList(), allFinished, if (isClosed) RoomEnd.Closed else null,
+            asking = words.filterValues { it.asks }.keys.toList(),
+            sources = if (words[id]?.asks == true) words.mapNotNull { (other, word) -> word.source?.takeIf { other != id }?.let { ToldSource(other, it) } } else emptyList(),
         )
     }
 

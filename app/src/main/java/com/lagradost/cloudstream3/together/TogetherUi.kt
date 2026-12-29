@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.sp
 import com.lagradost.cloudstream3.CommonActivity.activity
 import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.mvvm.logError
+import com.lagradost.cloudstream3.ui.download.DOWNLOAD_ACTION_PLAY_FILE
+import com.lagradost.cloudstream3.ui.download.DownloadButtonSetup
+import com.lagradost.cloudstream3.ui.download.DownloadClickEvent
 import com.lagradost.cloudstream3.ui.quicksearch.QuickSearchFragment
 import com.lagradost.cloudstream3.ui.settings.Choice
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
@@ -63,6 +66,7 @@ import com.lagradost.cloudstream3.ui.settings.Globals.TV
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
 import com.lagradost.cloudstream3.ui.settings.PadKey
 import com.lagradost.cloudstream3.ui.settings.Typed
+import com.lagradost.cloudstream3.utils.AppContextUtils.getShortSeasonText
 import com.lagradost.cloudstream3.utils.AppContextUtils.loadSearchResult
 import com.lagradost.cloudstream3.utils.UIHelper.clipboardHelper
 import com.lagradost.cloudstream3.utils.txt
@@ -70,6 +74,7 @@ import com.lagradost.cloudstream4.compose.ActionDialog
 import com.lagradost.cloudstream4.compose.BlackButton
 import com.lagradost.cloudstream4.compose.WhiteButton
 import com.lagradost.cloudstream4.together.Doing
+import com.lagradost.cloudstream4.together.EveningBook
 import com.lagradost.cloudstream4.together.Invite
 import com.lagradost.cloudstream4.together.LinkTrouble
 import com.lagradost.cloudstream4.together.PersonState
@@ -98,36 +103,58 @@ internal fun TogetherDialogs(close: () -> Unit) {
         return
     }
     val focus = remember { FocusRequester() }
+    val evenings by Evenings.book.evenings.collectAsState()
+    val choice = remember(open) { (open as? TogetherDialog.Plan)?.let { EveningChoice(it.title) } }
+    val planned = (open as? TogetherDialog.Planned)?.let { evenings.firstOrNull { evening -> evening.invite.code == it.code } }
+    // One for later is only kept until then
+    val isLater = (open as? TogetherDialog.Invited)?.invite?.evening?.let { remember(open) { System.currentTimeMillis() < it.at - EveningBook.REMIND_BEFORE_MS } } == true
+    var isFull by remember(open) { mutableStateOf(false) }
+    fun join(invite: Invite) {
+        // Kept as well, for someone who has to come back
+        if (invite.evening != null) Evenings.accept(invite)
+        Together.join(invite)
+        Together.dialog.value = TogetherDialog.Main
+    }
     AlertDialog(
         containerColor = MaterialTheme.colorScheme.background,
         onDismissRequest = close,
-        title = { Text(stringResource(R.string.together)) },
+        title = { Text(stringResource(if (choice != null) R.string.together_plan else R.string.together)) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val room = view
                 when {
-                    open is TogetherDialog.Invited -> Invited(open.invite)
+                    open is TogetherDialog.Invited -> {
+                        Invited(open.invite)
+                        if (isFull) Hint(stringResource(R.string.together_plan_full_format, EveningBook.MAX), isError = true)
+                        if (isLater) Choice(stringResource(R.string.together_plan_join_now)) { join(open.invite) }
+                    }
+                    choice != null -> PlanEvening(choice)
+                    planned != null -> PlannedEveningPart(planned)
                     room != null && session != null -> RoomPanel(room, close)
                     else -> StartOrJoin()
                 }
             }
         },
         confirmButton = {
-            if (open is TogetherDialog.Invited) WhiteButton(stringResource(R.string.together_join)) {
-                Together.join(open.invite)
-                Together.dialog.value = TogetherDialog.Main
+            if (open is TogetherDialog.Invited) WhiteButton(stringResource(if (isLater) R.string.together_plan_remind else R.string.together_join)) {
+                if (!isLater) return@WhiteButton join(open.invite)
+                isFull = !Evenings.accept(open.invite)
+                if (!isFull) Together.dialog.value = TogetherDialog.Planned(open.invite.code)
+            }
+            if (choice != null) WhiteButton(stringResource(R.string.together_plan_do)) {
+                choice.plan()?.let { Together.dialog.value = TogetherDialog.Planned(it.invite.code) }
             }
         },
         dismissButton = {
-            BlackButton(stringResource(if (open is TogetherDialog.Invited) R.string.cancel else R.string.ok), Modifier.focusRequester(focus), onClick = close)
+            BlackButton(stringResource(if (open is TogetherDialog.Invited || choice != null) R.string.cancel else R.string.ok), Modifier.focusRequester(focus), onClick = close)
             // A remote starts here, where a press changes nothing for the others
-            if (open is TogetherDialog.Invited || view != null) LaunchedEffect(open) { runCatching { focus.requestFocus() } }
+            if (open is TogetherDialog.Invited || open == TogetherDialog.Main && view != null) LaunchedEffect(open) { runCatching { focus.requestFocus() } }
         },
     )
 }
 
 @Composable
-private fun Hint(text: String, isError: Boolean = false) = Text(
+internal fun Hint(text: String, isError: Boolean = false) = Text(
     text, if (isError) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
     style = MaterialTheme.typography.bodySmall, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
 )
@@ -163,12 +190,15 @@ private fun ColumnScope.StartOrJoin() {
         CircularProgressIndicator(Modifier.size(24.dp).align(Alignment.CenterHorizontally))
         return
     }
+    PlannedEvenings()
     Choice(stringResource(R.string.together_open), first = true) { Together.hostSuggested() }
+    if (Evenings.book.evenings.collectAsState().value.size < EveningBook.MAX) Choice(stringResource(R.string.together_plan)) { Together.planSuggested() }
     Choice(stringResource(R.string.together_code)) { isTyping = true }
     Choice(stringResource(R.string.together_paste)) {
         val invite = context.copied()?.let { Invite.read(it, relay?.url) }
         isWrong = invite == null
-        if (invite != null) Together.join(invite)
+        // One for later first says when that is
+        if (invite?.evening != null) Together.ask(invite) else if (invite != null) Together.join(invite)
     }
     if (isWrong) Hint(stringResource(R.string.together_paste_wrong), isError = true)
     NameChoice()
@@ -187,6 +217,7 @@ private fun Context.copied(): String? = try {
 private fun Invited(invite: Invite) {
     Text(stringResource(R.string.together_invited), style = MaterialTheme.typography.bodyMedium)
     invite.relay?.let { Hint(stringResource(R.string.together_invited_relay_format, RelayAddress(it).name)) }
+    invite.evening?.let { InvitedEvening(it) }
     if (Together.session.collectAsState().value != null) Hint(stringResource(R.string.together_invited_leaves))
     NameChoice()
 }
@@ -312,7 +343,10 @@ private fun RoomPanel(view: RoomView, close: () -> Unit) {
             CircularProgressIndicator(Modifier.size(24.dp))
             Text(stringResource(R.string.together_looking))
         }
-        if (view.trouble != null) Hint(stringResource(view.trouble.message), isError = true)
+        val evening by Together.evening.collectAsState()
+        val planned = evening?.takeIf { view.trouble == null || view.trouble == LinkTrouble.NoRoom }
+        if (planned != null) Hint(stringResource(R.string.together_plan_waits_format, Evenings.fullText(context, planned.at)))
+        else if (view.trouble != null) Hint(stringResource(view.trouble.message), isError = true)
         else if (!view.hasRelay) Hint(stringResource(R.string.together_looking_home))
         Choice(stringResource(R.string.together_leave)) { Together.leave() }
         return
@@ -343,7 +377,8 @@ private fun RoomPanel(view: RoomView, close: () -> Unit) {
         style = MaterialTheme.typography.titleMedium,
     )
     if (!view.isConnected) Hint(stringResource(R.string.together_broken), isError = true)
-    if (title != null && player == null) FindPart(title, close)
+    if (title != null && player == null) FindPart(title, view, close)
+    TellPart(view)
     if (player != null && !isFollowing && view.isConnected) {
         Hint(stringResource(R.string.together_elsewhere))
         Choice(stringResource(R.string.together_offer)) {
@@ -394,7 +429,7 @@ private fun InvitePart(view: RoomView) {
     Hint(stringResource(if (view.hasRelay) R.string.together_invite_relay else R.string.together_invite_home))
 }
 
-private fun Context.share(text: String) = try {
+internal fun Context.share(text: String) = try {
     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     startActivity(Intent.createChooser(intent, getString(R.string.together_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 } catch (e: RuntimeException) {
@@ -403,18 +438,31 @@ private fun Context.share(text: String) = try {
 
 /** What the person has themselves of what the room watches. They choose, nothing opens on its own. */
 @Composable
-private fun FindPart(title: RoomTitle, close: () -> Unit) {
+private fun FindPart(title: RoomTitle, view: RoomView, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var library by remember(title) { mutableStateOf<List<FoundTitle>?>(null) }
     var others by remember(title) { mutableStateOf<List<FoundTitle>?>(null) }
     var isLooking by remember(title) { mutableStateOf(false) }
+    var downloads by remember(title) { mutableStateOf<List<FoundDownload>>(emptyList()) }
     LaunchedEffect(title) {
+        downloads = try {
+            TitleFinder.inDownloads(context, title)
+        } catch (e: RuntimeException) {
+            logError(e)
+            emptyList()
+        }
         library = try {
             TitleFinder.inLibrary(title)
         } catch (e: RuntimeException) {
             logError(e)
             emptyList()
+        }
+    }
+    downloads.forEach { found ->
+        Choice(found.name, listOfNotNull(stringResource(R.string.together_find_downloaded), context.getShortSeasonText(found.episode.episode.takeIf { title.episode != null }, found.episode.season)).joinToString(", ")) {
+            close()
+            DownloadButtonSetup.handleDownloadClick(DownloadClickEvent(DOWNLOAD_ACTION_PLAY_FILE, found.episode))
         }
     }
     (library.orEmpty() + others.orEmpty()).distinctBy { it.card.apiName to it.card.url }.forEach { found ->
@@ -444,12 +492,13 @@ private fun FindPart(title: RoomTitle, close: () -> Unit) {
             }
         }
     } else {
-        if (library.isNullOrEmpty() && others.isNullOrEmpty()) Hint(stringResource(R.string.together_find_none))
+        if (library.isNullOrEmpty() && others.isNullOrEmpty() && downloads.isEmpty()) Hint(stringResource(R.string.together_find_none))
         Choice(stringResource(R.string.together_find_search), first = true) {
             close()
             QuickSearchFragment.pushSearch(activity, title.name)
         }
     }
+    AskPart(view, title.name, hasLooked = others != null, close)
 }
 
 @Composable

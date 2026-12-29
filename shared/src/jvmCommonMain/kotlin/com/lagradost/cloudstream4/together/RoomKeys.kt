@@ -4,22 +4,28 @@ import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECPoint
+import java.security.spec.ECPrivateKeySpec
 import java.security.spec.ECPublicKeySpec
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
- * How a room keeps to itself. Its code is made for this one room and forgotten with it, all keys come from it. Everyone
+ * How a room keeps to itself. Its code is made for this one room and forgotten with it, all keys come from it. The code
+ * and the host's key of an evening that was planned are kept until a day after it, see [PlannedEvening]. Everyone
  * who joins makes a key of their own on top, so each has a channel to the host that only the two can read and write
  * (P-256, HMAC-SHA256 and AES-256-GCM, which every Android and Java has):
  *  - Without the code nobody can join, read or change anything, also not the relay that carries the messages.
@@ -80,19 +86,21 @@ class RoomSecrets(val code: String) {
 }
 
 /** One side's key, new for each room and each time someone joins one */
-class RoomKeyPair {
-    private val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
-    private val params = (pair.public as ECPublicKey).params
+@OptIn(ExperimentalEncodingApi::class)
+class RoomKeyPair private constructor(private val key: ECPrivateKey, val public: ByteArray) {
+    private constructor(pair: KeyPair) : this(pair.private as ECPrivateKey, (pair.public as ECPublicKey).w.let { fixed(it.affineX) + fixed(it.affineY) })
+    constructor() : this(generate())
 
-    val public: ByteArray = (pair.public as ECPublicKey).w.let { fixed(it.affineX) + fixed(it.affineY) }
+    private val params = key.params
 
     /** Enough of [public] that nobody can make another key with the same */
     val print: ByteArray = printOf(public)
 
-    private fun fixed(number: BigInteger): ByteArray = number.toByteArray().let { bytes ->
-        val size = minOf(SIZE / 2, bytes.size)
-        ByteArray(SIZE / 2).also { bytes.copyInto(it, SIZE / 2 - size, bytes.size - size) }
-    }
+    /** All of it, for the host of an evening that is still to come. As secret as the code. */
+    internal fun saved(): String = Base64.encode(fixed(key.s) + public)
+
+    /** What the relay knows the host of a planned evening by, so the same one can open the room again after the app was closed */
+    internal fun relayToken(): String = RoomCrypto.hex(RoomCrypto.hmac(fixed(key.s), "relay token".toByteArray()).copyOf(16))
 
     /** Null for what is no key */
     internal fun agree(other: ByteArray): ByteArray? {
@@ -104,7 +112,7 @@ class RoomKeyPair {
         if (x >= p || y >= p || (y * y - (x * x * x + params.curve.a * x + params.curve.b)).mod(p).signum() != 0) return null
         return try {
             KeyAgreement.getInstance("ECDH").run {
-                init(pair.private)
+                init(key)
                 doPhase(KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params)), true)
                 generateSecret()
             }
@@ -116,6 +124,29 @@ class RoomKeyPair {
     companion object {
         const val SIZE = 64
         const val PRINT = 16
+
+        private fun generate(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
+
+        private fun fixed(number: BigInteger): ByteArray = number.toByteArray().let { bytes ->
+            val size = minOf(SIZE / 2, bytes.size)
+            ByteArray(SIZE / 2).also { bytes.copyInto(it, SIZE / 2 - size, bytes.size - size) }
+        }
+
+        /** Null if [text] is not from [saved] */
+        internal fun restore(text: String): RoomKeyPair? = try {
+            val bytes = Base64.decode(text)
+            // Any key has the numbers of the curve, asking for them by name does not work on every Android
+            val params = (generate().public as ECPublicKey).params
+            if (bytes.size != SIZE / 2 + SIZE) null else {
+                val secret = BigInteger(1, bytes.copyOf(SIZE / 2))
+                RoomKeyPair(KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(secret, params)) as ECPrivateKey, bytes.copyOfRange(SIZE / 2, bytes.size))
+            }
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: GeneralSecurityException) {
+            null
+        }
+
         fun printOf(public: ByteArray): ByteArray = RoomCrypto.sha256("CloudStream together host".toByteArray(), public).copyOf(PRINT)
     }
 }
@@ -161,8 +192,7 @@ internal object RoomPacket {
 }
 
 /** What one person and the host tell each other. [member] is the public key of the person, which names the channel. */
-internal class RoomChannel private constructor(val member: ByteArray, private val sendKey: ByteArray, private val receiveKey: ByteArray) {
-    private var sent = 0L
+internal class RoomChannel private constructor(val member: ByteArray, private val sendKey: ByteArray, private val receiveKey: ByteArray, private var sent: Long = 0) {
     private var received = 0L
 
     private fun cipher(mode: Int, key: ByteArray, number: Long, head: ByteArray) = Cipher.getInstance("AES/GCM/NoPadding").apply {
@@ -208,9 +238,15 @@ internal class RoomChannel private constructor(val member: ByteArray, private va
             return of("from the host ") to of("to the host ")
         }
 
-        fun ofHost(secrets: RoomSecrets, own: RoomKeyPair, member: ByteArray): RoomChannel? {
+        /**
+         * [opening] counts how often a room was opened with the same key, which only happens with a planned evening. Somebody
+         * who is still there from before has the same keys then, so the numbers go on far behind the last ones: no number is
+         * used twice, and what is said is new for them. The host does not know anymore what they had sent, so whoever recorded
+         * that can repeat it once: a pause or a jump of theirs, but nobody can read or change anything with it.
+         */
+        fun ofHost(secrets: RoomSecrets, own: RoomKeyPair, member: ByteArray, opening: Int = 0): RoomChannel? {
             val (fromHost, toHost) = keys(secrets, own.agree(member) ?: return null, own.public, member)
-            return RoomChannel(member, fromHost, toHost)
+            return RoomChannel(member, fromHost, toHost, opening.toLong() shl 40)
         }
 
         fun ofGuest(secrets: RoomSecrets, own: RoomKeyPair, host: ByteArray): RoomChannel? {

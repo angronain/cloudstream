@@ -192,6 +192,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
     val suggestions = rememberSuggestions(atTop = !navigator.heroScrolled)
 
     val recapOffer = rememberRecapOffer()
+    val evening = rememberEveningToday()
     val upcoming = rememberAllowed(rememberUpcoming()) { RatedTitle.of(it.media) }.items
 
     LaunchedEffect(providersVersion) { viewModel.ensureLoaded() }
@@ -239,6 +240,7 @@ fun HomeScreen(viewModel: HomeViewModel) {
                 item { Spacer(Modifier.height(72.dp)) }
             }
 
+            evening?.let { item(key = "evening") { EveningCard(it) } }
             recapOffer?.let { year -> item(key = "recap") { RecapOffer(year) } }
 
             if (withNew.isNotEmpty()) {

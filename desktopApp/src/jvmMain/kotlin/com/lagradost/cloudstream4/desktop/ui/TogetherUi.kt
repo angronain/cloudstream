@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +63,7 @@ import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.generated.resources.Res
 import com.lagradost.cloudstream4.desktop.generated.resources.close
 import com.lagradost.cloudstream4.desktop.generated.resources.group
+import com.lagradost.cloudstream4.desktop.together.Evenings
 import com.lagradost.cloudstream4.desktop.together.RoomNotice
 import com.lagradost.cloudstream4.desktop.together.RoomView
 import com.lagradost.cloudstream4.desktop.together.Together
@@ -69,14 +71,18 @@ import com.lagradost.cloudstream4.desktop.together.TogetherDialog
 import com.lagradost.cloudstream4.desktop.together.roomTitleOf
 import com.lagradost.cloudstream4.desktop.together.text
 import com.lagradost.cloudstream4.together.Doing
+import com.lagradost.cloudstream4.together.EveningBook
 import com.lagradost.cloudstream4.together.Invite
+import com.lagradost.cloudstream4.together.LinkTrouble
 import com.lagradost.cloudstream4.together.PersonState
 import com.lagradost.cloudstream4.together.Reaction
 import com.lagradost.cloudstream4.together.RelayAddress
 import com.lagradost.cloudstream4.together.RoomCode
 import com.lagradost.cloudstream4.together.RoomMember
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.painterResource
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -84,12 +90,12 @@ import java.awt.datatransfer.StringSelection
 import kotlin.math.abs
 
 @Composable
-private fun Hint(text: String, isError: Boolean = false) = Text(
+internal fun TogetherHint(text: String, isError: Boolean = false) = Text(
     text, style = MaterialTheme.typography.bodySmall, color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = if (isError) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
 )
 
-private fun copy(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+internal fun copy(text: String) = Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 
 /** Everything of a room that shows outside of the player: the dialog, and a small card while others watch something */
 @Composable
@@ -118,6 +124,7 @@ internal fun TogetherHost(navigator: Navigator) {
             }
             when (dialog) {
                 is TogetherDialog.Invited -> Invited(dialog.invite, ::close)
+                is TogetherDialog.Plan -> PlanEvening(dialog.title) { Together.dialog = TogetherDialog.Main }
                 TogetherDialog.Main -> if (view != null) RoomPanel(view) else StartOrJoin()
             }
         }
@@ -140,9 +147,11 @@ private fun StartOrJoin() {
     fun join(typed: String) {
         val invite = Invite.read(typed, Together.relay?.url)
         isWrong = invite == null
-        if (invite != null) Together.join(invite)
+        // One for later first says when that is
+        if (invite?.evening != null) Together.ask(invite) else if (invite != null) Together.join(invite)
     }
-    Together.farewell?.let { Hint(it, isError = true) }
+    Together.farewell?.let { TogetherHint(it, isError = true) }
+    PlannedEvenings()
     Text(
         tr("Everybody plays the film from their own sources. Pausing, jumping and the next episode happen for all."),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface,
@@ -150,15 +159,16 @@ private fun StartOrJoin() {
     NameField()
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(onClick = { Together.host() }, enabled = !Together.isBusy) { Text(tr("Open a room")) }
+        TextButton(onClick = { Together.dialog = TogetherDialog.Plan(null) }) { Text(tr("Plan an evening")) }
         if (Together.isBusy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
     }
-    if (Together.relay == null) Hint(tr("Without a relay this only works on your home network. Settings, Watching together, tells how to get one for friends elsewhere."))
+    if (Together.relay == null) TogetherHint(tr("Without a relay this only works on your home network. Settings, Watching together, tells how to get one for friends elsewhere."))
     HorizontalDivider()
     OutlinedTextField(
         text, { text = it; isWrong = false }, label = { Text(tr("Invite link or code")) }, singleLine = true, isError = isWrong,
         modifier = Modifier.fillMaxWidth().onEnter { join(text) },
     )
-    if (isWrong) Hint(tr("This is no complete invite. Copy the whole link, or type the ten letters and digits."), isError = true)
+    if (isWrong) TogetherHint(tr("This is no complete invite. Copy the whole link, or type the ten letters and digits."), isError = true)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = { join(text) }, enabled = text.isNotBlank() && !Together.isBusy) { Text(tr("Join")) }
         TextButton(onClick = {
@@ -173,14 +183,27 @@ private fun StartOrJoin() {
 private fun Invited(invite: Invite, close: () -> Unit) {
     Text(tr("You are invited to watch something together. The others see your name, what your player does and where in the video it is."),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    invite.relay?.let { Hint(tr("It goes over {0}, encrypted so that only the room can read it.", RelayAddress(it).name)) }
-    if (Together.session != null) Hint(tr("You leave the room you are in now."))
+    invite.relay?.let { TogetherHint(tr("It goes over {0}, encrypted so that only the room can read it.", RelayAddress(it).name)) }
+    var isFull by remember { mutableStateOf(false) }
+    val isTime = invite.evening?.let { InvitedEvening(invite, it) } ?: true
+    if (isTime && Together.session != null) TogetherHint(tr("You leave the room you are in now."))
     NameField()
+    if (isFull) TogetherHint(tr("There are {0} evenings already. Cancel one first.", EveningBook.MAX), isError = true)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Button(onClick = {
+        fun join() {
+            // Kept as well, for someone who has to come back
+            if (invite.evening != null) Evenings.accept(invite)
             Together.join(invite)
             Together.dialog = TogetherDialog.Main
-        }, enabled = !Together.isBusy) { Text(tr("Join")) }
+        }
+        if (isTime) Button(onClick = ::join, enabled = !Together.isBusy) { Text(tr("Join")) }
+        else {
+            Button(onClick = {
+                isFull = !Evenings.accept(invite)
+                if (!isFull) Together.dialog = TogetherDialog.Main
+            }) { Text(tr("Remind me")) }
+            TextButton(onClick = ::join, enabled = !Together.isBusy) { Text(tr("Join now")) }
+        }
         TextButton(onClick = close) { Text(tr("Cancel")) }
     }
 }
@@ -213,20 +236,22 @@ internal fun RoomPanel(view: RoomView, isFollowing: Boolean = false) {
             CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             Text(tr("Looking for the room…"), color = MaterialTheme.colorScheme.onSurface)
         }
-        if (view.trouble != null) Hint(Together.troubleText(view.trouble), isError = true)
-        else if (!view.hasRelay) Hint(tr("Without a relay only a room on the same home network is found."))
+        val evening = Together.evening
+        if (evening != null && (view.trouble == null || view.trouble == LinkTrouble.NoRoom)) TogetherHint(tr("The host opens it, planned for {0}. You are let in as soon as they do.", Evenings.shortText(evening.at)))
+        else if (view.trouble != null) TogetherHint(Together.troubleText(view.trouble), isError = true)
+        else if (!view.hasRelay) TogetherHint(tr("Without a relay only a room on the same home network is found."))
         TextButton(onClick = Together::leave) { Text(tr("Cancel")) }
         return
     }
     view.title?.let { Text(it.text(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-    if (!view.isConnected) Hint(tr("The connection to the room is broken. Your player goes on alone until it is back."), isError = true)
+    if (!view.isConnected) TogetherHint(tr("The connection to the room is broken. Your player goes on alone until it is back."), isError = true)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         view.people.forEach { person ->
             Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(9.dp).background(colorOf(person), CircleShape))
                 Column(Modifier.weight(1f)) {
                     Text(if (person.id == view.ownId) tr("{0} (you)", person.name) else person.name, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Hint(doingText(person))
+                    TogetherHint(doingText(person))
                 }
                 if (view.isHost && !person.isHost) {
                     IconButton(onClick = { Together.remove(person.id) }, modifier = Modifier.size(36.dp)) {
@@ -258,20 +283,28 @@ internal fun RoomPanel(view: RoomView, isFollowing: Boolean = false) {
                     }
                 }) { Text(if (copied) tr("Copied") else tr("Copy invite")) }
             }
-            Hint(
+            TogetherHint(
                 if (view.hasRelay) tr("Send the invite to your friends. On the same relay or at home the code is enough.")
                 else tr("Works on your home network only, there the code is enough. For friends elsewhere set up a relay in Settings."),
             )
         }
     }
-    view.trouble?.let { Hint(Together.troubleText(it), isError = true) }
+    view.trouble?.let { TogetherHint(Together.troubleText(it), isError = true) }
+    SourcesPart(view, isFollowing)
     if (isFollowing && !view.isHost) ShiftPart(view)
     if (view.people.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Reaction.ALL.forEachIndexed { i, emoji ->
             Text(emoji, fontSize = 20.sp, modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { Together.react(i) }.padding(8.dp))
         }
     }
-    TextButton(onClick = Together::leave) { Text(if (view.isHost) tr("Close the room") else tr("Leave the room")) }
+    Row {
+        TextButton(onClick = Together::leave) { Text(if (view.isHost) tr("Close the room") else tr("Leave the room")) }
+        // From the page of a title a room opens at once, so the way to another day is here
+        if (view.isHost && view.people.size == 1 && Together.evening == null && !isFollowing) TextButton(onClick = {
+            Together.leave()
+            Together.dialog = TogetherDialog.Plan(view.title)
+        }) { Text(tr("Plan it for later")) }
+    }
 }
 
 private fun seconds(ms: Long) = "${if (ms > 0) "+" else ""}${"%.1f".format(ms / 1000.0)} s"
@@ -288,21 +321,21 @@ private fun ShiftPart(view: RoomView) {
     val own = view.own?.lengthMs ?: 0
     val theirs = view.host?.lengthMs ?: 0
     HorizontalDivider()
-    if (RoomMember.isOtherSpeed(own, theirs)) Hint(tr("Your version runs at another speed than the host's, so it drifts away. Another source fits better."), isError = true)
+    if (RoomMember.isOtherSpeed(own, theirs)) TogetherHint(tr("Your version runs at another speed than the host's, so it drifts away. Another source fits better."), isError = true)
     else if (RoomMember.isOtherCut(own, theirs)) {
         val difference = formatTime(abs(own - theirs))
-        Hint(if (own > theirs) tr("Your version is {0} longer than the host's. If the scenes do not match, move yours.", difference)
+        TogetherHint(if (own > theirs) tr("Your version is {0} longer than the host's. If the scenes do not match, move yours.", difference)
         else tr("Your version is {0} shorter than the host's. If the scenes do not match, move yours.", difference))
     }
     val suggested = Together.suggestedShiftMs
     if (suggested != null && abs(suggested - shiftMs) >= 500) {
-        Hint(tr("By the subtitles, your version is {0} off.", seconds(suggested)))
+        TogetherHint(tr("By the subtitles, your version is {0} off.", seconds(suggested)))
         TextButton(onClick = { move(suggested) }) { Text(tr("Match it")) }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(tr("My version"), color = MaterialTheme.colorScheme.onSurface)
-            Hint(if (shiftMs == 0L) tr("Same beginning") else seconds(shiftMs))
+            TogetherHint(if (shiftMs == 0L) tr("Same beginning") else seconds(shiftMs))
         }
         listOf(-5_000L to "-5", -500L to "-0.5", 500L to "+0.5", 5_000L to "+5").forEach { (step, text) -> TextButton(onClick = { move(shiftMs + step) }) { Text(text) } }
     }
@@ -316,7 +349,7 @@ internal fun TogetherMenu(isFollowing: Boolean, offer: () -> Unit, close: () -> 
         if (view != null) {
             RoomPanel(view, isFollowing)
             if (view.hasJoined && !isFollowing && view.isConnected) {
-                Hint(tr("Your player is not where the room is."))
+                TogetherHint(tr("Your player is not where the room is."))
                 TextButton(onClick = {
                     offer()
                     close()
@@ -325,7 +358,7 @@ internal fun TogetherMenu(isFollowing: Boolean, offer: () -> Unit, close: () -> 
             return@Column
         }
         Text(tr("Watch together"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-        Hint(tr("Friends watch the same from their own sources, and stay with you when you pause or jump."))
+        TogetherHint(tr("Friends watch the same from their own sources, and stay with you when you pause or jump."))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { Together.host() }, enabled = !Together.isBusy) { Text(tr("Open a room")) }
             TextButton(onClick = {
@@ -351,14 +384,15 @@ internal fun TogetherPill(media: MediaEntry) {
 private fun RoomCard(view: RoomView, navigator: Navigator) {
     val scope = rememberCoroutineScope()
     var isLooking by remember { mutableStateOf(false) }
+    var lookedFor by rememberSaveable { mutableStateOf<Long?>(null) }
     Row(
         Modifier.widthIn(max = 460.dp).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).clickable(role = Role.Button) { Together.dialog = TogetherDialog.Main }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Icon(painterResource(Res.drawable.group), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+        val names = view.people.filter { it.id != view.ownId }.joinToString(", ") { it.name }
         Column(Modifier.weight(1f, fill = false)) {
-            val names = view.people.filter { it.id != view.ownId }.joinToString(", ") { it.name }
             Text(
                 when {
                     !view.hasJoined -> tr("Looking for the room…")
@@ -367,20 +401,26 @@ private fun RoomCard(view: RoomView, navigator: Navigator) {
                 },
                 color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Hint(view.title?.text() ?: if (view.isHost) tr("Play something, the others get it too") else tr("Nothing is chosen yet"))
+            TogetherHint(view.title?.text() ?: if (view.isHost) tr("Play something, the others get it too") else tr("Nothing is chosen yet"))
         }
         val title = view.title
         if (title != null && navigator.pip == null) TextButton(enabled = !isLooking, onClick = {
             isLooking = true
             scope.launch {
                 try {
+                    val here = withContext(Dispatchers.IO) { Together.downloaded(title) }
                     val known = Together.known(title)
-                    if (known != null) navigator.push(Route.Result(known)) else openOnDefaultSource(title.name, title.year, navigator)
+                    if (here != null) navigator.push(here) else if (known != null) navigator.push(Route.Result(known)) else openOnDefaultSource(title.name, title.year, navigator)
                 } finally {
                     isLooking = false
+                    lookedFor = view.opened
                 }
             }
         }) { Text(if (isLooking) tr("Looking…") else tr("Find it")) }
+        // Offered once they looked. It is told at the end of the dialog what the others answered.
+        if (title != null && view.asking != null && names.isNotEmpty() && (lookedFor == view.opened || view.asks)) TextButton(onClick = { openSources(view) }) {
+            Text(if (view.sources.isNotEmpty()) tr("See the answers") else if (view.asks) tr("Asked") else tr("Ask the others"))
+        }
     }
 }
 
@@ -442,7 +482,7 @@ internal fun TogetherSettings() {
     val settings by AppData.settings.collectAsState()
     var address by remember { mutableStateOf(settings.togetherRelay) }
     val read = RelayAddress.read(address)
-    Hint(tr("Friends in other places need a relay in between: a small program on your own free Cloudflare account, which cannot read anything. The folder relay of CloudStream's source code has it and tells how to set it up. Without one, watching together works on your home network."))
+    TogetherHint(tr("Friends in other places need a relay in between: a small program on your own free Cloudflare account, which cannot read anything. The folder relay of CloudStream's source code has it and tells how to set it up. Without one, watching together works on your home network."))
     NameField()
     OutlinedTextField(
         address, { value ->
@@ -456,8 +496,8 @@ internal fun TogetherSettings() {
     )
     when {
         address.isBlank() -> Unit
-        read == null -> Hint(tr("This is no address of a relay"), isError = true)
-        read.key.isEmpty() -> Hint(tr("The key after the # is missing. You can join rooms on this relay, but not open one."), isError = true)
-        else -> Hint(tr("Your invites have the address, but not the key."))
+        read == null -> TogetherHint(tr("This is no address of a relay"), isError = true)
+        read.key.isEmpty() -> TogetherHint(tr("The key after the # is missing. You can join rooms on this relay, but not open one."), isError = true)
+        else -> TogetherHint(tr("Your invites have the address, but not the key."))
     }
 }

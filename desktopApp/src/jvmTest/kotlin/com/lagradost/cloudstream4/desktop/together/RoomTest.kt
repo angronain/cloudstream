@@ -6,10 +6,13 @@ import com.lagradost.cloudstream4.together.GuestRoom
 import com.lagradost.cloudstream4.together.HostRoom
 import com.lagradost.cloudstream4.together.MoveKind
 import com.lagradost.cloudstream4.together.NewsKind
+import com.lagradost.cloudstream4.together.PersonState
 import com.lagradost.cloudstream4.together.RoomCode
 import com.lagradost.cloudstream4.together.RoomPeer
 import com.lagradost.cloudstream4.together.RoomSecrets
 import com.lagradost.cloudstream4.together.RoomTitle
+import com.lagradost.cloudstream4.together.TitleSource
+import com.lagradost.cloudstream4.together.ToldSource
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -162,6 +165,20 @@ class RoomTest {
     }
 
     @Test
+    fun `someone whose phone slept for minutes comes back as well`() {
+        val party = party(guests = 1)
+        party.world.run(120_000)
+        party.ways[0].isBroken = true
+        party.world.run(150_000)
+        assertEquals(1, party.host.room.state!!.people.size)
+        party.ways[0].isBroken = false
+        party.world.run(20_000)
+        assertEquals(2, party.host.room.state!!.people.size)
+        assertTrue(party.guests[0].room.isConnected)
+        assertTrue(party.worst(3_000) < 200)
+    }
+
+    @Test
     fun `another beginning is made up for`() {
         val party = party(guests = 1)
         party.guests[0].room.shiftMs = 12_000
@@ -304,6 +321,28 @@ class RoomTest {
         toHost.toList().forEach { fake.received(hostSide, it) }
         assertFalse(careful.received(guestSide, toGuest.last()))
         assertNotNull(host.state)
+    }
+
+    @Test
+    fun `where the title is from is only told to those who ask, and only for this title`() {
+        val party = party()
+        val (sam, kim) = party.guests
+        val source = assertNotNull(TitleSource.of("An Extension", "https://repo.example/repo.json"))
+        assertEquals(emptyList(), sam.room.state!!.asking)
+        sam.room.asksSource = true
+        party.world.run(1_000)
+        val id = sam.room.state!!.ownId
+        assertTrue(party.all.all { it.room.state!!.asking == listOf(id) })
+        party.host.room.toldSource = source
+        party.world.run(1_000)
+        assertEquals(listOf(ToldSource(PersonState.HOST_ID, source)), sam.room.state!!.sources)
+        assertEquals(emptyList(), kim.room.state!!.sources, "Kim did not ask")
+        kim.room.toldSource = source
+        party.world.run(1_000)
+        assertEquals(2, sam.room.state!!.sources.size)
+        kim.room.move(MoveKind.Open, title = film.copy(name = "Another Film"))
+        party.world.run(2_000)
+        assertTrue(party.all.all { it.room.state!!.asking!!.isEmpty() && it.room.state!!.sources.isEmpty() && it.room.toldSource == null && !it.room.asksSource })
     }
 
     @Test

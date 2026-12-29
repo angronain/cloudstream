@@ -2473,7 +2473,7 @@ class GeneratorPlayer : FullScreenPlayer() {
                 val tie = PlayerTie(session.room, player.engine, roomScreen, { Together.view.value?.title })
                 roomTie = tie
                 player.company = tie
-                Together.player.value = OpenPlayer(tie)
+                Together.player.value = OpenPlayer(tie) { viewModel.state.generatorState?.response?.apiName }
                 try {
                     coroutineScope {
                         launch { compareSubtitles(tie, player) }

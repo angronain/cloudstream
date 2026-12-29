@@ -1,5 +1,6 @@
 package com.lagradost.cloudstream4.desktop.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import com.lagradost.cloudstream4.desktop.data.tr
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -171,6 +172,14 @@ class ExtensionsViewModel(private val scope: CoroutineScope, private val notify:
 fun ExtensionsScreen(viewModel: ExtensionsViewModel) {
     val state by viewModel.state.collectAsState()
     val open = state.openRepository
+    val navigator = LocalNavigator.current
+    // One that is there already is opened, another one has to be added by hand in the list
+    LaunchedEffect(navigator.pendingRepository) {
+        val url = navigator.pendingRepository ?: return@LaunchedEffect
+        val known = AppData.repositories.value.firstOrNull { it.url == url }
+        viewModel.open(known)
+        if (known != null) navigator.pendingRepository = null
+    }
     when {
         state.showSettings -> ExtensionSettingsScreen(onBack = { viewModel.showSettings(false) })
         open == null -> RepositoryList(viewModel, state)
@@ -184,6 +193,13 @@ private fun RepositoryList(viewModel: ExtensionsViewModel, state: ExtensionsStat
     val plugins by AppData.plugins.collectAsState()
     val errors by PluginManager.errors.collectAsState()
     var input by remember { mutableStateOf("") }
+    val navigator = LocalNavigator.current
+    var isFromRoom by remember { mutableStateOf(false) }
+    LaunchedEffect(navigator.pendingRepository) {
+        input = navigator.pendingRepository ?: return@LaunchedEffect
+        isFromRoom = true
+        navigator.pendingRepository = null
+    }
     val health by ExtensionHealth.shared.records.collectAsState()
     val stopped = plugins.filter { health.hasStopped(it.filePath) }
     var onlyStopped by remember { mutableStateOf(false) }
@@ -216,6 +232,10 @@ private fun RepositoryList(viewModel: ExtensionsViewModel, state: ExtensionsStat
                     enabled = !state.isAddingRepository && input.isNotBlank(),
                 ) { Text(if (state.isAddingRepository) tr("Adding...") else tr("Add repository")) }
             }
+            if (isFromRoom && input.isNotBlank()) Text(
+                tr("This address is from somebody in your room. An extension is a program, so only add it if you trust it."),
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(16.dp))
         }
 

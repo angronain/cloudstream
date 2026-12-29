@@ -33,6 +33,7 @@ import com.lagradost.cloudstream4.desktop.data.AppDns
 import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.JsonFileStore
 import com.lagradost.cloudstream4.desktop.data.KnownTitles
+import com.lagradost.cloudstream4.desktop.data.OperatingSystem
 import com.lagradost.cloudstream4.desktop.player.ActivePlayback
 import com.lagradost.cloudstream4.desktop.player.AppVisibility
 import com.lagradost.cloudstream4.desktop.player.StreamProxy
@@ -42,6 +43,8 @@ import com.lagradost.cloudstream4.desktop.start.StartTimes
 import com.lagradost.cloudstream4.desktop.start.StartTraining
 import com.lagradost.cloudstream4.desktop.start.marksStart
 import com.lagradost.cloudstream4.desktop.sync.Away
+import com.lagradost.cloudstream4.desktop.together.LinkHandover
+import com.lagradost.cloudstream4.desktop.together.LinkRegistration
 import com.lagradost.cloudstream4.desktop.together.Together
 import com.lagradost.cloudstream4.desktop.ui.App
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -51,6 +54,7 @@ import com.lagradost.cloudstream4.desktop.ui.LocalMainWindow
 import com.lagradost.cloudstream4.desktop.ui.LocalWindowState
 import com.lagradost.cloudstream4.desktop.ui.Navigator
 import com.lagradost.cloudstream4.desktop.ui.Route
+import com.lagradost.cloudstream4.desktop.ui.bringToFront
 import com.lagradost.cloudstream4.desktop.ui.quickSearchKey
 import com.lagradost.cloudstream4.generated.resources.Res
 import com.lagradost.cloudstream4.generated.resources.app_name
@@ -59,11 +63,17 @@ import com.lagradost.cloudstream4.theme.CloudStreamTheme
 import okio.Path.Companion.toOkioPath
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+import java.io.File
 import java.util.concurrent.FutureTask
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 
 @OptIn(ExperimentalComposeUiApi::class)
-fun main() {
+fun main(args: Array<String> = emptyArray()) {
+    // An invite that was clicked while the app runs already is for that one, so this one ends before it touches anything
+    val link = if (AppDirs.os == OperatingSystem.MacOS) null else LinkHandover.linkIn(args)
+    val handover = LinkHandover(File(AppDirs.dataDir, "links"))
+    if (link != null && handover.give(link)) exitProcess(0)
     StartTimes.mark(StartStep.Main)
     // First, so everything after it is in the log file
     AppLog.install()
@@ -81,6 +91,11 @@ fun main() {
     KnownTitles.install()
     WebPages.install()
     Together.install()
+    if (AppDirs.os != OperatingSystem.MacOS && !StartTraining.isOn) {
+        LinkRegistration.install()
+        handover.listen(Together::linkClicked)
+        link?.let(Together::linkClicked)
+    }
     // Covers closing the window, Cmd+Q and logging out
     Runtime.getRuntime().addShutdownHook(Thread {
         ActivePlayback.saveNow()
@@ -128,6 +143,7 @@ fun main() {
             },
         ) {
             LaunchedEffect(Unit) { window.minimumSize = java.awt.Dimension(800, 560) }
+            LaunchedEffect(Unit) { Together.clickedLinks.collect { bringToFront(window) } }
             CloudStreamTheme(mode = settings.theme, primaryColor = settings.primaryColor) {
                 CompositionLocalProvider(LocalFocusOutlineDefault provides false, LocalWindowState provides windowState, LocalMainWindow provides window) {
                     // The mouse's side back button goes back, like in a browser

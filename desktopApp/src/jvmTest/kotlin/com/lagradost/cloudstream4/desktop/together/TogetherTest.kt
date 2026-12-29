@@ -1,9 +1,13 @@
 package com.lagradost.cloudstream4.desktop.together
 
 import com.lagradost.cloudstream4.desktop.TestHome
+import com.lagradost.cloudstream4.together.Evening
+import com.lagradost.cloudstream4.together.Invite
 import com.lagradost.cloudstream4.together.MoveKind
+import com.lagradost.cloudstream4.together.PlannedEvening
 import com.lagradost.cloudstream4.together.RoomSession
 import com.lagradost.cloudstream4.together.RoomTitle
+import com.lagradost.cloudstream4.together.TitleSource
 import okhttp3.OkHttpClient
 import java.net.DatagramSocket
 import javax.swing.SwingUtilities
@@ -87,5 +91,73 @@ class TogetherTest {
             host.close()
         }
         await("over") { Together.session == null && Together.farewell != null && Together.dialog == TogetherDialog.Main }
+    }
+
+    @Test
+    fun `an evening is planned, opened with its own code, and worth nothing once somebody was sent away`() {
+        TestHome.use()
+        val evening = assertNotNull(Evenings.plan(Evening(System.currentTimeMillis() + 60_000, film), null))
+        val code = evening.invite.code
+        val invite = assertNotNull(Invite.read(Evenings.message(evening)))
+        assertEquals(film.name, invite.evening?.title?.name)
+        ui {
+            Together.testPort = port
+            // Their own invite does not make them a guest
+            Together.openLink(evening.invite.link())
+            assertEquals(TogetherDialog.Main, Together.dialog)
+            Together.openEvening(evening)
+        }
+        await("room") { Together.view?.title?.name == film.name }
+        assertEquals(code, ui { Together.session!!.invite!!.code })
+        val guest = RoomSession.join("Sam", client, invite, true, port)
+        try {
+            await("Sam") { Together.view?.people?.size == 2 }
+            assertTrue(Evenings.book.evenings.value.any { it.invite.code == code })
+            ui { Together.remove(Together.view!!.people.first { it.name == "Sam" }.id) }
+            assertTrue(Evenings.book.evenings.value.none { it.invite.code == code })
+        } finally {
+            guest.close()
+        }
+    }
+
+    @Test
+    fun `an invite for later is kept after asking, with a date that makes sense`() {
+        TestHome.use()
+        val later = PlannedEvening.plan(Evening(System.currentTimeMillis() + 3 * 24 * 60 * 60_000L), null, "").invite
+        ui {
+            Together.openLink(later.link())
+            val dialog = assertIs<TogetherDialog.Invited>(Together.dialog)
+            assertNotNull(dialog.invite.evening)
+            assertTrue(Evenings.book.evenings.value.isEmpty() && Together.session == null, "not before they say so")
+            assertTrue(Evenings.accept(dialog.invite))
+            Evenings.book.cancel(later.code)
+            Together.openLink(later.copy(evening = Evening(4_000_000_000_000)).link())
+            assertNull(assertIs<TogetherDialog.Invited>(Together.dialog).invite.evening)
+        }
+    }
+
+    @Test
+    fun `the extension is told by the button and by nothing else`() {
+        TestHome.use()
+        val source = assertNotNull(TitleSource.of("An Extension", "https://repo.example/repo.json"))
+        ui {
+            Together.testPort = port
+            Together.start(film)
+        }
+        await("room") { Together.session?.invite?.places?.isNotEmpty() == true }
+        val guest = RoomSession.join("Sam", client, ui { Together.session!!.invite!! }, true, port)
+        try {
+            await("Sam") { Together.view?.people?.size == 2 }
+            ui { Together.ownSource = source }
+            guest.room.asksSource = true
+            await("the question") { Together.view?.asking?.singleOrNull()?.name == "Sam" && Together.view?.hasTold == false }
+            Thread.sleep(300)
+            assertTrue(guest.room.state!!.sources.isEmpty())
+            ui { Together.tellSource() }
+            await("the answer") { guest.room.state!!.sources.singleOrNull()?.source == source }
+        } finally {
+            ui { Together.ownSource = null }
+            guest.close()
+        }
     }
 }

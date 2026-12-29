@@ -11,8 +11,13 @@ import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.Profiles
 import com.lagradost.cloudstream4.desktop.data.RatedTitle
 import com.lagradost.cloudstream4.desktop.data.tr
+import com.lagradost.cloudstream4.desktop.downloads.DownloadItem
+import com.lagradost.cloudstream4.desktop.downloads.DownloadManager
+import com.lagradost.cloudstream4.desktop.downloads.DownloadStatus
 import com.lagradost.cloudstream4.desktop.failover.TitleFacts
+import com.lagradost.cloudstream4.desktop.plugins.PluginManager
 import com.lagradost.cloudstream4.desktop.ui.Playable
+import com.lagradost.cloudstream4.desktop.ui.Route
 import com.lagradost.cloudstream4.desktop.ui.formatTime
 import com.lagradost.cloudstream4.together.Ending
 import com.lagradost.cloudstream4.together.GuestRoom
@@ -23,16 +28,21 @@ import com.lagradost.cloudstream4.together.MoveKind
 import com.lagradost.cloudstream4.together.News
 import com.lagradost.cloudstream4.together.NewsKind
 import com.lagradost.cloudstream4.together.PersonState
+import com.lagradost.cloudstream4.together.PlannedEvening
 import com.lagradost.cloudstream4.together.Reaction
 import com.lagradost.cloudstream4.together.RelayAddress
 import com.lagradost.cloudstream4.together.RoomSession
 import com.lagradost.cloudstream4.together.RoomState
 import com.lagradost.cloudstream4.together.RoomTitle
+import com.lagradost.cloudstream4.together.TitleSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -54,6 +64,12 @@ internal data class RoomView(
     val allFinished: Boolean,
     val trouble: LinkTrouble?,
     val hasRelay: Boolean,
+    /** Who looks for the title and does not find it. Null if the host's app is too old to pass that on. */
+    val asking: List<PersonState>? = null,
+    /** What was told to this person, who asked if [asks] */
+    val sources: List<Pair<PersonState, TitleSource>> = emptyList(),
+    val asks: Boolean = false,
+    val hasTold: Boolean = false,
 ) {
     val host: PersonState? get() = people.firstOrNull { it.isHost }
     val own: PersonState? get() = people.firstOrNull { it.id == ownId }
@@ -69,6 +85,8 @@ internal sealed interface TogetherDialog {
     data object Main : TogetherDialog
     /** Someone clicked a link. Nothing is connected to before they say so here. */
     data class Invited(val invite: Invite) : TogetherDialog
+    /** Choosing a day and a time */
+    data class Plan(val title: RoomTitle?) : TogetherDialog
 }
 
 /** What a player shows, as the others in a room know it */
@@ -103,6 +121,14 @@ internal object Together {
     /** This version of the film is probably this much later than the host's, see [com.lagradost.cloudstream4.together.ShiftFinder] */
     var suggestedShiftMs by mutableStateOf<Long?>(null)
 
+    /** The evening whose room this is, if it was planned */
+    var evening by mutableStateOf<PlannedEvening?>(null)
+        private set
+    /** Where the video in the player is from, while it is the one of the room. Told to nobody before this person agrees. */
+    var ownSource by mutableStateOf<TitleSource?>(null)
+    /** The title, see [RoomView.opened], for which this person said no to that */
+    var declined by mutableStateOf<Long?>(null)
+
     /** Keeps a test on this computer */
     internal var testPort: Int? = null
     private var watching: Job? = null
@@ -111,7 +137,19 @@ internal object Together {
     val relay: RelayAddress? get() = RelayAddress.read(AppData.settings.value.togetherRelay)
     private val name get() = AppData.settings.value.togetherName.ifBlank { tr("Somebody") }
 
-    /** Links open the app on macOS. On other systems they are pasted. */
+    private val _clickedLinks = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The window comes to the front for each one that comes from another start of the app */
+    val clickedLinks: SharedFlow<Unit> = _clickedLinks
+
+    /** A link that Windows or Linux opened the app with, see [LinkHandover] */
+    fun linkClicked(link: String) {
+        scope.launch {
+            openLink(link)
+            _clickedLinks.emit(Unit)
+        }
+    }
+
+    /** Links open the app that runs on macOS. For other systems see [LinkHandover] and [LinkRegistration]. */
     fun install() {
         runCatching {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_OPEN_URI)) {
@@ -122,9 +160,16 @@ internal object Together {
 
     internal fun openLink(link: String) {
         // Whatever else is behind a link of this kind is nothing
-        val invite = Invite.read(link) ?: return
+        Invite.read(link)?.let(::ask)
+    }
+
+    /** Shows what [invite] is for. Nothing happens before the person says so. */
+    fun ask(invite: Invite) {
         if (session?.invite?.code == invite.code) return
-        dialog = TogetherDialog.Invited(invite)
+        // The host clicked on their own one
+        val isOwn = Evenings.book.evenings.value.any { it.isOwn && it.invite.code == invite.code }
+        val isPlanned = invite.evening?.isPossible(System.currentTimeMillis()) == true
+        dialog = if (isOwn) TogetherDialog.Main else TogetherDialog.Invited(if (isPlanned) invite else invite.copy(evening = null))
     }
 
     /** Opens a room, for [title] if there is one yet */
@@ -136,11 +181,21 @@ internal object Together {
         if (room == null) host(title) else if (room is HostRoom && title != null) room.choose(title)
     }
 
-    fun join(invite: Invite) = open { RoomSession.join(name, client, invite, testPort != null, testPort) }
+    fun join(invite: Invite) = open(Evenings.book.evenings.value.firstOrNull { it.invite.code == invite.code }) { RoomSession.join(name, client, invite, testPort != null, testPort) }
 
-    private fun open(create: () -> RoomSession) {
+    /** Opens the room of an evening of one's own, with the code that is in its invites, or joins the one of somebody else */
+    fun openEvening(evening: PlannedEvening) {
+        if (!evening.isOwn) return join(evening.invite)
+        open(evening) {
+            val counted = checkNotNull(Evenings.book.open(evening.invite.code)) { "It was cancelled" }
+            RoomSession.host(name, client, relay, testPort != null, testPort, counted).also { session -> counted.title?.let { (session.room as HostRoom).choose(it) } }
+        }
+    }
+
+    private fun open(evening: PlannedEvening? = null, create: () -> RoomSession) {
         if (isBusy) return
         leave()
+        this.evening = evening
         isBusy = true
         farewell = null
         scope.launch {
@@ -166,10 +221,24 @@ internal object Together {
         view = null
         notice = null
         suggestedShiftMs = null
+        evening = null
+        declined = null
+    }
+
+    fun askSource() {
+        session?.room?.asksSource = true
+    }
+
+    /** Only ever because the person pressed the button for it */
+    fun tellSource() {
+        session?.room?.toldSource = ownSource
     }
 
     fun remove(id: Int) {
         val session = session ?: return
+        // The room has another code from now on, the invites to this evening are worth nothing anymore
+        evening?.takeIf { it.isOwn }?.let { Evenings.book.cancel(it.invite.code) }
+        evening = null
         scope.launch { withContext(Dispatchers.IO) { session.remove(id) } }
     }
 
@@ -193,6 +262,8 @@ internal object Together {
         var checked: RoomTitle? = null
         var lastNews: Long? = null
         val reactions = HashMap<Int, Reaction>()
+        var asked = emptySet<Int>()
+        var answered = emptySet<Int>()
         while (true) {
             // Another person, or another limit: they were not the one who joined
             if (Profiles.active.value.let { it.id != profile.id || it.maxAge != profile.maxAge }) return leave()
@@ -218,6 +289,8 @@ internal object Together {
             view = RoomView(
                 room.isHost, room.isHost || (room as? GuestRoom)?.hasJoined == true, room.isConnected, state?.ownId ?: -1, title, state?.opened ?: 0, state?.people.orEmpty(),
                 state?.isPlaying == true, state?.timeline?.isRunning == true, state?.allFinished == true, session.relayTrouble, session.hasRelay,
+                state?.asking?.let { ids -> state.people.filter { it.id in ids } }, state?.sources.orEmpty().mapNotNull { told -> state?.people?.firstOrNull { it.id == told.id }?.let { it to told.source } },
+                room.asksSource, room.toldSource != null,
             )
             if (state != null) {
                 val own = state.people.firstOrNull { it.id == state.ownId }?.name
@@ -229,6 +302,12 @@ internal object Together {
                     val reaction = person.reaction ?: return@forEach
                     if (reactions.put(person.id, reaction) != reaction && person.id != state.ownId) say("${Reaction.ALL[reaction.index]}  ${person.name}", isReaction = true)
                 }
+                val asking = state.asking.orEmpty().toSet() - state.ownId
+                if (ownSource != null && declined != state.opened) state.people.firstOrNull { it.id in asking - asked }?.let { say(tr("{0} does not find it. Watch together has more.", it.name)) }
+                asked = asking
+                val answers = state.sources.map { it.id }.toSet()
+                state.people.firstOrNull { it.id in answers - answered }?.let { say(tr("{0} told you which extension has it", it.name)) }
+                answered = answers
             }
             delay(150)
         }
@@ -260,6 +339,23 @@ internal object Together {
         LinkTrouble.Full -> tr("The room is full")
         LinkTrouble.OtherVersion -> tr("The relay is of another version. Update CloudStream or the relay.")
         LinkTrouble.OverQuota -> tr("The relay was used up for today, it works again tomorrow")
+    }
+
+    /** What to tell of the page the video is from, null if there is nothing that would help others */
+    fun sourceOf(media: MediaEntry): TitleSource? {
+        val file = PluginManager.providers().firstOrNull { it.name == media.apiName }?.sourcePlugin ?: return null
+        val plugin = AppData.plugins.value.firstOrNull { it.filePath == file } ?: return null
+        // The name phones know it by as well
+        return TitleSource.of(plugin.internalName, plugin.repositoryUrl)
+    }
+
+    /** The title among the downloads, with the other episodes that are there too. Only plays what is on this computer. */
+    fun downloaded(title: RoomTitle, items: List<DownloadItem> = DownloadManager.downloads.value): Route.Player? {
+        fun playable(item: DownloadItem) = Playable(item.id, item.title, item.season, item.episode)
+        val complete = items.filter { it.status == DownloadStatus.Completed }
+        val found = complete.firstOrNull { roomTitleOf(it.media, playable(it)).isSameEpisode(title) && it.file.exists() } ?: return null
+        val others = complete.filter { it.media.url == found.media.url && it.media.apiName == found.media.apiName }.sortedWith(compareBy({ it.season ?: 1 }, { it.episode ?: 0 }))
+        return Route.Player(found.media, others.map(::playable), others.indexOf(found))
     }
 
     /** The title in the person's own library, so it opens where they know it from */
