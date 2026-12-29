@@ -51,12 +51,10 @@ internal class LinkHandover(private val file: File) {
 
     private fun open(): ServerSocketChannel? {
         val address = UnixDomainSocketAddress.of(file.toPath())
-        if (file.exists()) {
-            // Left behind by an app that ended without a word, or somebody is there
-            val isThere = attempt { SocketChannel.open(address).close() } != null
-            if (isThere) return null
-            file.delete()
-        }
+        val isThere = attempt { SocketChannel.open(address).close() } != null
+        if (isThere) return null
+        // One may be left behind by an app that ended without a word. Not asked whether it exists, Windows can say no to that for a socket.
+        file.delete()
         file.deleteOnExit()
         return ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply { bind(address) }
     }
