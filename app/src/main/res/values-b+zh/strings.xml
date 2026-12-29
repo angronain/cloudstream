@@ -756,6 +756,7 @@
     <string name="profile_settings">配置文件设置</string>
     <string name="profile_hide_negative_sources">隐藏负优先级的来源</string>
     <string name="profile_hide_error_sources">隐藏有错误的来源</string>
+    <string name="link_may_stutter">在此设备上可能卡顿</string>
     <plurals name="links_hidden">
         <item quantity="other">%d 条隐藏链接</item>
     </plurals>
