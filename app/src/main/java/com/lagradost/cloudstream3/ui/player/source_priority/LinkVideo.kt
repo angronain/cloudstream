@@ -40,7 +40,7 @@ data class LinkVideo(
     }
 
     companion object {
-        private val ALL =
+        val ALL =
             setOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP9)
 
         private fun word(pattern: String) =

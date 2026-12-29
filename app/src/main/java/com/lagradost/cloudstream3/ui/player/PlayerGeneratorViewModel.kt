@@ -181,6 +181,11 @@ class PlayerGeneratorViewModel : ViewModel() {
         const val TAG = "PlayViewGen"
     }
 
+    init {
+        // The links are sorted on the main thread later
+        ioSafe { ChipDecoding.prepare() }
+    }
+
     @Volatile
     var generator: VideoGenerator<*>? = null
 

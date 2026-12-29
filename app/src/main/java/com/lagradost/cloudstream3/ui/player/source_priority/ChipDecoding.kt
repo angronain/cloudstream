@@ -88,6 +88,9 @@ object ChipDecoding {
         null
     }
 
+    /** Asks for all chips once. The first time takes a while on a slow box, so not on the main thread. */
+    fun prepare() = LinkVideo.ALL.forEach(::chipsFor)
+
     /** The answers, as a list of links is sorted often and mostly has the same few kinds of video */
     private val answers = ConcurrentHashMap<LinkVideo, Boolean>()
 
