@@ -23,7 +23,7 @@ import com.lagradost.cloudstream4.desktop.subtitles.inside.isInside
 private fun SubtitleFile.languageGroup(): String =
     langTag?.substringBefore('-')?.lowercase() ?: lang.trim().lowercase()
 
-private fun inset(start: Dp) = PaddingValues(start = 12.dp + start, end = 12.dp)
+internal fun inset(start: Dp) = PaddingValues(start = 12.dp + start, end = 12.dp)
 
 /** One row per language like on Android, its files listed under it once opened */
 @Composable
@@ -106,6 +106,7 @@ fun SecondSubtitleItems(
     /** The languages it can be translated to */
     offered: List<String> = emptyList(),
     translate: (language: String) -> Unit = {},
+    mover: SubtitleMover? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     DropdownMenuItem(
@@ -130,4 +131,5 @@ fun SecondSubtitleItems(
     TranslationItems(second, offered, indent = indent, translate = translate)
     DropdownMenuItem(text = { Text(tr("Search online…")) }, onClick = searchOnline, contentPadding = inset(indent))
     if (second.file != null) SubtitleTimingItems(second, sync, indent)
+    if (second.shown != null && mover != null) SubtitlePlaceItems(mover, isSecond = true, indent)
 }

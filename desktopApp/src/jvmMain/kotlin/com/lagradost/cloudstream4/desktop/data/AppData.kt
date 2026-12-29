@@ -256,6 +256,8 @@ data class Settings(
     val translateSubtitles: Boolean = false,
     /** A click on a word of a subtitle shows what it means, once a dictionary was downloaded */
     val wordLookup: Boolean = true,
+    /** Writes over Chinese subtitles how they are said, once a dictionary was downloaded */
+    val pinyin: Boolean = false,
     /** Lines up subtitles from another release with the video's speech */
     val autoSyncSubtitles: Boolean = true,
     /** Checks the shows in the history for new episodes once a day */
@@ -316,11 +318,12 @@ data class ProfileSettings(
     val discordPresence: Boolean = false,
     val traktScrobble: Boolean = true,
     val aniListProgress: Boolean = true,
+    val pinyin: Boolean = false,
 )
 
 fun Settings.ofProfile() = ProfileSettings(
     homeProvider, recommendationProvider, personProvider, nightMode, autoSubtitles, subtitleLanguage, secondSubtitleLanguage, translateSubtitles, wordLookup, autoSkipIntros,
-    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress,
+    newEpisodeChecks, episodeAlerts, upcomingEpisodes, recommendations, yearlyRecap, discordPresence, traktScrobble, aniListProgress, pinyin,
 )
 
 /** The shared settings of [this] with those of a profile */
@@ -330,7 +333,7 @@ fun Settings.with(own: ProfileSettings) = copy(
     secondSubtitleLanguage = own.secondSubtitleLanguage, translateSubtitles = own.translateSubtitles, autoSkipIntros = own.autoSkipIntros, newEpisodeChecks = own.newEpisodeChecks,
     episodeAlerts = own.episodeAlerts, upcomingEpisodes = own.upcomingEpisodes, recommendations = own.recommendations, yearlyRecap = own.yearlyRecap,
     discordPresence = own.discordPresence, traktScrobble = own.traktScrobble, aniListProgress = own.aniListProgress,
-    wordLookup = own.wordLookup,
+    wordLookup = own.wordLookup, pinyin = own.pinyin,
 )
 
 /** Episodes of a show at the last check, and how many appeared since the user last watched it */
