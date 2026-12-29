@@ -591,14 +591,14 @@ https://developer.android.com/design/ui/tv/samples/jet-fit
                         android:nextFocusUp="@id/result_together_Button"
                         android:nextFocusDown="@id/result_description"
                         android:tag="@string/tv_no_focus_tag"
-                        app:icon="@drawable/ic_baseline_people_24"
+                        app:icon="@drawable/ic_baseline_group_24"
                         app:iconPadding="0dp" />
 
                     <TextView
                         android:id="@+id/result_together_text"
                         style="@style/ResultMarqueeButtonText"
                         android:importantForAccessibility="no"
-                        android:text="@string/together" />
+                        android:text="@string/together_short" />
 
                 </LinearLayout>
 

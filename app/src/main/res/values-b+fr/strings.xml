@@ -854,6 +854,7 @@
     <string name="computer_remote_failed">L\'ordinateur n\'a pas pu l\'ouvrir</string>
     <string name="computer_remote_private">L\'adresse de ce titre contient un mot de passe, qui reste sur cet appareil</string>
     <string name="together">Regarder ensemble</string>
+    <string name="together_short">Ensemble</string>
     <string name="together_des">Vos amis regardent la même chose depuis leurs sources et restent avec vous quand vous faites une pause ou un saut.</string>
     <string name="together_intro">Chacun lit le film depuis ses propres sources. Les pauses, les sauts et l’épisode suivant valent pour tous.</string>
     <string name="together_name">Votre nom, tel que les autres le voient</string>

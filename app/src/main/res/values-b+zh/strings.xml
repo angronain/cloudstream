@@ -872,6 +872,7 @@
     <string name="computer_remote_failed">电脑无法打开</string>
     <string name="computer_remote_private">此影片的地址包含密码，不会离开此设备</string>
     <string name="together">一起看</string>
+    <string name="together_short">一起看</string>
     <string name="together_des">朋友从各自的片源观看同一内容，你暂停或跳转时他们会同步。</string>
     <string name="together_intro">每个人都从自己的片源播放。暂停、跳转和下一集对所有人生效。</string>
     <string name="together_name">你的名字（其他人会看到）</string>

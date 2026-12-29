@@ -833,7 +833,7 @@
                             android:layout_marginTop="5dp"
                             android:layout_marginEnd="0dp"
                             android:text="@string/together"
-                            app:icon="@drawable/ic_baseline_people_24" />
+                            app:icon="@drawable/ic_baseline_group_24" />
 
                         <LinearLayout
                             android:layout_width="match_parent"

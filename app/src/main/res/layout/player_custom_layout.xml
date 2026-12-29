@@ -977,7 +977,7 @@
                                 android:nextFocusRight="@id/player_lock"
                                 android:text="@string/together"
                                 android:visibility="gone"
-                                app:icon="@drawable/ic_baseline_people_24" />
+                                app:icon="@drawable/ic_baseline_group_24" />
 
                         </LinearLayout>
                     </LinearLayout>

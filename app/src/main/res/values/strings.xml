@@ -917,6 +917,7 @@
     <string name="computer_remote_failed">The computer could not open it</string>
     <string name="computer_remote_private">The address of this title has a password in it, which stays on this device</string>
     <string name="together">Watch together</string>
+    <string name="together_short">Together</string>
     <string name="together_des">Friends watch the same from their own sources, and stay with you when you pause or jump.</string>
     <string name="together_intro">Everybody plays the film from their own sources. Pausing, jumping and the next episode happen for all.</string>
     <string name="together_name">Your name, as the others see it</string>

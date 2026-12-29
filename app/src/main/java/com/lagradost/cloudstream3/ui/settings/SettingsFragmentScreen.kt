@@ -190,7 +190,7 @@ object SettingsFragmentScreen : Screen {
             title = R.string.together,
             navigation = R.id.action_navigation_global_to_navigation_settings_together,
             screen = SettingsTogetherScreen,
-            icon = R.drawable.ic_baseline_people_24,
+            icon = R.drawable.ic_baseline_group_24,
             subtitle = persistentListOf(R.string.together_name, R.string.together_relay)
         ),
         SettingsNavigation(

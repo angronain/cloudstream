@@ -45,7 +45,7 @@ object SettingsTogetherScreen : SearchableSettings {
                     Preference.PreferenceItem.TextPreference(
                         title = stringResource(R.string.together),
                         subtitle = stringResource(R.string.together_des),
-                        icon = painterResource(R.drawable.ic_baseline_people_24),
+                        icon = painterResource(R.drawable.ic_baseline_group_24),
                         onClick = { TogetherHost.show() }
                     ),
                     Preference.PreferenceItem.TextPreference(
