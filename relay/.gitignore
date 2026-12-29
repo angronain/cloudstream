@@ -1,0 +1,3 @@
+# What wrangler keeps while it uploads
+.wrangler/
+node_modules/
