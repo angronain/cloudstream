@@ -179,8 +179,9 @@ class RelayLink private constructor(
         private const val QUOTA_WAIT_MS = 10 * 60_000L
         private val timer = Timer("Relay of a room", true)
 
-        fun host(client: OkHttpClient, relay: RelayAddress, secrets: RoomSecrets, listener: LinkListener) =
-            RelayLink(client, relay, secrets.room, RoomCrypto.hex(RoomCrypto.randomBytes(16)), listener).apply { connect() }
+        /** [token] is the same each time for an evening that was planned, so its host can take it up again after the app was closed */
+        fun host(client: OkHttpClient, relay: RelayAddress, secrets: RoomSecrets, listener: LinkListener, token: String = RoomCrypto.hex(RoomCrypto.randomBytes(16))) =
+            RelayLink(client, relay, secrets.room, token, listener).apply { connect() }
 
         fun guest(client: OkHttpClient, relay: String, secrets: RoomSecrets, listener: LinkListener) =
             RelayLink(client, RelayAddress(relay), secrets.room, null, listener).apply { connect() }

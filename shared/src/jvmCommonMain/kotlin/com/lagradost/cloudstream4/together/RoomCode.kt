@@ -72,6 +72,8 @@ data class Invite(
     val hostPrint: List<Byte>? = null,
     val relay: String? = null,
     val places: List<HomePlace> = emptyList(),
+    /** When the room will be open. Null for one that is open already. */
+    val evening: Evening? = null,
 ) {
     override fun toString() = "Invite"
 
@@ -86,6 +88,14 @@ data class Invite(
             places.forEach {
                 writeUTF(it.host)
                 writeShort(it.port)
+            }
+            // Behind everything else, where versions before 4.16 do not look: for them it is an invite to a room that is not open yet
+            evening?.let {
+                writeInt((it.at / 60_000).toInt())
+                val name = it.title?.let { title -> cleanText(title.name, Evening.MAX_NAME) }.orEmpty()
+                writeUTF(name)
+                writeShort(it.title?.year ?: 0)
+                writeByte(when (it.title?.movie) { null -> 0; true -> 1; false -> 2 })
             }
         }
         val content = bytes.toByteArray()
@@ -127,13 +137,21 @@ data class Invite(
                     val print = ByteArray(RoomKeyPair.PRINT).also(::readFully)
                     val address = readUTF().takeIf { it.isNotEmpty() }?.let { RelayAddress.read(it, allowPlain) ?: return null }
                     val places = List(readUnsignedByte().also { if (it > MAX_PLACES) return null }) { HomePlace(readUTF(), readUnsignedShort()) }
-                    Invite(code, print.toList(), address?.url, places.filter { isUsable(it, allowPlain) })
+                    Invite(code, print.toList(), address?.url, places.filter { isUsable(it, allowPlain) }, if (available() > 0) evening().takeIf { it.at > 0 } else null)
                 }
             } catch (_: IOException) {
                 null
             } catch (_: IllegalArgumentException) {
                 null
             }
+        }
+
+        private fun DataInputStream.evening(): Evening {
+            val at = readInt() * 60_000L
+            val name = cleanText(readUTF(), Evening.MAX_NAME)
+            val year = readUnsignedShort()
+            val movie = when (readUnsignedByte()) { 1 -> true; 2 -> false; else -> null }
+            return Evening(at, if (name.isEmpty()) null else RoomTitle(name, year, movie).cleaned())
         }
 
         private val address = Regex("""[0-9A-Fa-f.:]{3,45}""")

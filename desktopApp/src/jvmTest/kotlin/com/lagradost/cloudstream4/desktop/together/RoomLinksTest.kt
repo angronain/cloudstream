@@ -1,11 +1,13 @@
 package com.lagradost.cloudstream4.desktop.together
 
 import com.lagradost.cloudstream4.together.Ending
+import com.lagradost.cloudstream4.together.Evening
 import com.lagradost.cloudstream4.together.GuestRoom
 import com.lagradost.cloudstream4.together.HomePlace
 import com.lagradost.cloudstream4.together.Invite
 import com.lagradost.cloudstream4.together.LinkTrouble
 import com.lagradost.cloudstream4.together.MoveKind
+import com.lagradost.cloudstream4.together.PlannedEvening
 import com.lagradost.cloudstream4.together.RelayAddress
 import com.lagradost.cloudstream4.together.RoomSession
 import com.lagradost.cloudstream4.together.RoomTitle
@@ -91,6 +93,14 @@ class RoomLinksTest {
     }
 
     @Test
+    fun `an evening that was planned is found at home without a relay`() {
+        val plan = PlannedEvening.plan(Evening(System.currentTimeMillis()), null, "")
+        val guest = join(assertNotNull(Invite.read(plan.invite.link())))
+        RoomSession.host("Alex", client, null, onlyHere = true, searchPort, plan.copy(openings = 1)).also { sessions += it }
+        waitFor("joining", 20) { guest.guest.hasJoined }
+    }
+
+    @Test
     fun `strangers on the network get nowhere`() {
         val host = host()
         val place = host.invite!!.places.single()
@@ -152,6 +162,36 @@ class RoomLinksTest {
         val friend = join(host.invite!!.copy(places = emptyList()), away)
         waitFor("a friend with the new code") { friend.guest.hasJoined }
         assertTrue(!again.guest.hasJoined)
+    }
+
+    @Test
+    fun `an evening that was planned is opened with the code of its invite, also twice`() {
+        val address = startRelay()
+        // Made days before, and kept in a file since then
+        val plan = PlannedEvening.plan(Evening(System.currentTimeMillis() + 60_000, film), address, "")
+        val invite = assertNotNull(Invite.read(plan.invite.link(), allowPlain = true))
+        assertEquals(film, invite.evening?.title)
+        val away = DatagramSocket().use { it.localPort }
+        // Somebody is early
+        val sam = join(invite, away)
+        waitFor("no room yet") { sam.relayTrouble == LinkTrouble.NoRoom }
+        val first = RoomSession.host("Alex", client, address, onlyHere = true, searchPort, plan.copy(openings = 1)).also { sessions += it }
+        assertEquals(plan.invite.code, first.invite!!.code)
+        assertEquals(plan.invite.hostPrint, first.invite!!.hostPrint)
+        waitFor("Sam", 20) { sam.guest.hasJoined }
+        repeat(5) { first.room.move(MoveKind.Seek, it * 60_000L) }
+        first.room.move(MoveKind.Open, title = film)
+        waitFor("the title") { sam.room.state?.title == film }
+
+        // The host's app was closed by force: the relay still knows the room, and Sam is still in it
+        val lost = first.javaClass.getDeclaredField("isClosed").apply { isAccessible = true }
+        lost.set(first, true)
+        first.javaClass.getDeclaredField("relayLink").apply { isAccessible = true }.get(first).let { it.javaClass.getMethod("close", Boolean::class.java).invoke(it, false) }
+        val second = RoomSession.host("Alex", client, address, onlyHere = true, DatagramSocket().use { it.localPort }, plan.copy(openings = 2)).also { sessions += it }
+        waitFor("Sam again", 20) { second.room.state!!.people.any { it.name == "Sam" } }
+        val next = film.copy(name = "Another Film")
+        second.room.move(MoveKind.Open, title = next)
+        waitFor("the next title", 20) { sam.room.state?.title == next }
     }
 
     @Test

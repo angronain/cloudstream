@@ -28,6 +28,10 @@ class RoomMember(var name: String, private val now: () -> Long) {
     var look = PlayerLook(Doing.Away)
     var isLeaving = false
     var wantsMarks = false
+    /** Nobody here has the title, so the others are asked where they have it from */
+    var asksSource = false
+    /** What this person agreed to tell of it. Forgotten with the title, like the question. */
+    var source: TitleSource? = null
     /** The last jump the player has done, see [MemberStatus.jump] */
     var jumpDone = 0L
 
@@ -44,6 +48,10 @@ class RoomMember(var name: String, private val now: () -> Long) {
         if (next.echoSentAt != 0L) clock.learnFromAnswer(next.echoSentAt, next.echoArrivedAt, next.sentAt, arrival)
         roomTime?.let { delayMs = (it - next.sentAt).coerceIn(0, MAX_DELAY) }
         while (moves.isNotEmpty() && moves.first().number <= next.acknowledged) moves.removeFirst()
+        if (next.opened != state?.opened) {
+            asksSource = false
+            source = null
+        }
         // The marks only come once
         state = if (next.marks == null) next.copy(marks = state?.marks?.takeIf { state?.opened == next.opened }) else next
     }
@@ -64,6 +72,7 @@ class RoomMember(var name: String, private val now: () -> Long) {
 
     fun status() = MemberStatus(
         name, now(), look.doing, (look.positionMs - shiftMs).coerceAtLeast(0), look.lengthMs, jumpDone, delayMs, moves.toList(), reaction, wantsMarks && state?.marks == null, isLeaving,
+        if (asksSource || source != null) SourceWord(state?.opened ?: 0, asksSource, source) else null,
     )
 
     /** Null as long as there is nothing to follow, or this person just did something the host has not answered yet */

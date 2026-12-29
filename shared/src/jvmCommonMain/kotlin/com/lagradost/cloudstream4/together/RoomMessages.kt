@@ -96,6 +96,8 @@ data class MemberStatus(
     /** Asks for [RoomState.marks] */
     val wantsMarks: Boolean = false,
     val isLeaving: Boolean = false,
+    /** Null from versions before 4.16 */
+    val word: SourceWord? = null,
 )
 
 /** One of [Reaction.ALL]. [number] goes up, so the same one can be sent again */
@@ -161,6 +163,10 @@ data class RoomState(
     val code: String? = null,
     /** When lines are spoken in the host's video, in tenths of a second, to compare two versions of a film with */
     val marks: List<Int>? = null,
+    /** Who asks where the others watch the title from. Null when the host's version is before 4.16 and does not pass it on. */
+    val asking: List<Int>? = null,
+    /** What was told, only for those who asked */
+    val sources: List<ToldSource> = emptyList(),
 )
 
 /**
@@ -239,6 +245,18 @@ internal object RoomWire {
         text(MAX_NAME), maybe(::readInt), maybe(::readBoolean), maybe(::readInt), maybe { text(12) }, maybe(::readInt), maybe(::readInt),
     ).cleaned()
 
+    private fun DataOutputStream.source(source: TitleSource) {
+        text(source.name)
+        text(source.repository)
+    }
+
+    /** Null for an address nobody should be sent to, whatever the app of the other person thinks of it */
+    private fun DataInputStream.source(): TitleSource? {
+        val name = text(TitleSource.MAX_NAME)
+        // With room for one more, as one that is too long would be cut to another address
+        return TitleSource.of(name, text(TitleSource.MAX_ADDRESS + 1))
+    }
+
     private fun DataOutputStream.reaction(reaction: Reaction) {
         writeInt(reaction.number)
         writeByte(reaction.index)
@@ -264,12 +282,19 @@ internal object RoomWire {
         maybe(status.reaction) { reaction(it) }
         writeBoolean(status.wantsMarks)
         writeBoolean(status.isLeaving)
+        // From here on since 4.16, versions before do not read this far
+        maybe(status.word) { word ->
+            writeLong(word.opened)
+            writeBoolean(word.asks)
+            maybe(word.source) { source(it) }
+        }
     }
 
     fun readStatus(bytes: ByteArray): MemberStatus? = read(bytes, STATUS) {
         MemberStatus(
             text(MAX_NICKNAME), time(), choice(), position(), position(), count(), position(),
             list(MAX_MOVES) { Move(count(), choice(), position(), maybe { title() }) }, maybe { reaction() }, readBoolean(), readBoolean(),
+            if (available() > 0) maybe { SourceWord(count(), readBoolean(), maybe { source() }) } else null,
         )
     }
 
@@ -319,6 +344,12 @@ internal object RoomWire {
                 writeByte(gap)
             }
         }
+        // From here on since 4.16, versions before do not read this far
+        maybe(state.asking) { asking -> list(asking, MAX_PEOPLE) { writeByte(it) } }
+        list(state.sources, MAX_PEOPLE) {
+            writeByte(it.id)
+            source(it.source)
+        }
     }
 
     fun readState(bytes: ByteArray): RoomState? = read(bytes, STATE) {
@@ -340,6 +371,8 @@ internal object RoomWire {
                     last
                 }
             },
+            if (available() > 0) maybe { list(MAX_PEOPLE) { readUnsignedByte() } } else null,
+            if (available() > 0) list(MAX_PEOPLE) { readUnsignedByte() to source() }.mapNotNull { (id, source) -> source?.let { ToldSource(id, it) } } else emptyList(),
         )
     }
 

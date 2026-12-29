@@ -45,6 +45,22 @@ abstract class Room internal constructor(name: String, protected val now: () -> 
     /** Asks for the times at which something is said in the host's video, see [RoomState.marks] */
     fun wantMarks() = synchronized(this) { member.wantsMarks = true }
 
+    /** If this person asks the others where they have the title from. Only works if [RoomState.asking] is not null. */
+    var asksSource: Boolean
+        get() = synchronized(this) { member.asksSource }
+        set(value) {
+            synchronized(this) { member.asksSource = value }
+            tick()
+        }
+
+    /** What this person agreed to tell those who ask, for this title only */
+    var toldSource: TitleSource?
+        get() = synchronized(this) { member.source }
+        set(value) {
+            synchronized(this) { member.source = value }
+            tick()
+        }
+
     /** Sends what is due. Call it about ten times a second. */
     abstract fun tick()
 
@@ -64,15 +80,22 @@ abstract class Room internal constructor(name: String, protected val now: () -> 
 }
 
 /** The room of this app's own. Everybody else talks to it, see [RoomHost] for what it decides. */
-class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) : Room(name, now) {
+class HostRoom private constructor(name: String, secrets: RoomSecrets, private val key: RoomKeyPair, private val opening: Int, now: () -> Long) : Room(name, now) {
+    constructor(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) : this(name, secrets, RoomKeyPair(), 0, now)
+
+    /** With the key that is in the invites to this evening. [secrets] are those of its code. */
+    constructor(name: String, secrets: RoomSecrets, evening: PlannedEvening, now: () -> Long = ::ticksMs) :
+        this(name, secrets, evening.key?.let(RoomKeyPair::restore) ?: RoomKeyPair(), evening.openings, now)
+
     private class Guest(val channel: RoomChannel, val id: Int, var peer: RoomPeer) {
         var sentAt = Long.MIN_VALUE / 2
         var hasMarks = 0L
     }
 
     private val host = RoomHost(now, SILENT_MS)
-    private val key = RoomKeyPair()
     private val guests = LinkedHashMap<String, Guest>()
+    /** Of everybody who was in, so that who comes back after a long silence goes on with the same numbers. From the start again their app would take all of it for old. */
+    private val channels = LinkedHashMap<String, RoomChannel>()
     /** Who was sent away, they are told once more if they ask */
     private val removed = LinkedHashMap<String, Pair<RoomChannel, RoomEnd>>()
     /** Each one costs a little work, so nobody can keep this computer busy with them */
@@ -86,6 +109,7 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
     private var hasNewCode = false
 
     val print: List<Byte> = key.print.toList()
+    internal val relayToken: String get() = key.relayToken()
     override val isHost get() = true
     override var ending: Ending? = null
         private set
@@ -105,6 +129,7 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
         if (id == PersonState.HOST_ID) return@synchronized
         val entry = guests.entries.firstOrNull { it.value.id == id } ?: return@synchronized
         guests.remove(entry.key)
+        channels.keys.retainAll(guests.keys)
         dismiss(entry.key, entry.value.channel, entry.value.peer, RoomEnd.Removed)
         host.leave(id, removed = true)
         secrets = next
@@ -135,9 +160,9 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
             return true
         }
         val known = guests[name]
-        val channel = known?.channel ?: run {
+        val channel = known?.channel ?: channels[name] ?: run {
             if (!newcomers.take()) return true
-            RoomChannel.ofHost(secrets, key, public) ?: return false
+            RoomChannel.ofHost(secrets, key, public, opening) ?: return false
         }
         // One that came twice is no harm, both ways are used while it is not clear which one works
         val bytes = channel.open(packet) ?: return known != null
@@ -156,6 +181,8 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
                 dismiss(name, channel, peer, RoomEnd.Full)
                 return true
             }
+            channels[name] = channel
+            while (channels.size > MAX_CHANNELS) channels.remove(channels.keys.first { it !in guests && it != name })
             Guest(channel, id, peer).also { guests[name] = it }
         }
         guest.peer = peer
@@ -184,7 +211,7 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
         member.received(own)
         guests.values.removeAll { !host.isHere(it.id) }
         // All that others should know at once
-        val shown = listOf(own.title, own.opened, own.isPlaying, own.timeline, own.jump, own.people, own.news, own.allFinished, secrets.code)
+        val shown = listOf(own.title, own.opened, own.isPlaying, own.timeline, own.jump, own.people, own.news, own.allFinished, secrets.code, host.words)
         val isNew = shown != lastSent
         lastSent = shown
         guests.values.forEach { guest ->
@@ -200,6 +227,11 @@ class HostRoom(name: String, secrets: RoomSecrets, now: () -> Long = ::ticksMs) 
         host.close()
         guests.values.forEach { sendTo(it) }
         ending = Ending.Closed
+    }
+
+    private companion object {
+        /** More than ever come and go in an evening */
+        const val MAX_CHANNELS = 64
     }
 }
 
@@ -295,7 +327,7 @@ class GuestRoom(name: String, secrets: RoomSecrets, private val hostPrint: List<
         }
         member.isLeaving = isLeaving
         val status = member.status()
-        val shown = listOf(status.doing, status.jump, status.moves, status.reaction, status.wantsMarks, status.isLeaving, status.name)
+        val shown = listOf(status.doing, status.jump, status.moves, status.reaction, status.wantsMarks, status.isLeaving, status.name, status.word)
         val every = when {
             status.moves.isNotEmpty() -> AGAIN_MS
             best?.isDirect == true -> DIRECT_EVERY_MS

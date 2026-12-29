@@ -123,13 +123,13 @@ class RoomSession private constructor(
         private const val ASLEEP_MS = 5_000L
         private const val CHANGE_MS = 30_000L
 
-        /** Opens a room. Takes a moment, not for the thread of the screen. [searchPort] and [onlyHere] are for tests on one computer. */
-        fun host(name: String, client: OkHttpClient, relay: RelayAddress?, onlyHere: Boolean = false, searchPort: Int? = null): RoomSession {
-            val secrets = RoomSecrets(RoomCode.create())
-            val room = HostRoom(name, secrets)
+        /** Opens a room, the one of [evening] if it was planned. Takes a moment, not for the thread of the screen. [searchPort] and [onlyHere] are for tests on one computer. */
+        fun host(name: String, client: OkHttpClient, relay: RelayAddress?, onlyHere: Boolean = false, searchPort: Int? = null, evening: PlannedEvening? = null): RoomSession {
+            val secrets = RoomSecrets(evening?.invite?.code ?: RoomCode.create())
+            val room = if (evening == null) HostRoom(name, secrets) else HostRoom(name, secrets, evening)
             return RoomSession(room, client, relay, onlyHere).apply {
                 homeHost = if (searchPort == null) HomeHost(secrets, room, onlyHere) else HomeHost(secrets, room, onlyHere, searchPort)
-                relayLink = relay?.let { RelayLink.host(client, it, secrets, room) }
+                relayLink = relay?.let { if (evening == null) RelayLink.host(client, it, secrets, room) else RelayLink.host(client, it, secrets, room, room.relayToken) }
                 start()
             }
         }
