@@ -70,14 +70,15 @@ internal fun PlanEvening(choice: EveningChoice) {
     val relay by TogetherSettings.relay.collectAsState()
     val focus = remember { FocusRequester() }
     Text(stringResource(R.string.together_plan_des), style = MaterialTheme.typography.bodyMedium)
+    // Up here, as a remote only gets to the end of what has buttons
+    if (relay == null) Hint(stringResource(R.string.together_plan_home))
+    if (choice.isFull) Hint(stringResource(R.string.together_plan_full_format, EveningBook.MAX), isError = true)
     Moment(choice.at)
     Steps(stringResource(R.string.together_plan_day), listOf(-7, -1, 1, 7), focus) { choice.move(days = it) }
     Steps(stringResource(R.string.together_plan_minutes), listOf(-60, -15, 15, 60)) { choice.move(minutes = it) }
     choice.title?.let { title ->
         Choice(stringResource(R.string.together_plan_title_format, title.text(context)), stringResource(if (choice.saysTitle) R.string.yes else R.string.no)) { choice.saysTitle = !choice.saysTitle }
     }
-    if (relay == null) Hint(stringResource(R.string.together_plan_home))
-    if (choice.isFull) Hint(stringResource(R.string.together_plan_full_format, EveningBook.MAX), isError = true)
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 

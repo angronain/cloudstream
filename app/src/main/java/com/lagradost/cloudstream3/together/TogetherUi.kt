@@ -192,7 +192,7 @@ private fun ColumnScope.StartOrJoin() {
     }
     PlannedEvenings()
     Choice(stringResource(R.string.together_open), first = true) { Together.hostSuggested() }
-    Choice(stringResource(R.string.together_plan)) { Together.planSuggested() }
+    if (Evenings.book.evenings.collectAsState().value.size < EveningBook.MAX) Choice(stringResource(R.string.together_plan)) { Together.planSuggested() }
     Choice(stringResource(R.string.together_code)) { isTyping = true }
     Choice(stringResource(R.string.together_paste)) {
         val invite = context.copied()?.let { Invite.read(it, relay?.url) }

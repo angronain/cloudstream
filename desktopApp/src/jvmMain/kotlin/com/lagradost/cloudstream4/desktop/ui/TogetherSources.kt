@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 /** The source [source] is on this computer already, by the name searches know it by. Null if it is not installed. */
 private fun installedName(source: TitleSource): String? {
-    val plugin = AppData.plugins.value.firstOrNull { it.repositoryUrl == source.repository && (it.name == source.name || it.internalName == source.name) } ?: return null
+    val plugin = AppData.plugins.value.firstOrNull { it.repositoryUrl == source.repository && it.internalName == source.name } ?: return null
     return PluginManager.providers().firstOrNull { it.sourcePlugin == plugin.filePath }?.name
 }
 

@@ -345,7 +345,8 @@ internal object Together {
     fun sourceOf(media: MediaEntry): TitleSource? {
         val file = PluginManager.providers().firstOrNull { it.name == media.apiName }?.sourcePlugin ?: return null
         val plugin = AppData.plugins.value.firstOrNull { it.filePath == file } ?: return null
-        return TitleSource.of(plugin.name, plugin.repositoryUrl)
+        // The name phones know it by as well
+        return TitleSource.of(plugin.internalName, plugin.repositoryUrl)
     }
 
     /** The title among the downloads, with the other episodes that are there too. Only plays what is on this computer. */
