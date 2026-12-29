@@ -255,11 +255,11 @@ class SeveralConnectionsTest {
     }
 
     @Test
-    fun encryptedSegmentsAreLeftToThePlayer() {
-        val server = server(CappedServer())
+    fun encryptedSegmentsAreGivenToThePlayerAsTheyAre() {
+        val server = server(CappedServer(perConnection = 2 shl 20))
         val all = server.stream(6, 100_000, head = "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n")
         assertContentEquals(all, server.play().second)
-        assertEquals(1, server.peak.get())
+        assertEquals(6, server.asked.count { it.path.endsWith(".ts") })
     }
 
     @Test
@@ -268,7 +268,7 @@ class SeveralConnectionsTest {
         val head = "#EXTM3U\n#EXTINF:4,\n1.ts\n#EXTINF:4,\n../2.ts?a=b\n"
         assertEquals(listOf("https://a.example/x/1.ts", "https://a.example/2.ts?a=b"), HlsPlaylist.segments(base, head))
         assertEquals(2, HlsPlaylist.segments(base, "#EXT-X-KEY:METHOD=NONE\n$head")?.size)
-        assertNull(HlsPlaylist.segments(base, "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n$head"))
+        assertEquals(2, HlsPlaylist.segments(base, "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n$head")?.size)
         assertNull(HlsPlaylist.segments(base, "#EXTM3U\n#EXTINF:4,\n#EXT-X-BYTERANGE:10@0\n1.ts\n"))
         val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhigh.m3u8\n"
         assertNull(HlsPlaylist.segments(base, master))

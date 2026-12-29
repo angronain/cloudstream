@@ -76,6 +76,7 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.VideoDecoding
 import com.lagradost.cloudstream4.desktop.player.Vlc
 import com.lagradost.cloudstream4.desktop.player.subtitleLanguages
+import com.lagradost.cloudstream4.desktop.player.text.SubtitleLook
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordSettings
 import com.lagradost.cloudstream4.desktop.update.UpdateState
 import com.lagradost.cloudstream4.desktop.update.Updater
@@ -255,6 +256,7 @@ fun SettingsScreen() {
                 tr("Some sites limit how fast each connection is. Videos and downloads then use up to six at once, and only as many as really help."),
                 settings.severalConnections,
             ) { on -> AppData.updateSettings { it.copy(severalConnections = on) } }
+            LoadWhilePausedSetting(settings)
             SwitchRow(
                 tr("Skip intros automatically"),
                 tr("Skips intros and recaps once, with a button to go back. Credits are never skipped by themselves."),
@@ -288,13 +290,34 @@ fun SettingsScreen() {
                         label = { Text("$scale%") })
                 }
             }
-            SwitchRow(tr("Dark background"), tr("A box behind the text, easier to read on bright scenes"), settings.subtitleBackground) { value ->
-                AppData.updateSettings { it.copy(subtitleBackground = value) }
+            Text(tr("Text style"), style = MaterialTheme.typography.bodyMedium)
+            val current = settings.subtitleLook.takeIf { settings.appSubtitles || it != SubtitleLook.Shadow } ?: SubtitleLook.Outline
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOfNotNull(
+                    SubtitleLook.Outline to tr("Outline"),
+                    // VLC has none without a line
+                    if (settings.appSubtitles) SubtitleLook.Shadow to tr("Shadow") else null,
+                    SubtitleLook.Box to tr("Dark background"),
+                ).forEach { (look, name) ->
+                    FilterChip(current == look, {
+                        AppData.updateSettings { it.copy(subtitleBackground = look == SubtitleLook.Box, subtitleShadow = look == SubtitleLook.Shadow) }
+                    }, label = { Text(name) })
+                }
             }
-            // VLC reads these once, when the player first opens
+            SwitchRow(
+                tr("Sharp subtitles"),
+                tr("Draws them at the resolution of your screen instead of into the video. VLC still draws those that are pictures or have a design of their own."),
+                settings.appSubtitles,
+            ) { on -> AppData.updateSettings { it.copy(appSubtitles = on) } }
+            if (settings.appSubtitles) SwitchRow(
+                tr("Subtitles in the black bar"),
+                tr("Below the picture of a wide film, when there is room"),
+                settings.subtitlesInBar,
+            ) { on -> AppData.updateSettings { it.copy(subtitlesInBar = on) } }
+            // VLC reads size and style once, when the player first opens
             if (Vlc.isStarted) {
                 Text(
-                    tr("Changes apply after restarting CloudStream."),
+                    if (settings.appSubtitles) tr("Subtitles drawn by VLC change after restarting CloudStream.") else tr("Changes apply after restarting CloudStream."),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

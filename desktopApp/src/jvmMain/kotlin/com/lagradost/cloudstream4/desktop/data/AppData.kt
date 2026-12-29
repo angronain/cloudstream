@@ -212,6 +212,10 @@ data class Settings(
     val otherExtensions: Boolean = true,
     /** Loads videos and downloads over a few connections at once, for hosts that give each one only so much speed */
     val severalConnections: Boolean = true,
+    /** Goes on loading a paused video, see LoadedParts */
+    val loadWhilePaused: Boolean = true,
+    /** How many gigabytes of the disk that may take for as long as the video is open, 0 only uses memory */
+    val loadedDiskGb: Int = 5,
     /** Empty means ~/Downloads/CloudStream */
     val downloadDirectory: String = "",
     /** How many of the next episodes are kept downloaded, for the shows where that is turned on */
@@ -236,6 +240,12 @@ data class Settings(
     val subtitleScale: Int = 100,
     /** A dark box behind subtitles, easier to read on bright scenes */
     val subtitleBackground: Boolean = false,
+    /** A soft shadow around subtitles in place of a line, without the box. Only where the app draws them */
+    val subtitleShadow: Boolean = false,
+    /** Below the picture of a wide film where the screen is black, if there is room */
+    val subtitlesInBar: Boolean = false,
+    /** Draws subtitles at the resolution of the screen, off leaves all of them to VLC. See SubtitleRule. */
+    val appSubtitles: Boolean = true,
     /** Turns on subtitles in [subtitleLanguage] when a video starts */
     val autoSubtitles: Boolean = true,
     /** Language code of the subtitles picked automatically, empty follows the app language */
@@ -270,6 +280,8 @@ data class Settings(
     val togetherName: String = "",
     /** The user's own relay for watching together with people elsewhere, with its key, see the folder relay. Empty is at home only. */
     val togetherRelay: String = "",
+    /** Those phones can see and steer what plays here, and open titles, while they are at home. Only with [phoneSync] */
+    val phoneRemote: Boolean = true,
     /** Shows what is playing on the Discord profile */
     val discordPresence: Boolean = false,
     /** Another Discord application to show instead of CloudStream's, from discord.com/developers/applications */

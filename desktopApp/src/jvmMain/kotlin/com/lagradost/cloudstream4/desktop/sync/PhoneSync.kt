@@ -61,6 +61,7 @@ object PhoneSync {
             Profiles::checkPin,
             { PhoneSuggestions.instance.rows(it) },
             PhoneSuggestions::refreshSoon,
+            PhoneRemotes::of,
         )
     }
 

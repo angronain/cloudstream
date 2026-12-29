@@ -23,8 +23,10 @@ import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.subtitles.inside.InsideSubtitles
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import com.lagradost.cloudstream4.desktop.ui.SecondSubtitle
+import com.lagradost.cloudstream4.desktop.ui.rememberInsideFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,10 +77,10 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** Languages with a dictionary, none while this is turned off */
     var languages by mutableStateOf(emptySet<WordLanguage>())
         internal set
-    /** What VLC shows, when that is a file with text */
+    /** The first subtitle, when that is a file with text */
     var first by mutableStateOf<WordLines?>(null)
         internal set
-    /** What the app shows */
+    /** The one in the other language */
     var second by mutableStateOf<WordLines?>(null)
         internal set
     internal var secondDelayMs by mutableStateOf(0L)
@@ -96,7 +98,10 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** A TV shows its own subtitles, there is nothing to click here */
     val isOn: Boolean get() = languages.isNotEmpty() && engine.remote == null
 
-    /** The line that VLC shows now, if words of it can be looked up */
+    /** If the app draws the first subtitle, its words are clicked right there */
+    val isFirstOurs: Boolean get() = engine.ownLines != null
+
+    /** The line that the first subtitle shows now, if words of it can be looked up */
     fun firstLine(): WordLine? = first?.takeIf { isOn && it.canLookUp(languages) }?.at(engine.timeMs - engine.subtitleDelayMs)
 
     private fun linesOf(isSecond: Boolean) = (if (isSecond) second else first)?.takeIf { it.canLookUp(languages) }
@@ -212,7 +217,7 @@ internal fun fileOfTrack(tracks: List<Track>, id: Int, files: List<SubtitleFile>
 
 /** [WordPlayer] for what plays in the player, only reads the subtitle files while a dictionary for them is there */
 @Composable
-fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable, files: List<SubtitleFile>): WordPlayer {
+fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean, library: ProfileData, media: MediaEntry, playable: Playable, files: List<SubtitleFile>, inside: InsideSubtitles? = null): WordPlayer {
     val scope = rememberCoroutineScope()
     val player = remember(engine) { WordPlayer(engine, scope) }
     if (!isOn) {
@@ -232,7 +237,11 @@ fun rememberWordPlayer(engine: VlcEngine, second: SecondSubtitle, isOn: Boolean,
             LoggedTitle.of(media, if (playable.episode != null) false else null).copy(posterUrl = null) to episode
         }
     }
-    val file = engine.subtitleFile ?: remember(files, engine.subtitleTracks, engine.subtitleTrack) { fileOfTrack(engine.subtitleTracks, engine.subtitleTrack, files) }
+    val nextTo = remember(files, engine.subtitleTracks, engine.subtitleTrack) { fileOfTrack(engine.subtitleTracks, engine.subtitleTrack, files) }
+    // One inside the video is only read when a dictionary has its words
+    val shown = engine.subtitleTracks.firstOrNull { it.id == engine.subtitleTrack }?.name.orEmpty()
+    val insideFile = rememberInsideFile(engine, inside, isWanted = nextTo == null && engine.remote == null && player.languages.any { SubtitleLanguage.matches(it.code, shown) })
+    val file = engine.subtitleFile ?: nextTo ?: insideFile
     LaunchedEffect(file, installed.isEmpty()) {
         player.first = null
         if (file != null && installed.isNotEmpty()) player.first = withContext(Dispatchers.IO) { runCatching { WordLines.read(file) }.onFailure { logError(it) }.getOrNull() }

@@ -193,6 +193,12 @@ class SeekPreviews internal constructor(
         /** Hosts that cut off the video when something else is asked for, until the app is started again */
         private val singleConnection = ConcurrentHashMap.newKeySet<String>()
 
+        /** Also for others that ask a host for more than the video, see InsideSubtitles */
+        internal fun isLeftAlone(host: String): Boolean = host in singleConnection
+        internal fun leaveAlone(host: String) {
+            singleConnection += host
+        }
+
         /** Null when there can be no pictures of [link] */
         fun of(link: ExtractorLink, lengthMs: Long): SeekPreviews? {
             if (link.type != ExtractorLinkType.VIDEO && link.type != ExtractorLinkType.M3U8) return null

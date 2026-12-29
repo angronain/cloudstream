@@ -54,7 +54,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +67,7 @@ import com.lagradost.cloudstream4.desktop.generated.resources.bookmark
 import com.lagradost.cloudstream4.desktop.generated.resources.bookmark_border
 import com.lagradost.cloudstream4.desktop.generated.resources.close
 import com.lagradost.cloudstream4.desktop.generated.resources.volume_up
+import com.lagradost.cloudstream4.desktop.player.text.SubtitleStage
 import com.lagradost.cloudstream4.desktop.ui.videoSize
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
@@ -126,7 +126,8 @@ fun WordLayer(player: WordPlayer, aspect: Float?, scale: Int, controlsVisible: B
         }
         return
     }
-    if (!controlsVisible) return
+    // What the app draws has its words where they are, see [WordTargets]
+    if (!controlsVisible || player.isFirstOurs) return
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
@@ -173,33 +174,28 @@ fun WordLayer(player: WordPlayer, aspect: Float?, scale: Int, controlsVisible: B
 }
 
 /** The buttons under the video, with the seek bar, and the title over it */
-private val CONTROLS = 104.dp
+internal val CONTROLS = 104.dp
 private val TITLE = 88.dp
 
-/** Makes the words of the second subtitle clickable right where the app draws them. [lines] are its lines with where they are */
+/** Makes the words of the subtitles clickable right where the app draws them */
 @Composable
-fun WordTargets(player: WordPlayer, lines: List<Pair<TextLayoutResult, Offset>>) {
+internal fun WordTargets(player: WordPlayer, items: List<SubtitleStage.Item>) {
     if (!player.isOn || player.card != null) return
     val density = LocalDensity.current
-    lines.forEach { (layout, at) ->
-        val text = layout.layoutInput.text.text
-        val words by produceState(emptyList<LineWord>(), text, player.second) { value = player.wordsOf(text, isSecond = true) }
+    items.forEach { item ->
+        val text = item.block.text.text
+        val words by produceState(emptyList<LineWord>(), text, if (item.isSecond) player.second else player.first) { value = player.wordsOf(text, item.isSecond) }
         words.forEach { word ->
             if (word.span.end > text.length) return@forEach
-            parts(layout, word.span).forEach { box ->
+            item.block.boxes(word.span.start, word.span.end).forEach { box ->
                 WordBox(
-                    word.span.of(text), Modifier.offset { IntOffset((at.x + box.left).roundToInt(), (at.y + box.top).roundToInt()) }
+                    word.span.of(text), Modifier.offset { IntOffset((item.at.x + box.left).roundToInt(), (item.at.y + box.top).roundToInt()) }
                         .size(with(density) { box.width.toDp() }, with(density) { box.height.toDp() }),
                     0.22f,
-                ) { player.open(WordLine(text, 0), words, word, isSecond = true) }
+                ) { player.open(WordLine(text, item.cue.startMs), words, word, item.isSecond) }
             }
         }
     }
-}
-
-/** Where a word is, in more than one place when it goes on in the next line */
-internal fun parts(layout: TextLayoutResult, span: WordSpan): List<Rect> = (span.start until span.end).groupBy(layout::getLineForOffset).values.map { characters ->
-    characters.map(layout::getBoundingBox).reduce { a, b -> Rect(minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom)) }
 }
 
 @Composable

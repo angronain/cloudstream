@@ -11,7 +11,6 @@ import com.lagradost.cloudstream4.desktop.player.SubtitleCues
 import com.lagradost.cloudstream4.desktop.player.SubtitleLanguage
 import com.lagradost.cloudstream4.desktop.ui.SecondPlace
 import com.lagradost.cloudstream4.desktop.ui.secondPlace
-import com.lagradost.cloudstream4.desktop.ui.textTop
 import com.lagradost.cloudstream4.desktop.ui.videoSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -105,48 +104,64 @@ class SecondSubtitleTest {
 
     private val second = 1_000_000_000L
 
+    /** Text is there at once, a picture takes a moment from VLC to the screen */
+    private val late = 14L
+
     @Test
     fun goesOnBetweenTheTimesOfThePlayer() {
         val clock = SubtitleClock()
         clock.update(10_000, true, 1f, 0)
-        assertEquals(10_000, clock.at(0))
-        assertEquals(10_250, clock.at(second / 4))
+        assertEquals(10_000 - late, clock.at(0))
+        assertEquals(10_250 - late, clock.at(second / 4))
         clock.update(10_500, true, 1f, second / 2)
-        assertEquals(10_600, clock.at(second * 6 / 10))
+        assertEquals(10_600 - late, clock.at(second * 6 / 10))
+    }
+
+    @Test
+    fun doesNotFollowASingleTimeThatIsOff() {
+        val clock = SubtitleClock()
+        for (i in 0..8) clock.update(10_000L + i * 250 + if (i == 6) -50 else 0, true, 1f, i * second / 4)
+        assertEquals(12_000 - late, clock.at(2 * second))
+        clock.update(12_310, true, 1f, second * 9 / 4)
+        assertEquals(12_250 - late, clock.at(second * 9 / 4))
+        // But the video that hung for a moment, once the next time says the same
+        clock.update(12_350, true, 1f, second * 10 / 4)
+        clock.update(12_600, true, 1f, second * 11 / 4)
+        assertEquals(12_850 - late, clock.at(second * 12 / 4))
     }
 
     @Test
     fun followsTheSpeed() {
         val clock = SubtitleClock()
         clock.update(10_000, true, 2f, 0)
-        assertEquals(10_500, clock.at(second / 4))
+        assertEquals(10_500 - 2 * late, clock.at(second / 4))
         // Slowed down before the player gave another time
         clock.update(10_000, true, 0.5f, second / 4)
-        assertEquals(10_625, clock.at(second / 2))
+        assertEquals(10_625 - late / 2, clock.at(second / 2))
     }
 
     @Test
     fun staysWhereItWasPaused() {
         val clock = SubtitleClock()
         clock.update(10_000, true, 1f, 0)
-        // The player's last time is 0.4 s old by then
+        // The player's last time is 0.4 s old by then, and the picture that was on its way still comes
         clock.update(10_000, false, 1f, second * 4 / 10)
         assertEquals(10_400, clock.at(5 * second))
         clock.update(10_000, true, 1f, 5 * second)
-        assertEquals(10_500, clock.at(5 * second + second / 10))
+        assertEquals(10_500 - late, clock.at(5 * second + second / 10))
     }
 
     @Test
     fun jumpsWhenSeekingAndNotForSmallCorrections() {
         val clock = SubtitleClock()
         clock.update(10_000, true, 1f, 0)
-        assertEquals(10_400, clock.at(second * 4 / 10))
+        assertEquals(10_400 - late, clock.at(second * 4 / 10))
         // 50 ms behind what was expected: waits instead of going back
         clock.update(10_350, true, 1f, second * 4 / 10)
-        assertEquals(10_400, clock.at(second * 4 / 10))
-        assertEquals(10_450, clock.at(second / 2))
+        assertEquals(10_400 - late, clock.at(second * 4 / 10))
+        assertEquals(10_450 - late, clock.at(second / 2))
         clock.update(3_000, true, 1f, second)
-        assertEquals(3_000, clock.at(second))
+        assertEquals(3_000 - late, clock.at(second))
         // Also while paused, however small the step
         clock.update(3_000, false, 1f, second)
         clock.update(2_900, false, 1f, 2 * second)
@@ -157,7 +172,7 @@ class SecondSubtitleTest {
     fun waitsWithAStalledStream() {
         val clock = SubtitleClock()
         clock.update(10_000, true, 1f, 0)
-        assertEquals(11_500, clock.at(60 * second))
+        assertEquals(11_500 - late, clock.at(60 * second))
     }
 
     // Language
@@ -198,13 +213,5 @@ class SecondSubtitleTest {
         assertEquals(Size(1600f, 900f), videoSize(window, 16f / 9))
         assertEquals(Size(500f, 1000f), videoSize(window, 0.5f))
         assertEquals(window, videoSize(window, null))
-        val video = Size(1600f, 800f)
-        assertEquals(132f, textTop(SecondPlace.Top, window, video, 100f, 0f))
-        // The controls only push it when they reach over the picture
-        assertEquals(132f, textTop(SecondPlace.Top, window, video, 100f, 92f))
-        assertEquals(200f, textTop(SecondPlace.Top, window, video, 100f, 200f))
-        // And not into the first subtitle
-        assertEquals(440f, textTop(SecondPlace.Top, window, video, 100f, 900f))
-        assertEquals(768f, textTop(SecondPlace.Bottom, window, video, 100f, 0f))
     }
 }

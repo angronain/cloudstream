@@ -50,6 +50,8 @@ internal data class Hello(
     val pin: String? = null,
     /** The [SuggestedRows.mark] of the rows it has, empty for none. Null if it does not show any. */
     val rows: String? = null,
+    /** Steer the computer instead of syncing, see [RemoteServer]. Only asked of an app that said [Welcome.remote]. */
+    val remote: Boolean = false,
 )
 
 @Serializable
@@ -68,6 +70,8 @@ internal data class Welcome(
     val others: List<OfferedProfile> = emptyList(),
     /** After the last [Done] comes a [Suggested] */
     val rows: Boolean = false,
+    /** The computer can be steered from this phone */
+    val remote: Boolean = false,
 )
 
 @Serializable
@@ -160,12 +164,18 @@ interface DesktopPairings {
 
     /** Whether [pin] is of someone who may open the profile it is paired with, null if this cannot be told */
     fun checkPin(id: String, pin: String): PinAnswer? = null
+
+    /** What this phone can steer here, null if that is off */
+    fun remote(id: String): DesktopRemote? = null
 }
 
 /** The desktop's side of one connection */
 class DesktopSession(private val pairings: DesktopPairings, private val now: () -> Long = System::currentTimeMillis) {
-    /** Ends normally or with a [SyncException]. [authenticated] is called once the other side is known. */
-    fun serve(input: InputStream, output: OutputStream, authenticated: () -> Unit = {}) {
+    /**
+     * Ends normally or with a [SyncException]. [authenticated] is called once the other side is known, and [lasting] with
+     * its pairing before a connection stays open for as long as the phone wants, which it can refuse.
+     */
+    fun serve(input: InputStream, output: OutputStream, lasting: (String) -> Boolean = { true }, authenticated: () -> Unit = {}) {
         val frames = FrameStream(input, output)
         var bytes = frames.read(SyncProtocol.MAX_OPENING)
         var knock = readKnock(frames, bytes) ?: return
@@ -195,6 +205,12 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
             val answer = if (fresh == null) pairings.checkPin(id, hello.pin.take(MAX_PIN)) else null
             return channel.send(encode(answer ?: PinAnswer(checked = false)))
         }
+        if (hello.remote) {
+            val remote = if (fresh == null) pairings.remote(id)?.takeIf { it.isOpen } else null
+            val refusal = if (remote == null) RemoteRefusal.Off else if (!lasting(id)) RemoteRefusal.Busy else null
+            if (remote == null || refusal != null) return channel.send(encode(RemoteMessage(remote = true, refused = refusal?.name)))
+            return RemoteServer(channel, remote).serve(cut = input::close)
+        }
         if (fresh != null) pairings.paired(fresh, name, account)
         val time = now()
         // The later of the two, the phone's library can have been put back from a backup since
@@ -208,7 +224,7 @@ class DesktopSession(private val pairings: DesktopPairings, private val now: () 
                     storage = storage.getOrNull(), noStorage = storage.isSuccess && storage.getOrNull() == null,
                     person = if (hello.profiles) pairings.person(id)?.checked() else null,
                     others = if (hello.profiles) pairings.others(id).take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked().copy(guardians = emptyList())) } else emptyList(),
-                    rows = suggests,
+                    rows = suggests, remote = pairings.remote(id) != null,
                 )
             )
         )
@@ -328,6 +344,8 @@ data class DesktopInfo(
     val others: List<OfferedProfile> = emptyList(),
     /** Null if there are no others than the phone has */
     val rows: SuggestedRows? = null,
+    /** It can be steered from here */
+    val remote: Boolean = false,
 )
 
 /** The phone's side of one connection */
@@ -389,6 +407,20 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
         return decode<PinAnswer>(channel.receive(SyncProtocol.MAX_OPENING)).takeIf { it.checked } ?: throw SyncException(SyncFailure.OldDesktop)
     }
 
+    /** Opens the connection to steer the computer with, which stays open. Fails with [RemoteRefused] if that is off there. */
+    fun remote(key: PairingKey, name: String): Pair<PhoneRemote, RemoteState> {
+        val channel = connect(key)
+        channel.send(encode(Hello(name = name, account = name, remote = true)))
+        val remote = PhoneRemote(channel)
+        // An older app would begin to sync, which is not what was asked for
+        val state = try {
+            remote.receive().state
+        } catch (e: SyncException) {
+            throw if (e.cause is IllegalArgumentException) SyncException(SyncFailure.OldDesktop, e) else e
+        }
+        return remote to (state ?: throw SyncException(SyncFailure.Broken))
+    }
+
     /**
      * Syncs [library] both ways. [since] is when it was paired or put back from a backup, null if this was never finished. Nothing received is used before the desktop app confirmed its side of a round, so a
      * connection that is cut leaves both libraries whole, and the next sync does the rest. [rows] is the [SuggestedRows.mark]
@@ -400,7 +432,7 @@ class PhoneSession(input: InputStream, output: OutputStream, private val now: ()
             val asked = now()
             channel.send(encode(Hello(name = name.asName(), account = account.asName(), time = asked, since = since, storage = true, profiles = true, rows = rows)))
             val welcome = decode<Welcome>(channel.receive(MAX_OPENING))
-            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage, welcome.person?.checked(), welcome.others.take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked()) })
+            val info = DesktopInfo(welcome.name.asName(), welcome.profile.asName(), welcome.storage, welcome.noStorage, welcome.person?.checked(), welcome.others.take(SyncProfile.MAX_PROFILES).map { it.copy(profile = it.profile.checked()) }, remote = welcome.remote)
             connected(info)
             // Times are sent in the desktop's time, whatever the clock of this device says
             val offset = welcome.time - (asked + now()) / 2

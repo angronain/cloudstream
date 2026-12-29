@@ -10,6 +10,7 @@ import com.lagradost.cloudstream4.desktop.data.AppLog
 import com.lagradost.cloudstream4.desktop.player.setup.LinuxPlan
 import com.lagradost.cloudstream4.desktop.player.setup.NativeArch
 import com.lagradost.cloudstream4.desktop.player.setup.VlcFolder
+import com.lagradost.cloudstream4.desktop.player.text.SubtitleRule
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.media.MediaSlaveType
 import uk.co.caprica.vlcj.media.VideoOrientation
@@ -172,6 +173,10 @@ class VlcEngine(
         private set
     var isPlaying by mutableStateOf(false)
         private set
+
+    /** Stopped by the user or the app to go on later. Not while it opens, after it ended or while a TV plays */
+    var isHeld by mutableStateOf(false)
+        private set
     var isBuffering by mutableStateOf(true)
         private set
     var timeMs by mutableStateOf(0L)
@@ -198,6 +203,9 @@ class VlcEngine(
      */
     var videoAspect by mutableStateOf<Float?>(null)
         private set
+    /** VLC's name for the format of the picture, null until it is known */
+    var videoCodec by mutableStateOf<String?>(null)
+        private set
     /** Positive plays the audio later, used to line up audio taken from another source */
     var audioDelayMs by mutableStateOf(0L)
         private set
@@ -208,6 +216,11 @@ class VlcEngine(
         private set
     override var subtitleFile by mutableStateOf<File?>(null)
         private set
+    /** The lines of the first subtitle while the app draws it, VLC then shows none. See [SubtitleRule] for when that is. */
+    var ownLines by mutableStateOf<SubtitleCues?>(null)
+        private set
+    /** The track of the video [ownLines] are from, which stays the selected one, -1 when they are from a file */
+    private var ownTrack = -1
 
     /** The TV that plays the video in place of this computer. Controls go to it, and the state above is its state. */
     var remote by mutableStateOf<RemotePlayer?>(null)
@@ -229,6 +242,10 @@ class VlcEngine(
     /** Only counted by VLC's video thread, also the ones that are not drawn */
     @Volatile
     private var framesOfVideo = 0
+
+    /** If the open video has more than 8 bits per colour, once a picture was decoded */
+    @Volatile
+    private var tenBit = false
 
     /** What was opened, only touched on the UI thread */
     private var url = ""
@@ -284,6 +301,7 @@ class VlcEngine(
             override fun playing(mediaPlayer: MediaPlayer) {
                 ofVideo {
                     isPlaying = true
+                    isHeld = false
                     isBuffering = false
                 }
                 // Opened after the TV took over, it was too early to pause it then
@@ -291,10 +309,19 @@ class VlcEngine(
                 if (!aspectFromTrack) refreshAspect()
             }
 
-            override fun paused(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
-            override fun stopped(mediaPlayer: MediaPlayer) = ofVideo { isPlaying = false }
+            override fun paused(mediaPlayer: MediaPlayer) = ofVideo {
+                isPlaying = false
+                isHeld = true
+            }
+
+            override fun stopped(mediaPlayer: MediaPlayer) = ofVideo {
+                isPlaying = false
+                isHeld = false
+            }
+
             override fun finished(mediaPlayer: MediaPlayer) = ofVideo {
                 isPlaying = false
+                isHeld = false
                 hasFinished = true
             }
 
@@ -331,7 +358,8 @@ class VlcEngine(
     }
 
     /** Never blocks on the UI thread, release() on the UI thread waits for VLC threads. The same goes for [show]. */
-    private fun pictureFormat(codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
+    private fun pictureFormat(chroma: String, codedWidth: Int, codedHeight: Int, source: SourceFormat?): PictureFormat {
+        tenBit = (PlaneKind.of(chroma)?.bits ?: 8) > 8
         val planes = if (shades) source?.let { PictureFormat.planes(it) ?: PictureFormat.chipPlanes(it) }?.takeIf(PictureShader::takes) else null
         val format = planes ?: run {
             // Without the padding decoders add, VLC would stretch the picture over it. What it decoded on a chip it handles itself.
@@ -435,8 +463,27 @@ class VlcEngine(
             if (VideoDecoding.neverOnChip(track.codecName())) onChip = false
             ofVideo {
                 videoAspect = aspect
+                videoCodec = track.codecName()?.trim()?.lowercase()
                 if (turned && onChip) leaveChip()
             }
+        }
+    }
+
+    /** How the decoding goes, null if nothing plays */
+    internal suspend fun countPictures(): PictureCount? = suspendCancellableCoroutine { result ->
+        if (released) return@suspendCancellableCoroutine result.resume(null)
+        player.submit {
+            if (!result.isActive) return@submit
+            val count = if (released) null else runCatching {
+                val info = player.media().info()
+                val track = info?.videoTracks()?.firstOrNull { it.width() > 0 && it.height() > 0 }
+                val counts = info?.statistics()
+                if (track == null || counts == null) null else PictureCount(
+                    track.width(), track.height(), tenBit, if (track.frameRateBase() > 0) track.frameRate().toDouble() / track.frameRateBase() else 0.0,
+                    counts.picturesDisplayed(), counts.picturesLost(),
+                )
+            }.onFailure { logError(it) }.getOrNull()
+            result.resume(count)
         }
     }
 
@@ -448,11 +495,13 @@ class VlcEngine(
             val pictures = player.media().info()?.textTracks().orEmpty().filter { it.codecName() in PICTURE_SUBTITLES }.map { it.id() }
             val subs = player.subpictures().trackDescriptions().map { Track(it.id(), it.description(), it.id() in pictures) }
             val selectedSub = player.subpictures().track()
+            // VLC picks one by itself when it opens a video
+            if (ownLines != null && selectedSub >= 0) player.subpictures().setTrack(-1)
             ui {
                 audioTracks = audio
                 audioTrack = selectedAudio
                 subtitleTracks = subs
-                subtitleTrack = selectedSub
+                subtitleTrack = if (ownLines != null) ownTrack else selectedSub
             }
         }
     }
@@ -461,13 +510,16 @@ class VlcEngine(
         hasError = false
         hasFinished = false
         isPlaying = false
+        isHeld = false
         isBuffering = true
         timeMs = startMs
         lengthMs = 0
         audioDelayMs = 0
         subtitleDelayMs = 0
         subtitleFile = null
+        ownLines = null
         videoAspect = null
+        videoCodec = null
         aspectFromTrack = false
         audioTracks = emptyList()
         subtitleTracks = emptyList()
@@ -551,11 +603,11 @@ class VlcEngine(
                 val subtitle = subtitleFile
                 val tracks = buildList {
                     if (audioTrack >= 0) add(":audio-track-id=$audioTrack")
-                    if (subtitleTrack >= 0 && subtitle == null) add(":sub-track-id=$subtitleTrack")
+                    if (subtitleTrack >= 0 && subtitle == null && ownLines == null) add(":sub-track-id=$subtitleTrack")
                 }
                 open(url, timeMs, ++requestedVideo, chip = false, tracks)
                 audioSources.toList().forEach { (source, select) -> vlc { player.media().addSlave(MediaSlaveType.AUDIO, source, select) } }
-                if (subtitle != null) vlc { player.subpictures().setSubTitleFile(subtitle) }
+                if (subtitle != null && ownLines == null) vlc { player.subpictures().setSubTitleFile(subtitle) }
                 if (audioDelayMs != 0L) changeAudioDelay(audioDelayMs)
                 if (subtitleDelayMs != 0L) changeSubtitleDelay(subtitleDelayMs)
                 refreshTracks()
@@ -676,14 +728,34 @@ class VlcEngine(
 
     fun selectSubtitle(id: Int) {
         subtitleFile = null
+        ownLines = null
         vlc { player.subpictures().setTrack(id) }
         refreshTracks()
     }
 
+    /** The app draws [lines] in place of [track] of the video, which has the same text. Nothing if another one was picked since. */
+    fun showLines(track: Int, lines: SubtitleCues) {
+        if (released || track < 0 || subtitleFile != null || subtitleTrack != track) return
+        ownTrack = track
+        ownLines = lines
+        refreshTracks()
+    }
+
     suspend fun addSubtitleFile(file: File): Boolean {
+        val lines = SubtitleRule.linesOf(file)
+        if (lines != null) {
+            if (released) return false
+            ownTrack = -1
+            ownLines = lines
+            subtitleFile = file
+            refreshTracks()
+            return true
+        }
+        val before = ownLines
+        ownLines = null
         // The TV gets it from the file, VLC may have no video open to add it to
         val added = addSubtitleHere(file) || remote != null
-        if (added) subtitleFile = file
+        if (added) subtitleFile = file else ownLines = before
         return added
     }
 

@@ -824,6 +824,35 @@
     <string name="desktop_sync_pin_unreachable">Seul l\'ordinateur connaît ce code PIN. Ouvrez-y CloudStream, sur le même réseau, puis réessayez.</string>
     <string name="desktop_sync_limit_title">Indisponible dans ce compte</string>
     <string name="desktop_sync_limit_des">Sa classification dépasse la limite d\'âge du compte ou est introuvable.</string>
+    <string name="computer_remote">Télécommande</string>
+    <string name="computer_remote_des">Voir et contrôler ce qui passe dans l\'application CloudStream de l\'ordinateur</string>
+    <string name="computer_remote_connecting_format" formatted="true">Connexion à %s…</string>
+    <string name="computer_remote_nothing">Rien ne passe sur l\'ordinateur. Ouvrez quelque chose là-bas, ou choisissez Lire sur l\'ordinateur pour un titre ici.</string>
+    <string name="computer_remote_locked">Un autre profil est ouvert sur l\'ordinateur. Ouvrez-y d\'abord celui de cet appareil.</string>
+    <string name="computer_remote_off">La télécommande depuis les téléphones est désactivée dans les paramètres de l\'ordinateur</string>
+    <string name="computer_remote_busy">Trop d\'appareils contrôlent cet ordinateur en ce moment</string>
+    <string name="computer_remote_still_watching">Toujours là ?</string>
+    <string name="computer_remote_keep_watching">Continuer à regarder</string>
+    <string name="computer_remote_position">Position dans la vidéo</string>
+    <string name="computer_remote_volume">Volume de l\'ordinateur</string>
+    <string name="computer_remote_back">Reculer de 10 secondes</string>
+    <string name="computer_remote_forward">Avancer de 10 secondes</string>
+    <string name="computer_remote_subtitles">Sous-titres</string>
+    <string name="computer_remote_subtitles_earlier">Afficher les sous-titres plus tôt</string>
+    <string name="computer_remote_subtitles_later">Afficher les sous-titres plus tard</string>
+    <string name="computer_remote_ms_format" formatted="true">%d ms</string>
+    <string name="computer_remote_sleep">Minuterie de sommeil</string>
+    <string name="computer_remote_sleep_end">À la fin de l\'épisode</string>
+    <string name="computer_remote_sleep_format" formatted="true">%d min</string>
+    <string name="computer_remote_here">Continuer ici</string>
+    <string name="computer_remote_no_extension">L\'extension de ce titre n\'est pas installée ici, recherche dans les autres</string>
+    <string name="computer_remote_play">Lire sur l\'ordinateur</string>
+    <string name="computer_remote_sending_format" formatted="true">Ouverture sur %s…</string>
+    <string name="computer_remote_opened">L\'ordinateur l\'ouvre</string>
+    <string name="computer_remote_searches">L\'ordinateur n\'a pas cette extension et cherche dans les autres</string>
+    <string name="computer_remote_not_allowed">Indisponible dans le profil de l\'ordinateur</string>
+    <string name="computer_remote_failed">L\'ordinateur n\'a pas pu l\'ouvrir</string>
+    <string name="computer_remote_private">L\'adresse de ce titre contient un mot de passe, qui reste sur cet appareil</string>
     <string name="suggested_for_you">Recommandé pour vous</string>
     <string name="suggested_because_format">Proche de %s</string>
     <string name="suggested_watched_format">Parce que vous avez regardé %s</string>

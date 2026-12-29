@@ -17,6 +17,7 @@ import com.lagradost.cloudstream4.desktop.data.AppDirs
 import com.lagradost.cloudstream4.desktop.data.MediaEntry
 import com.lagradost.cloudstream4.desktop.data.Profile
 import com.lagradost.cloudstream4.desktop.data.SavedSource
+import com.lagradost.cloudstream4.desktop.data.subtitleText
 import com.lagradost.cloudstream4.desktop.data.tr
 import com.lagradost.cloudstream4.desktop.net.ConnectionBudget
 import com.lagradost.cloudstream4.desktop.net.StreamClients
@@ -27,6 +28,8 @@ import com.lagradost.cloudstream4.desktop.net.connections
 import com.lagradost.cloudstream4.desktop.net.finish
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
+import com.lagradost.cloudstream4.desktop.player.StreamProxy
+import com.lagradost.cloudstream4.desktop.subtitles.languageHint
 import com.lagradost.cloudstream4.desktop.ui.Playable
 import com.lagradost.cloudstream4.desktop.ui.formatBytes
 import kotlinx.coroutines.CancellationException
@@ -133,7 +136,10 @@ object DownloadManager {
     fun forEpisode(data: String): DownloadItem? = _downloads.value.firstOrNull { it.id == data }
 
     /** The disk space left for downloads, 0 when it is not known. Replaced in tests. */
-    internal var freeBytes: () -> Long = { generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.usableSpace ?: 0L }
+    internal var freeBytes: () -> Long = {
+        // What the player loaded ahead is deleted as soon as the disk is needed
+        generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { it.exists() }?.let { it.usableSpace + StreamProxy.temporaryBytes(it) } ?: 0L
+    }
 
     /** Before a dropped connection is tried again, shorter in tests */
     internal var reconnectDelayMs = 2_000L
@@ -735,7 +741,7 @@ object DownloadManager {
     private suspend fun downloadSubtitles(video: File, subtitles: List<SubtitleFile>): List<File> =
         subtitles.distinctBy { it.lang }.take(10).mapNotNull { subtitle ->
             try {
-                val text = app.get(subtitle.url, headers = subtitle.headers.orEmpty()).text
+                val text = subtitleText(app.get(subtitle.url, headers = subtitle.headers.orEmpty()).okhttpResponse.body.bytes(), subtitle.languageHint())
                 val extension = when {
                     text.trimStart().startsWith("WEBVTT") -> "vtt"
                     text.contains("[Script Info]") -> "ass"

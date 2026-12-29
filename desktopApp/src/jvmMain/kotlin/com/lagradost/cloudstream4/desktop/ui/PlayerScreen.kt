@@ -23,6 +23,7 @@ import androidx.compose.foundation.clickable
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -168,7 +169,11 @@ import com.lagradost.cloudstream4.desktop.net.VpnGuard
 import com.lagradost.cloudstream4.desktop.player.preview.SeekPreviews
 import com.lagradost.cloudstream4.desktop.together.Together
 import com.lagradost.cloudstream4.desktop.together.roomTitleOf
+import com.lagradost.cloudstream4.desktop.subtitles.SubtitleFiles
+import com.lagradost.cloudstream4.desktop.subtitles.inside.isInside
+import com.lagradost.cloudstream4.desktop.subtitles.words.CONTROLS
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordLayer
+import com.lagradost.cloudstream4.desktop.subtitles.words.fileOfTrack
 import com.lagradost.cloudstream4.desktop.subtitles.words.rememberWordPlayer
 import java.awt.Cursor
 import java.awt.Point
@@ -178,6 +183,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.DrawableResource
@@ -260,6 +266,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
     }
     val waitsForVpn = rememberVpnHold(engine, isLocal = state.selectedLink?.url?.startsWith("file:") != false)
+    LoadWhilePaused(engine)
     val cast = remember(engine) { CastController(engine, scope) }
     DisposableEffect(cast) { onDispose { cast.release() } }
 
@@ -360,7 +367,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         link.audioUrls().forEach { engine.addAudioSource(it, select = false) }
     }
     fun castMedia(link: ExtractorLink) = CastMedia(
-        link, playable.title, route.media.name.takeIf { it != playable.title }, playable.posterUrl ?: route.media.posterUrl, route.media.posterHeaders.orEmpty(),
+        viewModel.forTv(link), playable.title, route.media.name.takeIf { it != playable.title }, playable.posterUrl ?: route.media.posterUrl, route.media.posterHeaders.orEmpty(),
     )
     // Start (or switch) playback whenever the selected link changes, resuming where the user left off
     LaunchedEffect(state.selectedLink) {
@@ -423,6 +430,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         // The text in the middle says so, and where it goes on after that
         if (next == null && viewModel.state.value.elsewhere.isLooking) return
         sourceNotice = if (next != null) tr("{0} did not play, trying {1}", failed, next) else tr("{0} did not play, waiting for more links", failed)
+        scope.launch {
+            delay(6_000)
+            sourceNotice = null
+        }
+    }
+    LeaveHeavyVideo(engine, viewModel, state.selectedLink) { from, to ->
+        sourceNotice = tr("{0} is too much for this computer, going on with {1}", from, to)
         scope.launch {
             delay(6_000)
             sourceNotice = null
@@ -543,6 +557,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     val previews = rememberSeekPreviews(
         engine, state.selectedLink?.takeIf { accepted }, settings.seekPreviews,
+        isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
+    )
+    val inside = rememberInsideSubtitles(
+        engine, state.selectedLink?.takeIf { accepted },
         isLive = route.media.type == TvType.Live || state.health[state.selectedLink?.url]?.live == true, onCutOff = ::reopen,
     )
     // Where the last link that ended too early did
@@ -681,6 +699,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
         onDispose { NowPlaying.clear() }
     }
+    // Phones and others who are not at the computer
+    val steered = rememberSteeredPlayer(engine)
+    val steeredNow = SteeredPlayer.Shown(route, playable, engineEpisode == playable.data, skipStamps, autoSkip, asksStillWatching, currentPlayNext, ::goOn)
+    SideEffect { steered.shown = steeredNow }
 
     // Trakt marks the episode or movie as watched when playback stops past 80%
     fun traktProgress() = if (engine.lengthMs > 0) engine.timeMs.toFloat() / engine.lengthMs else 0f
@@ -719,9 +741,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Kept here, the picture-in-picture window shows it too
     val second = remember(viewModel, state.selectedLink) { SecondSubtitle() }
     DisposableEffect(second) { onDispose { second.cancel() } }
+    SubtitleDrawerEffect(engine, state.subtitles)
 
     val mainWindow = LocalMainWindow.current
     if (inPip) {
+        SideEffect { steered.subtitles = null }
         PipWindow(
             engine = engine,
             second = second,
@@ -763,7 +787,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles)
+    val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles, inside)
+    // The ones inside the video as files, for all but the first subtitle: VLC draws them there
+    val insideFiles = remember(inside, engine.subtitleTracks, state.subtitles, inside?.unreadable) {
+        val nextTo = engine.subtitleTracks.map { it.id }.filterTo(HashSet()) { fileOfTrack(engine.subtitleTracks, it, state.subtitles) != null }
+        inside?.files(engine.subtitleTracks, nextTo).orEmpty()
+    }
+    GrowingSubtitleEffect(engine, inside, second)
 
     val isFullscreen = windowState?.placement == WindowPlacement.Fullscreen
     // The screens to choose from, null while nobody is asked
@@ -850,6 +880,14 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
     }
+    /** The file of [subtitle], for a second subtitle inside a stream only with the lines that are said now */
+    suspend fun load(subtitle: SubtitleFile, refusals: HostRefusals? = null, quiet: Boolean = false): File? =
+        if (subtitle.isInside) inside?.growing(subtitle, engine.subtitleTracks, mayFollow = !quiet)?.firstOrNull() else viewModel.downloadSubtitle(subtitle, refusals)
+    /** With all of its lines, which a translation needs */
+    suspend fun loadWhole(subtitle: SubtitleFile): File? {
+        if (!subtitle.isInside) return viewModel.downloadSubtitle(subtitle)
+        return inside?.whole(subtitle, engine.subtitleTracks) { showSubtitleNotice(tr("Reading the subtitles inside the video… {0}%", it)) }
+    }
     /** Shows in [slot] the first of [candidates] that loads, else the one [fetch] finds online; [quiet] says nothing when none does, and goes on with [orElse] */
     fun showSubtitle(
         slot: SubtitleSlot, candidates: List<SubtitleFile>, quiet: Boolean = false, orElse: () -> Unit = {}, fetch: (suspend () -> SubtitleFile?)? = null,
@@ -861,7 +899,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             // The online one is only looked for once the others failed, downloads there are limited
             for (next in refusals.worthTrying(candidates, 12) { it.url } + listOf(null)) {
                 val subtitle = next ?: fetch?.invoke() ?: break
-                val local = viewModel.downloadSubtitle(subtitle, refusals)
+                val local = load(subtitle, refusals, quiet)
                 if (local == null) {
                     AppLog.log("Subtitles: ${subtitle.lang} could not be downloaded")
                     continue
@@ -877,7 +915,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     slot.retimed = false
                     slot.changeDelay(0)
                     if (!quiet || slot === first) subtitleNotice = null
-                    if (AppData.settings.value.autoSyncSubtitles) syncSubtitle(slot, manual = false)
+                    // Those inside the video are in time with it
+                    if (AppData.settings.value.autoSyncSubtitles && !subtitle.isInside) syncSubtitle(slot, manual = false)
                     return@launch
                 }
             }
@@ -913,6 +952,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         language?.let { library.setSubtitlePreference(route.media.url, it) }
     }
 
+    SideEffect { steered.subtitles = SteeredSubtitles(state.subtitles, first, { selectNativeSubtitle(it) }) { applySubtitle(first, it) } }
+
     /** The best subtitle in [language] on the subtitle sites, added to the menu */
     suspend fun findOnline(language: String): SubtitleFile? {
         val query = TitleLookup.find(route.media).query(language, playable.season, playable.episode)
@@ -934,9 +975,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
 
     val isLocal = state.selectedLink?.url?.startsWith("file:") == true
     fun translator(byUser: Boolean) = PlayerTranslation.Player(
-        state.subtitles, viewModel::downloadSubtitle, if (isLocal && !byUser) null else ::findOnline,
+        state.subtitles + insideFiles, ::loadWhole, if (isLocal && !byUser) null else ::findOnline,
         show = { slot, subtitle -> showSubtitle(slot, listOf(subtitle)) }, sync = { syncSubtitle(it, manual = false) },
-        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) },
+        savePreference = ::savePreference, notice = { showSubtitleNotice(it, 6_000) }, isSlow = { it.isInside && !isLocal },
     )
     PlayerTranslationEffects(translation, engine, first, second, translator(byUser = true))
     /** A real subtitle in [language] is better than a translation */
@@ -956,7 +997,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             subtitlesChosen = true
             return@LaunchedEffect
         }
-        engine.subtitleTracks.firstOrNull { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }?.let { track ->
+        engine.subtitleTracks.firstOrNull { it.id >= 0 && SubtitleLanguage.matches(language, it.name) }?.takeIf { track ->
+            // A file next to a download in an encoding VLC does not know is shown by the app's own way below
+            val file = fileOfTrack(engine.subtitleTracks, track.id, state.subtitles) ?: return@takeIf true
+            withContext(Dispatchers.IO) { runCatching { SubtitleFiles.isReadByAll(file, language) }.getOrDefault(true) }
+        }?.let { track ->
             subtitlesChosen = true
             if (track.id != engine.subtitleTrack) selectNativeSubtitle(track.id, byUser = false)
             AppLog.log("Subtitles: picked the video's ${track.name}")
@@ -987,7 +1032,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             second.isChosen = true
             return@LaunchedEffect
         }
-        val files = state.subtitles.filter { SubtitleLanguage.matches(language, it.lang, it.langTag) }
+        val files = (state.subtitles + insideFiles).filter { SubtitleLanguage.matches(language, it.lang, it.langTag) }
         if (files.isEmpty() && state.isLoadingLinks) return@LaunchedEffect
         second.isChosen = true
         AppLog.log("Subtitles: ${files.size} files in $language from the extension for the second one")
@@ -1116,7 +1161,11 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(engine)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
-                SecondSubtitleLayer(engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp, first, words.takeIf { controlsVisible })
+                SubtitleLayer(
+                    engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp,
+                    // Above the buttons while they show
+                    if (controlsVisible) CONTROLS + 6.dp else 0.dp, first, words.takeIf { controlsVisible }, hidesFirst = words.card != null,
+                )
             }
         }
         CastPanel(cast, playable.title, isLoading = engine.isBuffering, showsText = state.selectedLink != null) {
@@ -1348,6 +1397,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         lengthMs = engine.lengthMs,
                         previews = previews,
                         aspect = engine.videoAspect,
+                        loaded = rememberLoadedRanges(engine),
                         onDrag = {
                             dragging = it
                             lastInteraction = System.currentTimeMillis()
@@ -1454,7 +1504,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             if (engine.remote == null) {
                                 HorizontalDivider()
                                 SecondSubtitleItems(
-                                    second, state.subtitles, hasEmbedded = engine.subtitleTracks.any { it.id >= 0 } && first.file == null,
+                                    second, state.subtitles + insideFiles,
+                                    hasEmbedded = engine.subtitleTracks.count { it.id >= 0 } > insideFiles.size && first.file == null,
                                     turnOff = {
                                         close()
                                         second.turnOff()
@@ -1598,7 +1649,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             LaunchedEffect(Unit) { focus.requestFocus() }
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
-        // Over the controls, which come up right where VLC draws the subtitles
+        // Over the controls, which come up right where VLC draws its subtitles
         if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
     }
 }
@@ -1664,7 +1715,11 @@ internal fun RoundControl(icon: DrawableResource, description: String, onClick: 
 /** A thin line across the bottom, thicker under the mouse with the time it points at */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit) {
+internal fun SeekBar(
+    fraction: Float, lengthMs: Long, previews: SeekPreviews?, aspect: Float?, onDrag: (Float) -> Unit, onRelease: () -> Unit,
+    /** What is loaded already, drawn a little lighter */
+    loaded: List<ClosedFloatingPointRange<Float>> = emptyList(),
+) {
     var widthPx by remember { mutableIntStateOf(1) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -1694,7 +1749,9 @@ internal fun SeekBar(fraction: Float, lengthMs: Long, previews: SeekPreviews?, a
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f))) {
+        Box(Modifier.fillMaxWidth().height(thickness).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f)).drawBehind {
+            loaded.forEach { drawRect(Color.White.copy(alpha = 0.3f), Offset(it.start * size.width, 0f), Size((it.endInclusive - it.start) * size.width, size.height)) }
+        }) {
             hoverX?.let { x -> Box(Modifier.fillMaxHeight().fillMaxWidth(at(x)).background(Color.White.copy(alpha = 0.2f))) }
             Box(Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f)).background(MaterialTheme.colorScheme.primary))
         }

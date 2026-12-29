@@ -22,6 +22,8 @@ import com.lagradost.cloudstream4.desktop.player.translate.TargetLanguage
 import com.lagradost.cloudstream4.desktop.player.translate.TranslationSource
 import com.lagradost.cloudstream4.desktop.player.translate.TranslatorSetup
 import com.lagradost.cloudstream4.desktop.player.translate.TranslatorState
+import com.lagradost.cloudstream4.desktop.subtitles.inside.InsideSubtitles
+import com.lagradost.cloudstream4.desktop.subtitles.inside.isInside
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -40,6 +42,8 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
         val sync: (SubtitleSlot) -> Unit,
         val savePreference: (SubtitleSlot, language: String) -> Unit,
         val notice: (String?) -> Unit,
+        /** Subtitles that take a while to read, only used when the subtitle sites have none */
+        val isSlow: (SubtitleFile) -> Boolean = { false },
     )
 
     /** What waits for the translator to be downloaded */
@@ -116,7 +120,7 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
             if (short == null) short = source
             return null
         }
-        val (good, others) = TranslationSource.order(player.subtitles, language, original).partition { TranslationSource.isGood(it, original) }
+        val (good, others) = TranslationSource.order(player.subtitles, language, original).partition { TranslationSource.isGood(it, original) && !player.isSlow(it) }
         good.take(MAX_TRIES).firstNotNullOfOrNull { read(it) }?.let { return it }
         player.findOnline?.let { find ->
             for (code in TranslationSource.languagesToSearch(language, original)) {
@@ -139,7 +143,8 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
         slot.changeDelay(0)
         if (!quiet) player.savePreference(slot, translation.language)
         player.notice(tr("Subtitles are translated by this computer, automatic translations can be wrong"))
-        val syncs = AppData.settings.value.autoSyncSubtitles
+        // Those inside the video are in time with it
+        val syncs = AppData.settings.value.autoSyncSubtitles && !translation.source.isInside
         if (syncs) player.sync(slot)
         slot.translateJob = scope.launch {
             translation.run({ engine.timeMs - slot.delayMs }) {
@@ -155,7 +160,7 @@ internal class PlayerTranslation(private val media: MediaEntry, private val engi
         return when {
             own.isEmpty() -> tr("Found no subtitles to translate")
             own.all { it.isPicture } -> tr("The subtitles of this video are pictures, those cannot be translated")
-            else -> tr("Subtitles inside the video cannot be translated, only ones in a file")
+            else -> tr("The subtitles inside this video could not be read, only ones in a file can be translated")
         }
     }
 
@@ -175,9 +180,9 @@ internal fun PlayerTranslationEffects(translation: PlayerTranslation, engine: Vl
     // The same words are not shown twice while they wait to be translated
     val top = first.translation
     val other = second.translation
-    LaunchedEffect(top, other, first.active, second.active) {
+    LaunchedEffect(top, other, first.active, second.active, engine.subtitleTrack) {
         top?.hidesPending = second.active?.url == top?.source?.url
-        other?.hidesPending = other?.source?.url in listOfNotNull(first.active?.url, top?.source?.url)
+        other?.hidesPending = other?.source?.url in listOfNotNull(first.active?.url, top?.source?.url) || other != null && InsideSubtitles.isTrack(other.source, engine.subtitleTrack)
     }
 
     // A TV gets a whole file, not one that grows

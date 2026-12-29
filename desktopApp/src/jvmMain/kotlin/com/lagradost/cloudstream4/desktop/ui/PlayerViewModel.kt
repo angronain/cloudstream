@@ -28,7 +28,10 @@ import com.lagradost.cloudstream4.desktop.failover.OtherExtensions
 import com.lagradost.cloudstream4.desktop.failover.OtherMatch
 import com.lagradost.cloudstream4.desktop.failover.OtherSource
 import com.lagradost.cloudstream4.desktop.failover.WantedTitle
+import com.lagradost.cloudstream4.desktop.player.Av1First
+import com.lagradost.cloudstream4.desktop.player.ChipFormats
 import com.lagradost.cloudstream4.desktop.player.ExpectedLength
+import com.lagradost.cloudstream4.desktop.player.HeavyVideos
 import com.lagradost.cloudstream4.desktop.player.LinkChecker
 import com.lagradost.cloudstream4.desktop.player.LinkHealth
 import com.lagradost.cloudstream4.desktop.player.LinkPicker
@@ -41,6 +44,8 @@ import com.lagradost.cloudstream4.desktop.player.Track
 import com.lagradost.cloudstream4.desktop.plugins.ExtensionHealth
 import com.lagradost.cloudstream4.desktop.plugins.ExtensionUse
 import com.lagradost.cloudstream4.desktop.plugins.UseResult
+import com.lagradost.cloudstream4.desktop.subtitles.SubtitleFiles
+import com.lagradost.cloudstream4.desktop.subtitles.languageHint
 import com.lagradost.cloudstream4.desktop.web.SiteChecks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -157,7 +162,7 @@ class PlayerViewModel(
         val subtitles = item.subtitlePaths.map { File(it) }.filter { it.exists() }.map { file ->
             // Files are named video.lang.ext
             newSubtitleFile(file.name.removeSuffix(".${file.extension}").substringAfterLast('.'), file.toPath().toUri().toString())
-        }
+        } + SubtitleFiles.nextTo(item.file).filter { (_, file) -> file.path !in item.subtitlePaths }.map { (name, file) -> newSubtitleFile(name, file.toPath().toUri().toString()) }
         _state.value = PlayerState(links = listOf(link), subtitles = subtitles, isLoadingLinks = false, selectedLink = link)
         return true
     }
@@ -195,6 +200,7 @@ class PlayerViewModel(
         scope.launch {
             this@PlayerViewModel.staysHere = staysHere
             if (loadDownloaded()) return@launch
+            scope.launch(Dispatchers.IO) { Av1First.lookAtPower() }
             val known = if (mayGoElsewhere()) library.otherSources.of(mediaUrl) else null
             // The link of another extension is only for the page that is remembered with it
             fun fits(source: SavedSource) = source.extension == null || source.extension == known?.extension && others.isAvailable(source.extension)
@@ -204,6 +210,7 @@ class PlayerViewModel(
             synchronized(lock) {
                 failed = emptySet()
                 placeholders = emptyMap()
+                heavy = emptySet()
                 isSettled = false
                 probes?.cancel()
                 probes = LinkProbes(scope, check = LinkChecker(StreamClients.usual(Use.Playback))::check, onResult = ::checked)
@@ -225,6 +232,8 @@ class PlayerViewModel(
     private val lock = Any()
     private var failed = emptySet<String>()
     private var placeholders = emptyMap<String, Long>()
+    /** AV1 that this computer was too slow for */
+    private var heavy = emptySet<String>()
     private var probes: LinkProbes? = null
 
     /** The video plays, checking more links would only use them up */
@@ -236,8 +245,12 @@ class PlayerViewModel(
     /** Until then a better link may still be found, some extensions go on looking for a minute */
     private var waitForBetterUntil = 0L
 
+    /** Also those that nothing was tried of yet, but for the one the title was watched with */
+    private fun heavy(links: List<ExtractorLink>) =
+        heavy + links.filter { remembered?.matches(it) != true && HeavyVideos.shared.isTooMuch(it) }.map { it.url }
+
     private fun picker(s: PlayerState = _state.value) =
-        LinkPicker(s.links.filter { chosen == null || s.origins[it.url] == chosen?.extension }, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders)
+        LinkPicker(s.links.filter { chosen == null || s.origins[it.url] == chosen?.extension }, expected, remembered, AppData.settings.value.maxQuality, s.health, failed, placeholders, Av1First.isWanted, heavy(s.links))
 
     private fun withinLimit(quality: Int) = LinkPicker(emptyList(), maxQuality = AppData.settings.value.maxQuality).withinLimit(quality)
 
@@ -753,6 +766,26 @@ class PlayerViewModel(
         true
     }
 
+    /**
+     * Goes on with an easier link than [link], which this computer is too slow for. The new one, null to stay: there is
+     * none, or the person picked this one.
+     */
+    fun leaveHeavy(link: ExtractorLink): ExtractorLink? = synchronized(lock) {
+        val s = _state.value
+        if (isClosed || s.selectedLink?.url != link.url || link.url in s.trusted || link.url in heavy) return null
+        val next = picker(s).easierThan(link) ?: return null
+        heavy = heavy + link.url
+        isSettled = false
+        play(next)
+        next
+    }
+
+    /** What to send to a TV in place of [link]. Few of them play AV1, and unlike here nothing else is tried. */
+    fun forTv(link: ExtractorLink): ExtractorLink = synchronized(lock) {
+        if (link.url in _state.value.trusted || ChipFormats.onChip(link.name, link.url) != false) return link
+        picker().easierThan(link)?.takeIf { it.quality == link.quality && ChipFormats.onChip(it.name, it.url) == true } ?: link
+    }
+
     /** A subtitle found elsewhere (OpenSubtitles) is listed in the menu with the extension's */
     fun addSubtitle(subtitle: SubtitleFile) = _state.update { s ->
         if (s.subtitles.any { it.url == subtitle.url }) s else s.copy(subtitles = s.subtitles + subtitle)
@@ -762,7 +795,7 @@ class PlayerViewModel(
     suspend fun downloadSubtitle(subtitle: SubtitleFile, refusals: HostRefusals? = null): File? = withContext(Dispatchers.IO) {
         try {
             if (subtitle.url.startsWith("file:")) {
-                return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }
+                return@withContext File(java.net.URI(subtitle.url)).takeIf { it.isFile && it.length() > 0 }?.let { SubtitleFiles.readable(it, subtitle.languageHint()) }
             }
             var response = app.get(subtitle.url, headers = subtitle.headers.orEmpty())
             // Some sites only give subtitles to the page that plays the video, like the link's own requests
@@ -777,7 +810,7 @@ class PlayerViewModel(
                 AppLog.log("Subtitles: download failed with HTTP ${response.code}")
                 return@withContext null
             }
-            val text = subtitleText(response.okhttpResponse.body.bytes()).removePrefix("\uFEFF")
+            val text = subtitleText(response.okhttpResponse.body.bytes(), subtitle.languageHint())
             // Providers sometimes return a successful HTTP status with an error page instead of cues.
             // Detect the format from the contents, since the URL may not have a meaningful extension.
             val extension = when {

@@ -156,7 +156,13 @@ private suspend fun load(media: MediaEntry): ResultState {
     }
 }
 
-private fun LoadResponse.playlist(episodes: List<Episode>): List<Playable> {
+/** The page of [media] from its extension, null if it could not be loaded */
+internal suspend fun loadPage(media: MediaEntry): LoadResponse? = (load(media) as? ResultState.Loaded)?.response
+
+/** The episodes season by season, of one dub after the other. Null if it is not a show. */
+internal fun LoadResponse.allSeasons(): List<List<Episode>>? = episodeGroups()?.byDub?.values?.flatMap { it.values }
+
+internal fun LoadResponse.playlist(episodes: List<Episode>): List<Playable> {
     val malId = if (this is AnimeLoadResponse) getMalId()?.toIntOrNull() else null
     return episodes.mapIndexed { i, episode ->
         Playable(episode.data, "$name · ${episode.label(i)}", episode.season, episode.episode, episode.posterUrl, malId,
@@ -168,7 +174,7 @@ private fun LoadResponse.playlist(episodes: List<Episode>): List<Playable> {
 private fun LoadResponse.runtimeMs(): Long? = duration?.takeIf { it > 0 }?.let { it * 60_000L }
 
 /** [this] with what the page says about the title: subtitles are searched by its ids, or by name and year */
-private fun MediaEntry.withDetails(response: LoadResponse) = copy(
+internal fun MediaEntry.withDetails(response: LoadResponse) = copy(
     year = response.year ?: year,
     imdbId = response.getImdbId()?.takeIf { it.startsWith("tt") } ?: imdbId,
     tmdbId = response.getTMDbId()?.toIntOrNull() ?: tmdbId,

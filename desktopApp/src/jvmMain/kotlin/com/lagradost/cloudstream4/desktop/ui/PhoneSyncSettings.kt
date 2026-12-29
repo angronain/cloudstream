@@ -70,6 +70,12 @@ internal fun PhoneSyncSettings(
     if (on) {
         val small = MaterialTheme.typography.bodySmall
         val gray = MaterialTheme.colorScheme.onSurfaceVariant
+        val settings by AppData.settings.collectAsState()
+        SwitchRow(
+            tr("Remote control from phones"),
+            tr("At home, the phones added here can show and control what plays on this computer, and open titles on it. Never past the PIN of a profile."),
+            settings.phoneRemote,
+        ) { on -> AppData.updateSettings { it.copy(phoneRemote = on) } }
         (state as? PhoneSyncState.Failed)?.let { Text(tr("Could not start: {0}", it.message), style = small, color = MaterialTheme.colorScheme.error) }
         val profiles by Profiles.list.collectAsState()
         val all by PhoneSync.pairings.phones.collectAsState()

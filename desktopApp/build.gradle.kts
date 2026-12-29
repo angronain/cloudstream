@@ -240,6 +240,9 @@ compose.desktop {
     }
 }
 
+// Before the signing, what is in the app may not change after it
+apply(from = "start-archive.gradle.kts")
+
 // Signs the macOS app with a fixed certificate so macOS keeps the user's permissions across updates.
 // Locally the settings come from local.properties, on CI from environment variables, unsigned builds stay ad-hoc.
 val localProperties = Properties().apply {

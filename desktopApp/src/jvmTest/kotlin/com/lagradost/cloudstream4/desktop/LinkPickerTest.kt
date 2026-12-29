@@ -232,4 +232,33 @@ class LinkPickerTest {
         assertEquals(12, picker.copy(health = health(a to works, b to works)).startPatienceSeconds(a))
         assertEquals(20, picker.copy(health = health(b to dummy)).startPatienceSeconds(a))
     }
+
+    private val av1 = link("AV1", 2160)
+    private val hevc = link("x265", 2160)
+    private val lower = link("x264", 1080)
+
+    @Test
+    fun whatWasPickedGoesBeforeAv1() {
+        val links = LinkPicker(listOf(hevc, av1, lower), movie, av1First = true)
+        assertEquals(listOf(av1, hevc, lower), links.ranked)
+        assertEquals(hevc, links.copy(remembered = SavedSource.from(hevc)).ranked.first())
+        assertEquals(lower, links.copy(maxQuality = 1080).ranked.first())
+    }
+
+    @Test
+    fun anEasierLinkInPlaceOfAv1() {
+        val links = LinkPicker(listOf(av1, a, hevc, lower), movie, av1First = true)
+        assertEquals(hevc, links.easierThan(av1))
+        // One that does not say what it is may be easier too
+        assertEquals(a, links.copy(health = health(hevc to dead)).easierThan(av1))
+        assertEquals(lower, links.copy(failed = setOf(hevc.url, a.url)).easierThan(av1))
+        // Never more than it was, never another AV1
+        assertNull(LinkPicker(listOf(av1, link("AV1 2", 1080)), movie).easierThan(av1))
+        assertNull(LinkPicker(listOf(link("AV1 3", 1080), hevc), movie).let { it.easierThan(it.links[0]) })
+        // Goes last then, but is still there
+        assertEquals(av1, links.copy(heavy = setOf(av1.url)).ranked.last())
+        // Also when it is the only one known to work, or the only one in its resolution
+        assertEquals(av1, links.copy(heavy = setOf(av1.url), health = health(av1 to works)).ranked.last())
+        assertEquals(lower, LinkPicker(listOf(av1, lower), movie, av1First = true, heavy = setOf(av1.url)).choose(loading = false, patient = false))
+    }
 }
