@@ -9,10 +9,19 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.ui.APIRepository
 import com.lagradost.cloudstream3.ui.home.HomeViewModel
 import com.lagradost.cloudstream3.utils.AppContextUtils.filterProviderByPreferredMedia
+import com.lagradost.cloudstream3.utils.DOWNLOAD_EPISODE_CACHE
+import com.lagradost.cloudstream3.utils.DOWNLOAD_HEADER_CACHE
+import com.lagradost.cloudstream3.utils.DataStore.getKey
+import com.lagradost.cloudstream3.utils.DataStore.getKeys
 import com.lagradost.cloudstream3.utils.DataStoreHelper
+import com.lagradost.cloudstream3.utils.downloader.DownloadObjects
+import com.lagradost.cloudstream3.utils.downloader.VideoDownloadManager
 import com.lagradost.cloudstream4.together.RoomTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** A video on this device that is what the room watches */
+data class FoundDownload(val name: String, val episode: DownloadObjects.DownloadEpisodeCached)
 
 /** One of the person's own pages that can be what the room watches */
 data class FoundTitle(val card: SearchResponse, val isInLibrary: Boolean, val isSure: Boolean)
@@ -39,6 +48,28 @@ object TitleFinder {
         cards.distinctBy { it.apiName to it.url }
             .mapNotNull { card -> matches(title, titleOf(card).toRoomTitle())?.let { FoundTitle(card, isInLibrary, it) } }
             .sortedByDescending { it.isSure }.take(MOST)
+
+    /** The episode among [episodes] that the room watches, or the movie. [headers] say what each of them belongs to. */
+    internal fun pickDownloads(title: RoomTitle, headers: List<DownloadObjects.DownloadHeaderCached>, episodes: List<DownloadObjects.DownloadEpisodeCached>): List<FoundDownload> {
+        val names = headers.associateBy { it.id }
+        return episodes.mapNotNull { episode ->
+            val header = names[episode.parentId] ?: return@mapNotNull null
+            val movie = AgeLimit.isMovie(header.type)
+            val number = episode.episode.takeIf { movie != true && it > 0 }
+            val found = RoomTitle(header.name, null, if (number != null) false else movie, season = episode.season.takeIf { number != null }, episode = number)
+            if (title.isSameEpisode(found)) FoundDownload(header.name, episode) else null
+        }
+    }
+
+    suspend fun inDownloads(context: Context, title: RoomTitle): List<FoundDownload> = withContext(Dispatchers.IO) {
+        val headers = context.getKeys(DOWNLOAD_HEADER_CACHE).mapNotNull { context.getKey<DownloadObjects.DownloadHeaderCached>(it) }
+        val episodes = context.getKeys(DOWNLOAD_EPISODE_CACHE).mapNotNull { context.getKey<DownloadObjects.DownloadEpisodeCached>(it) }
+        val found = pickDownloads(title, headers, episodes).filter { download ->
+            // All of it, as the list of downloads has it
+            VideoDownloadManager.getDownloadFileInfo(context, download.episode.id)?.let { it.fileLength > 1024 && it.fileLength + 1024 >= it.totalBytes } == true
+        }
+        AgeLimit.filter(found) { LimitedTitle(it.name, title.year, title.movie) }
+    }
 
     suspend fun inLibrary(title: RoomTitle): List<FoundTitle> = withContext(Dispatchers.IO) {
         val cards: List<SearchResponse> = HomeViewModel.getResumeWatching().orEmpty().filter { !it.isFromDownload } +

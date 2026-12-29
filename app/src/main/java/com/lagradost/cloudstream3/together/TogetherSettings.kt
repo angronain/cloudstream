@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 object TogetherSettings {
     private const val NAME = "name"
     private const val RELAY = "relay"
+    private const val EVENINGS = "evenings"
 
     private val prefs: SharedPreferences? by lazy { CloudStreamApp.context?.getSharedPreferences("together", Context.MODE_PRIVATE) }
     private val _name by lazy { MutableStateFlow(prefs?.getString(NAME, null).orEmpty()) }
@@ -38,5 +39,12 @@ object TogetherSettings {
         _relay.value = relay
         prefs?.edit { if (relay == null) remove(RELAY) else putString(RELAY, KeyBox.seal(relay.text().toByteArray())) }
         return true
+    }
+
+    /** For [Evenings], whose codes and keys open rooms */
+    internal fun evenings(): String? = prefs?.getString(EVENINGS, null)?.let(KeyBox::open)?.let { String(it) }
+
+    internal fun setEvenings(text: String?) {
+        prefs?.edit { if (text == null) remove(EVENINGS) else putString(EVENINGS, KeyBox.seal(text.toByteArray())) }
     }
 }

@@ -25,9 +25,11 @@ import com.lagradost.cloudstream4.together.MoveKind
 import com.lagradost.cloudstream4.together.News
 import com.lagradost.cloudstream4.together.NewsKind
 import com.lagradost.cloudstream4.together.PersonState
+import com.lagradost.cloudstream4.together.PlannedEvening
 import com.lagradost.cloudstream4.together.Reaction
 import com.lagradost.cloudstream4.together.RoomSession
 import com.lagradost.cloudstream4.together.RoomTitle
+import com.lagradost.cloudstream4.together.TitleSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,14 @@ data class RoomView(
     val isRunning: Boolean,
     val trouble: LinkTrouble?,
     val hasRelay: Boolean,
+    /** Who looks for the title and does not find it. Null if the host's app is too old to pass that on. */
+    val asking: List<PersonState>? = null,
+    /** What was told to this person, who asked if [asks] */
+    val sources: List<Pair<PersonState, TitleSource>> = emptyList(),
+    val asks: Boolean = false,
+    /** What this person could tell those who ask. Null if there is nothing, or if they said no. */
+    val ownSource: TitleSource? = null,
+    val hasTold: Boolean = false,
 ) {
     val host: PersonState? get() = people.firstOrNull { it.isHost }
     val own: PersonState? get() = people.firstOrNull { it.id == ownId }
@@ -70,10 +80,16 @@ sealed interface TogetherDialog {
 
     /** Someone opened a link. Nothing is connected to before they say so here. */
     data class Invited(val invite: Invite) : TogetherDialog
+
+    /** Choosing a day and a time */
+    data class Plan(val title: RoomTitle?) : TogetherDialog
+
+    /** An evening that is planned, by the code of its invite */
+    data class Planned(val code: String) : TogetherDialog
 }
 
 /** The player that is on the screen while the app is in a room */
-class OpenPlayer(val tie: PlayerTie)
+class OpenPlayer(val tie: PlayerTie, /** The extension its video is from, null for a file */ val apiName: () -> String? = { null })
 
 /**
  * Someone looks for the room by a broadcast, which many phones drop to save power unless an app asks for them. Only the
@@ -115,13 +131,33 @@ object Together {
     private var joinedCode: String? = null
     /** What was chosen here, the person does not have to be told to find it */
     private var ownTitle: RoomTitle? = null
+    /** The evening whose room this is, if it was planned */
+    val evening = MutableStateFlow<PlannedEvening?>(null)
+    /** The title, see [com.lagradost.cloudstream4.together.RoomState.opened], for which this person does not want to tell where they have it from */
+    private var declined: Long? = null
 
     fun openLink(link: String) {
+        if (link == Evenings.LINK) {
+            dialog.value = TogetherDialog.Main
+            return
+        }
         // Whatever else is behind a link of this kind is nothing
-        val invite = Invite.read(link) ?: return
+        ask(Invite.read(link) ?: return)
+    }
+
+    /** Shows what [invite] is for. Nothing happens before the person says so. */
+    fun ask(invite: Invite) {
         val session = _session.value
         if (session != null && (invite.code == joinedCode || (session.room as? HostRoom)?.secrets?.code == invite.code)) return
-        dialog.value = TogetherDialog.Invited(invite)
+        // The host opened their own one
+        val isOwn = Evenings.book.evenings.value.any { it.isOwn && it.invite.code == invite.code }
+        val isPlanned = invite.evening?.isPossible(System.currentTimeMillis()) == true
+        dialog.value = if (isOwn) TogetherDialog.Planned(invite.code) else TogetherDialog.Invited(if (isPlanned) invite else invite.copy(evening = null))
+    }
+
+    /** Chooses when to watch what was suggested */
+    fun planSuggested() {
+        dialog.value = TogetherDialog.Plan(ownTitle)
     }
 
     /** Opens a room, for [title] if there is one yet */
@@ -138,11 +174,22 @@ object Together {
     /** Opens a room for what was suggested */
     fun hostSuggested() = host(ownTitle)
 
-    fun join(invite: Invite) = open(invite.code) { name -> RoomSession.join(name, client, invite) }
+    fun join(invite: Invite) = open(invite.code, Evenings.book.evenings.value.firstOrNull { it.invite.code == invite.code }) { name -> RoomSession.join(name, client, invite) }
 
-    private fun open(code: String?, create: (String) -> RoomSession) {
+    /** Opens the room of an evening of one's own, with the code that is in its invites, or joins the one of somebody else */
+    fun openEvening(evening: PlannedEvening) {
+        if (!evening.isOwn) return join(evening.invite)
+        open(null, evening) { name ->
+            val counted = checkNotNull(Evenings.book.open(evening.invite.code)) { "It was cancelled" }
+            RoomSession.host(name, client, TogetherSettings.relay.value, evening = counted).also { session -> counted.title?.let { (session.room as HostRoom).choose(it) } }
+        }
+        ownTitle = evening.title
+    }
+
+    private fun open(code: String?, planned: PlannedEvening? = null, create: (String) -> RoomSession) {
         if (_isBusy.value) return
         leave()
+        evening.value = planned
         _isBusy.value = true
         farewell.value = null
         val name = TogetherSettings.name.value.ifBlank { CloudStreamApp.context?.getString(R.string.together_somebody) ?: "?" }
@@ -175,11 +222,29 @@ object Together {
         _notice.value = null
         suggestedShiftMs.value = null
         joinedCode = null
+        evening.value = null
+        declined = null
         Network.forget()
+    }
+
+    fun askSource() {
+        _session.value?.room?.asksSource = true
+    }
+
+    /** Only ever because the person pressed the button for it */
+    fun tellSource(source: TitleSource) {
+        _session.value?.room?.toldSource = source
+    }
+
+    fun declineSource() {
+        declined = _session.value?.room?.state?.opened
     }
 
     fun remove(id: Int) {
         val session = _session.value ?: return
+        // The room has another code from now on, the invites to this evening are worth nothing anymore
+        evening.value?.takeIf { it.isOwn }?.let(Evenings::cancel)
+        evening.value = null
         scope.launch(Dispatchers.IO) { session.remove(id) }
     }
 
@@ -215,6 +280,10 @@ object Together {
         var checked: RoomTitle? = null
         var lastNews: Long? = null
         val reactions = HashMap<Int, Reaction>()
+        var asked = emptySet<Int>()
+        var answered = emptySet<Int>()
+        // What this person could tell of the title with this number
+        var own: Pair<Long, TitleSource?>? = null
         while (true) {
             // Another person, or another limit: they were not the one who joined
             if (DataStoreHelper.selectedKeyIndex != account || AgeLimit.maxAge != maxAge) return leave()
@@ -233,22 +302,38 @@ object Together {
                 // The room may have changed while that was looked up
                 continue
             }
+            val asking = state?.asking.orEmpty().toSet() - (state?.ownId ?: -1)
+            val open = player.value?.takeIf { it.tie.isFollowing }
+            // Found, so the others need not think about it anymore
+            if (open != null && room.asksSource) room.asksSource = false
+            if (asking.isEmpty() || open == null || state == null || declined == state.opened) own = null
+            else if (own?.first != state.opened) {
+                val name = open.apiName()
+                own = state.opened to name?.let { withContext(Dispatchers.IO) { Sources.of(it) } }
+            }
             _view.value = RoomView(
                 room.isHost, room.isHost || (room as? GuestRoom)?.hasJoined == true, room.isConnected, state?.ownId ?: -1, title, state?.people.orEmpty(),
                 state?.isPlaying == true, state?.timeline?.isRunning == true, session.relayTrouble, session.hasRelay,
+                state?.asking?.let { ids -> state.people.filter { it.id in ids } }, state?.sources.orEmpty().mapNotNull { told -> state?.people?.firstOrNull { it.id == told.id }?.let { it to told.source } },
+                room.asksSource, own?.second, room.toldSource != null,
             )
             Network.hear(hearsBroadcasts(_view.value, dialog.value != null))
             if (state != null) {
-                val own = state.people.firstOrNull { it.id == state.ownId }?.name
+                val ownName = state.people.firstOrNull { it.id == state.ownId }?.name
                 val latest = state.news.maxOfOrNull { it.number }
                 // What was before this person came is old
                 val seen = lastNews
-                if (seen != null) state.news.filter { it.number > seen && it.name != own }.forEach { say(newsText(it)) }
+                if (seen != null) state.news.filter { it.number > seen && it.name != ownName }.forEach { say(newsText(it)) }
                 if (latest != null || seen == null) lastNews = latest ?: 0
                 state.people.forEach { person ->
                     val reaction = person.reaction ?: return@forEach
                     if (reactions.put(person.id, reaction) != reaction && person.id != state.ownId) say(txt("${Reaction.ALL[reaction.index]}  ${person.name}"))
                 }
+                if (own?.second != null) state.people.firstOrNull { it.id in asking - asked }?.let { say(txt(R.string.together_news_asks_format, it.name)) }
+                asked = asking
+                val answers = state.sources.map { it.id }.toSet()
+                state.people.firstOrNull { it.id in answers - answered }?.let { say(txt(R.string.together_news_told_format, it.name)) }
+                answered = answers
             }
             delay(150)
         }
