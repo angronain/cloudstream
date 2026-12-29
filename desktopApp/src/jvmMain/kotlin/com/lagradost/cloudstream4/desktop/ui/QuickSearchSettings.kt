@@ -121,6 +121,8 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Sync away from home", "Sync away from home", "webdav nextcloud koofr cloud internet encrypted nuage chiffré 云 加密 远程"),
     QuickSetting("Sync with phones and TVs", "Phones and TVs", "android mobile tablet pair code téléphone tablette télé associer 手机 电视 平板 配对"),
     QuickSetting("Remote control from phones", "Phones and TVs", "android mobile steer play télécommande téléphone contrôler 手机 遥控 控制", under = "Sync with phones and TVs"),
+    QuickSetting("Watching together", "Watching together", "friends party room invite sync name relay cloudflare amis ensemble salon inviter relais nom 一起看 朋友 房间 邀请 中继"),
+    QuickSetting("Address of your relay", "Watching together", "server cloudflare key friends serveur clé amis 服务器 中继 地址 密钥", at = "Watching together"),
 
     QuickSetting("Subtitle sites", "Subtitle sites", "opensubtitles subdl account sign in captions login compte connexion 帐号 账号 登录"),
     QuickSetting("Trakt", "Trakt", "account sign in scrobble login compte connexion 帐号 账号 登录"),

@@ -1408,7 +1408,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             focus.requestFocus()
                         },
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // First the words next to the icons go, then the volume and some space, and last what the arrow keys do as well
+                    val tightness = remember(hasNext, together.isFollowing, sleepMode == SleepMode.Off, engine.remote == null, settings.language) { Tightness(steps = 4) }
+                    val tight = tightness.level
+                    Row(Modifier.watchedBy(tightness, tight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(
                             Modifier.size(48.dp).clip(RoundedCornerShape(50)).background(Color.White).focusProperties { canFocus = false }.clickable(role = Role.Button) { engine.togglePause() },
                             contentAlignment = Alignment.Center,
@@ -1416,13 +1419,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             Icon(painterResource(if (engine.isPlaying) Res.drawable.pause else Res.drawable.play), tr("Play/Pause"), tint = Color.Black, modifier = Modifier.size(28.dp))
                         }
                         Spacer(Modifier.width(6.dp))
-                        ControlButton(Res.drawable.replay, tr("Back {0}s", settings.seekSeconds)) { engine.skip(-seekMs) }
-                        ControlButton(Res.drawable.forward, tr("Forward {0}s", settings.seekSeconds)) { engine.skip(seekMs) }
+                        if (tight < 4) ControlButton(Res.drawable.replay, tr("Back {0}s", settings.seekSeconds)) { engine.skip(-seekMs) }
+                        if (tight < 4) ControlButton(Res.drawable.forward, tr("Forward {0}s", settings.seekSeconds)) { engine.skip(seekMs) }
                         if (hasNext) ControlButton(Res.drawable.skip_next, tr("Next episode")) { playNext() }
                         ControlButton(if (engine.volume == 0) Res.drawable.volume_mute else Res.drawable.volume_up, tr("Mute")) {
                             engine.toggleMute()
                         }
-                        Slider(
+                        if (tight < 2) Slider(
                             value = engine.volume / engine.maxVolume.toFloat(),
                             onValueChange = { engine.changeVolume((it * engine.maxVolume).toInt()) },
                             colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.25f)),
@@ -1436,7 +1439,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         )
                         Spacer(Modifier.weight(1f))
 
-                        MenuButton(Res.drawable.sources, tr("Sources ({0})", state.links.size), openMenus, focus) { close ->
+                        MenuButton(Res.drawable.sources, tr("Sources ({0})", state.links.size), openMenus, focus, tight) { close ->
                             if (state.isLoadingLinks) DropdownMenuItem(text = { Text(tr("Still loading links...")) }, onClick = {}, enabled = false)
                             state.links.forEach { link ->
                                 DropdownMenuItem(
@@ -1468,7 +1471,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 )
                             }
                         }
-                        MenuButton(Res.drawable.subtitles, tr("Subtitles"), openMenus, focus) { close ->
+                        MenuButton(Res.drawable.subtitles, tr("Subtitles"), openMenus, focus, tight) { close ->
                             DropdownMenuItem(text = {
                                 Text(if (engine.subtitleTrack < 0 && first.file == null) "✓ ${tr("Off")}" else tr("Off"))
                             }, onClick = {
@@ -1537,7 +1540,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         }
                         val otherSources = state.links.filter { it !== state.selectedLink && it.url != state.selectedLink?.url }
                         if (engine.remote == null && (NightMode.isSupported || engine.audioTracks.size > 2 || otherSources.isNotEmpty() || engine.audioDelayMs != 0L)) {
-                            MenuButton(Res.drawable.audio, tr("Audio"), openMenus, focus) { close ->
+                            MenuButton(Res.drawable.audio, tr("Audio"), openMenus, focus, tight) { close ->
                                 engine.audioTracks.filter { it.id >= 0 }.forEach { track ->
                                     DropdownMenuItem(
                                         text = { Text(track.name, fontWeight = if (track.id == engine.audioTrack) FontWeight.Bold else null) },
@@ -1595,7 +1598,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 }
                             }
                         }
-                        if (engine.remote == null && !together.isFollowing) MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus) { close ->
+                        if (engine.remote == null && !together.isFollowing) MenuButton(Res.drawable.speed, tr("Speed {0}x", engine.rate), openMenus, focus, tight) { close ->
                             listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
                                 DropdownMenuItem(text = { Text("${rate}x") }, onClick = {
                                     close()
@@ -1604,7 +1607,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             }
                         }
                         MenuButton(
-                            Res.drawable.bedtime, tr("Sleep timer"), openMenus, focus,
+                            Res.drawable.bedtime, tr("Sleep timer"), openMenus, focus, tight,
                             // Only as wide as its icon while it is off, the row is long already
                             label = when (sleepMode) {
                                 SleepMode.Off -> null
@@ -1613,7 +1616,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                 is SleepMode.At -> now.let { tr("{0} min", sleepMinutesLeft(sleepTimer.remainingMs ?: 0)) }
                             },
                         ) { close -> SleepTimerItems(sleepTimer, sleepMode, close) }
-                        if (route.media.type != TvType.Live) MenuButton(Res.drawable.group, tr("Watch together"), openMenus, focus, label = Together.view?.people?.size?.takeIf { it > 1 }?.toString()) { close ->
+                        if (route.media.type != TvType.Live) MenuButton(Res.drawable.group, tr("Watch together"), openMenus, focus, tight, label = Together.view?.people?.size?.takeIf { it > 1 }?.toString()) { close ->
                             TogetherMenu(together.isFollowing, offer = { Together.offer(roomTitleOf(route.media, playable), engine.timeMs) }, close)
                         }
                         CastButton(cast, openMenus, focus) { device -> state.selectedLink?.let { cast.start(device, castMedia(it), engine.timeMs) } }
@@ -1787,8 +1790,10 @@ private fun MenuButton(
     openMenus: MutableIntState,
     /** The player's, the keyboard shortcuts work again once the menu closes */
     playerFocus: FocusRequester,
+    /** See [Tightness], from 1 on there is no room for the text next to the icon */
+    tight: Int,
     /** The text next to the icon, null shows the icon alone */
-    label: String? = description,
+    label: String? = description.takeIf { tight == 0 },
     content: @Composable (close: () -> Unit) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -1807,7 +1812,7 @@ private fun MenuButton(
     Box(Modifier.padding(horizontal = 3.dp)) {
         Row(
             Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = if (expanded) 0.24f else 0.12f))
-                .focusProperties { canFocus = false }.clickable(role = Role.Button) { expanded = true }.padding(horizontal = 14.dp, vertical = 9.dp),
+                .focusProperties { canFocus = false }.clickable(role = Role.Button) { expanded = true }.padding(horizontal = if (tight < 3) 14.dp else 8.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
