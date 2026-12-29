@@ -841,6 +841,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (subtitleNotice == text) subtitleNotice = null
         }
     }
+    val review = rememberLineReview(engine, playable.data, first, second, state.subtitles, inside) { showSubtitleNotice(tr("There are no subtitles with text to show")) }
     /** Moves the subtitle to the speech of the video, said only when asked or when it changed something */
     fun syncSubtitle(slot: SubtitleSlot, manual: Boolean) {
         val file = slot.file ?: return
@@ -1117,7 +1118,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 event.changes.firstOrNull()?.let { onSwipe(it.scrollDelta) }
             }
-            .pointerHoverIcon(if (mover.dragged != null) movesUpAndDown else if (controlsVisible) PointerIcon.Default else hiddenCursor)
+            .pointerHoverIcon(if (mover.dragged != null) movesUpAndDown else if (controlsVisible || review.isOpen) PointerIcon.Default else hiddenCursor)
             .onKeyEvent { event ->
                 // "?" sits on different keys depending on the keyboard layout, the typed character says it was pressed
                 if (event.type == KeyEventType.Unknown && event.utf16CodePoint == '?'.code) {
@@ -1139,7 +1140,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     goOn()
                     return@onKeyEvent true
                 }
-                if (!event.isMetaPressed && !event.isCtrlPressed && words.onKey(event.key)) return@onKeyEvent true
+                if (!event.isMetaPressed && !event.isCtrlPressed && (words.onKey(event.key) || review.onKey(event.key))) return@onKeyEvent true
                 if (movesSubtitle) {
                     // The only one the app draws, or the first
                     mover.step(isSecond = engine.ownLines == null && first.translation == null && second.shown != null, up = event.key == Key.DirectionUp)
@@ -1155,6 +1156,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     Key.F -> toggleFullscreen()
                     Key.N -> if (hasNext) playNext()
                     Key.P -> enterPip()
+                    LineReview.KEY -> if (event.isMetaPressed || event.isCtrlPressed) return@onKeyEvent false else if (engine.remote == null && engine.hasPicture && !engine.hasFinished) review.open()
                     Key.Escape -> when {
                         showShortcuts -> showShortcuts = false
                         isFullscreen -> toggleFullscreen()
@@ -1183,7 +1185,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(engine)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
-                SubtitleLayer(
+                if (!review.isOpen) SubtitleLayer(
                     engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp,
                     // Above the buttons while they show
                     if (controlsVisible) CONTROLS + 6.dp else 0.dp, first, words.takeIf { controlsVisible }, hidesFirst = words.card != null, mover, canDrag = true,
@@ -1212,6 +1214,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         tr("F or double click") to tr("Fullscreen"),
                         "N" to tr("Next episode"),
                         "P" to tr("Picture in picture"),
+                        (LineReview.KEY_NAME to tr("Show the last line again")).takeIf { engine.remote == null },
                         ("W" to tr("Look up a word of the subtitles")).takeIf { words.isOn },
                         "Shift ↑ ↓" to tr("Move the subtitles"),
                         tr("Esc") to tr("Leave fullscreen, then the player"),
@@ -1383,7 +1386,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
 
         SideEffect { previews?.busy(first.syncing || second.syncing) }
-        AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(controlsVisible && !review.isOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().background(BottomFadeReversed).padding(horizontal = 24.dp, vertical = 20.dp),
@@ -1674,6 +1677,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
 
+        if (engine.hasPicture) LineReviewLayer(review, words) { focus.requestFocus() }
+
         if (Together.view != null && words.card == null) TogetherNotices(Together.view, Together.notice, isFullscreen, controlsVisible)
 
         if (asksStillWatching && hasNext) {
@@ -1681,7 +1686,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
         // Over the controls, which come up right where VLC draws its subtitles
-        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
+        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles && !review.isOpen) { focus.requestFocus() }
     }
 }
 

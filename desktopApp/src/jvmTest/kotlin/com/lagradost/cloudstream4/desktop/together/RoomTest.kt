@@ -1,5 +1,9 @@
 package com.lagradost.cloudstream4.desktop.together
 
+import androidx.compose.ui.text.AnnotatedString
+import com.lagradost.cloudstream4.desktop.subtitles.SaidLine
+import com.lagradost.cloudstream4.desktop.ui.LineReview
+import com.lagradost.cloudstream4.desktop.ui.ReviewedVideo
 import com.lagradost.cloudstream4.together.Doing
 import com.lagradost.cloudstream4.together.Ending
 import com.lagradost.cloudstream4.together.GuestRoom
@@ -97,6 +101,41 @@ class RoomTest {
         assertTrue(party.arePlaying())
         assertTrue(party.all.all { it.player.real > 1_800_000 })
         assertTrue(party.worst(5_000) < 150)
+    }
+
+    @Test
+    fun `showing the last line again pauses for all and goes on for all`() {
+        val party = party()
+        party.world.run(30_000)
+        val guest = party.guests[0]
+        // What the engine does with it while someone is in a room
+        val review = LineReview(object : ReviewedVideo {
+            override val timeMs get() = guest.player.real.toLong()
+            override val isPlaying get() = guest.player.isPlaying
+            override fun setPaused(paused: Boolean) = check(value = guest.steering.asked(!paused, null))
+            override fun seekTo(ms: Long) = check(value = guest.steering.asked(null, ms))
+        })
+        fun line(ms: Long) = SaidLine(ms, ms + 1_000, AnnotatedString("$ms"), null)
+        review.open()
+        review.show(listOf(line(5_000), line(20_000)))
+        party.world.run(1_000)
+        assertTrue(party.all.none { it.player.isPlaying })
+        val paused = guest.player.real
+        review.close()
+        party.world.run(8_000)
+        assertTrue(party.arePlaying() && party.all.all { it.player.real > paused })
+        assertTrue(party.worst(3_000) < 150)
+
+        review.open()
+        review.show(listOf(line(5_000), line(20_000)))
+        party.world.run(1_000)
+        review.playFromHere()
+        party.world.run(8_000)
+        assertTrue(party.arePlaying())
+        assertTrue(party.all.all { it.player.real in 19_850.0..29_000.0 }, "${party.all.map { it.player.real }}")
+        // Up to 170 ms apart right after the jump, they catch up by playing a little faster or slower
+        party.world.run(5_000)
+        assertTrue(party.worst(5_000) < 100)
     }
 
     @Test

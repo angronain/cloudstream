@@ -95,6 +95,9 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** Where the mouse is over the player, null outside of it */
     var pointer by mutableStateOf<Offset?>(null)
 
+    /** The line someone reads at rest, in place of the one that plays. Whoever shows it paused the video and lets it go on. */
+    internal var reads by mutableStateOf<((isSecond: Boolean) -> WordLine?)?>(null)
+
     /** A TV shows its own subtitles, there is nothing to click here */
     val isOn: Boolean get() = languages.isNotEmpty() && engine.remote == null
 
@@ -113,7 +116,7 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
 
     /** Pauses and shows what [word] of [line] means */
     fun open(line: WordLine, words: List<LineWord>, word: LineWord, isSecond: Boolean) {
-        if (card == null && job?.isActive != true) resumes = engine.isPlaying
+        if (card == null && job?.isActive != true) resumes = reads == null && engine.isPlaying
         // Before anything is read, the line is still there then
         engine.setPaused(true)
         job?.cancel()
@@ -128,10 +131,12 @@ class WordPlayer(private val engine: VlcEngine, private val scope: CoroutineScop
     /** The line that is or was just shown, from its first word. The first subtitle comes first */
     private fun openLine(isSecond: Boolean, orOther: Boolean) {
         job?.cancel()
-        val wasPlaying = if (card == null) engine.isPlaying else resumes
+        val wasPlaying = if (card == null) reads == null && engine.isPlaying else resumes
         job = scope.launch {
             for (from in if (orOther) listOf(isSecond, !isSecond) else listOf(isSecond)) {
-                val line = linesOf(from)?.atOrBefore(engine.timeMs - if (from) secondDelayMs else engine.subtitleDelayMs) ?: continue
+                val lines = linesOf(from) ?: continue
+                val reads = reads
+                val line = (if (reads != null) reads(from) else lines.atOrBefore(engine.timeMs - if (from) secondDelayMs else engine.subtitleDelayMs)) ?: continue
                 val words = wordsOf(line.text, from)
                 val word = words.firstOrNull() ?: continue
                 job = null
