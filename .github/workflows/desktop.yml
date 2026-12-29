@@ -5,6 +5,10 @@ name: Desktop Installers
 on:
   # Only releases build, building every branch push used up runners and risks GitHub disabling Actions on the fork
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build when this is not run on a tag, like 4.8.0. Nothing is published then"
+        required: false
   push:
     tags: ["desktop-v*"]
 
@@ -12,15 +16,16 @@ permissions:
   contents: read
 
 jobs:
-  # Nothing is built or published unless the tests pass on every system
+  # Nothing is built unless the tests pass on Windows and Linux, and nothing is published unless they do on a Mac too.
+  # That one is a job of its own as GitHub often has no free Mac, the others do not have to wait for it.
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     name: test-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &test-steps
       - uses: actions/checkout@v6
 
       - name: Set up JDK 21
@@ -45,8 +50,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-report-${{ matrix.os }}
+          name: test-report-${{ runner.os }}
           path: desktopApp/build/reports/tests
+
+  test-mac:
+    name: test-macos-15
+    runs-on: macos-15
+    steps: *test-steps
 
   package:
     needs: test
@@ -118,13 +128,16 @@ jobs:
 
       - name: Build installers
         shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
         run: |
           chmod +x gradlew
           tasks=""
           for task in ${{ matrix.tasks }}; do tasks="$tasks :desktopApp:$task"; done
           # Release builds take their version from the tag, which is what the in-app updater compares
           version=""
-          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then version="-PdesktopVersion=${GITHUB_REF#refs/tags/desktop-v}"; fi
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then VERSION="${GITHUB_REF#refs/tags/desktop-v}"; fi
+          if [[ "$VERSION" =~ ^[0-9.]+$ ]]; then version="-PdesktopVersion=$VERSION"; fi
           ./gradlew $tasks $version -PdesktopUpdateRepo=${{ github.repository }} --no-configuration-cache
 
       - name: Upload installers
@@ -174,11 +187,14 @@ jobs:
         env:
           SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION: ${{ inputs.version }}
+        shell: bash
         run: |
           chmod +x gradlew
           # The app updates itself from this repository's releases, and needs the release's version to compare with
           version=""
-          case "$GITHUB_REF" in refs/tags/desktop-v*) version="-PandroidVersionName=${GITHUB_REF#refs/tags/desktop-v}" ;; esac
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then VERSION="${GITHUB_REF#refs/tags/desktop-v}"; fi
+          if [[ "$VERSION" =~ ^[0-9.]+$ ]]; then version="-PandroidVersionName=$VERSION"; fi
           ./gradlew :app:assemblePrereleaseRelease -PandroidApplicationIdSuffix=.fork -PandroidUpdateRepo=${{ github.repository }} $version --no-configuration-cache
 
       - name: Upload APK
@@ -190,7 +206,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [package, android]
+    needs: [package, android, test-mac]
     runs-on: ubuntu-latest
     permissions:
       contents: write
