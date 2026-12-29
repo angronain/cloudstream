@@ -88,6 +88,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.type
@@ -182,6 +183,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -199,6 +201,9 @@ private val hiddenCursor by lazy {
         )
     )
 }
+
+/** Over a subtitle while it is moved */
+private val movesUpAndDown = PointerIcon(Cursor(Cursor.N_RESIZE_CURSOR))
 
 internal fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
@@ -741,7 +746,13 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     // Kept here, the picture-in-picture window shows it too
     val second = remember(viewModel, state.selectedLink) { SecondSubtitle() }
     DisposableEffect(second) { onDispose { second.cancel() } }
-    SubtitleDrawerEffect(engine, state.subtitles)
+    // The app can only write over what it draws itself. A file on this computer is read at once, a stream would be loaded twice.
+    val pinyinInside = rememberInsideFile(
+        engine, inside?.takeIf { it.isLocal },
+        isWanted = settings.pinyin && settings.appSubtitles && isChinese(SubtitleLanguage.codeOf(engine.subtitleTracks.firstOrNull { it.id == engine.subtitleTrack }?.name, null)),
+    )
+    SubtitleDrawerEffect(engine, state.subtitles, pinyinInside)
+    val mover = remember(route.media.url) { SubtitleMover(library.subtitlePlaces(route.media.url)) { isSecond, place -> library.setSubtitlePlace(route.media.url, isSecond, place) } }
 
     val mainWindow = LocalMainWindow.current
     if (inPip) {
@@ -762,6 +773,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             },
             onClose = navigator::closePip,
             asksStillWatching = asksStillWatching,
+            mover = mover,
         )
         return
     }
@@ -784,7 +796,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
     }
     // A menu is a separate popup, the mouse moving or scrolling in it does not count as interacting with the player
     val openMenus = remember { mutableIntStateOf(0) }
-    val controlsVisible = !engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000
+    // Nothing in the way of a line that is moved, it may go where the buttons are
+    val controlsVisible = mover.dragged == null && (!engine.isPlaying || engine.remote != null || state.selectedLink == null || openMenus.intValue > 0 || now - lastInteraction < 3_000)
+    // Let go, the line is seen where it stays until the mouse moves again
+    LaunchedEffect(mover) { snapshotFlow { mover.dragged != null }.drop(1).collect { if (!it) lastInteraction = 0 } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val words = rememberWordPlayer(engine, second, settings.wordLookup, library, route.media, playable, state.subtitles, inside)
@@ -826,6 +841,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             if (subtitleNotice == text) subtitleNotice = null
         }
     }
+    val review = rememberLineReview(engine, playable.data, first, second, state.subtitles, inside) { showSubtitleNotice(tr("There are no subtitles with text to show")) }
     /** Moves the subtitle to the speech of the video, said only when asked or when it changed something */
     fun syncSubtitle(slot: SubtitleSlot, manual: Boolean) {
         val file = slot.file ?: return
@@ -1102,7 +1118,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 event.changes.firstOrNull()?.let { onSwipe(it.scrollDelta) }
             }
-            .pointerHoverIcon(if (controlsVisible) PointerIcon.Default else hiddenCursor)
+            .pointerHoverIcon(if (mover.dragged != null) movesUpAndDown else if (controlsVisible || review.isOpen) PointerIcon.Default else hiddenCursor)
             .onKeyEvent { event ->
                 // "?" sits on different keys depending on the keyboard layout, the typed character says it was pressed
                 if (event.type == KeyEventType.Unknown && event.utf16CodePoint == '?'.code) {
@@ -1117,12 +1133,19 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     focus.requestFocus()
                     return@onKeyEvent true
                 }
-                lastInteraction = System.currentTimeMillis()
+                val movesSubtitle = engine.remote == null && event.isShiftPressed && (event.key == Key.DirectionUp || event.key == Key.DirectionDown)
+                // The buttons would come up where it goes
+                if (!movesSubtitle) lastInteraction = System.currentTimeMillis()
                 if (asksStillWatching && isAnswer(event.key)) {
                     goOn()
                     return@onKeyEvent true
                 }
-                if (!event.isMetaPressed && !event.isCtrlPressed && words.onKey(event.key)) return@onKeyEvent true
+                if (!event.isMetaPressed && !event.isCtrlPressed && (words.onKey(event.key) || review.onKey(event.key))) return@onKeyEvent true
+                if (movesSubtitle) {
+                    // The only one the app draws, or the first
+                    mover.step(isSecond = engine.ownLines == null && first.translation == null && second.shown != null, up = event.key == Key.DirectionUp)
+                    return@onKeyEvent true
+                }
                 when (event.key) {
                     Key.Spacebar, Key.K -> engine.togglePause()
                     Key.DirectionLeft, Key.J -> engine.skip(-seekMs)
@@ -1133,6 +1156,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     Key.F -> toggleFullscreen()
                     Key.N -> if (hasNext) playNext()
                     Key.P -> enterPip()
+                    LineReview.KEY -> if (event.isMetaPressed || event.isCtrlPressed) return@onKeyEvent false else if (engine.remote == null && engine.hasPicture && !engine.hasFinished) review.open()
                     Key.Escape -> when {
                         showShortcuts -> showShortcuts = false
                         isFullscreen -> toggleFullscreen()
@@ -1149,7 +1173,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onDoubleClick = {
-                        toggleFullscreen()
+                        if (!mover.putBackPressed()) toggleFullscreen()
                         focus.requestFocus()
                     },
                 ) {
@@ -1161,10 +1185,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                 VideoFrame(engine)
                 // Below the title and the messages at the top while they show
                 val notices = listOfNotNull(swipeLabel, cast.notice ?: subtitleNotice ?: sourceNotice, continuing).size
-                SubtitleLayer(
+                if (!review.isOpen) SubtitleLayer(
                     engine, second, if (notices > 0) (84 + 56 * notices).dp else if (controlsVisible) 92.dp else 0.dp,
                     // Above the buttons while they show
-                    if (controlsVisible) CONTROLS + 6.dp else 0.dp, first, words.takeIf { controlsVisible }, hidesFirst = words.card != null,
+                    if (controlsVisible) CONTROLS + 6.dp else 0.dp, first, words.takeIf { controlsVisible }, hidesFirst = words.card != null, mover, canDrag = true,
                 )
             }
         }
@@ -1190,7 +1214,9 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                         tr("F or double click") to tr("Fullscreen"),
                         "N" to tr("Next episode"),
                         "P" to tr("Picture in picture"),
+                        (LineReview.KEY_NAME to tr("Show the last line again")).takeIf { engine.remote == null },
                         ("W" to tr("Look up a word of the subtitles")).takeIf { words.isOn },
+                        "Shift ↑ ↓" to tr("Move the subtitles"),
                         tr("Esc") to tr("Leave fullscreen, then the player"),
                         "?" to tr("Show or hide this list"),
                     ).forEach { (keys, action) ->
@@ -1360,7 +1386,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
         }
 
         SideEffect { previews?.busy(first.syncing || second.syncing) }
-        AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(controlsVisible && !review.isOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().background(BottomFadeReversed).padding(horizontal = 24.dp, vertical = 20.dp),
@@ -1503,6 +1529,10 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                             })
                             HorizontalDivider()
                             SubtitleTimingItems(first, sync = { syncSubtitle(first, manual = true) })
+                            if (engine.remote == null) {
+                                if (engine.ownLines != null || first.translation != null) SubtitlePlaceItems(mover, isSecond = false)
+                                PinyinItems(chineseSubtitles(engine, first, second, settings), settings.pinyin)
+                            }
                             // A TV shows one subtitle
                             if (engine.remote == null) {
                                 HorizontalDivider()
@@ -1535,6 +1565,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
                                         second.isChosen = true
                                         translation.choose(second, it, translator(byUser = true))
                                     },
+                                    mover = mover,
                                 )
                             }
                         }
@@ -1646,6 +1677,8 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             }
         }
 
+        if (engine.hasPicture) LineReviewLayer(review, words) { focus.requestFocus() }
+
         if (Together.view != null && words.card == null) TogetherNotices(Together.view, Together.notice, isFullscreen, controlsVisible)
 
         if (asksStillWatching && hasNext) {
@@ -1653,7 +1686,7 @@ fun PlayerScreen(route: Route.Player, inPip: Boolean = false) {
             StillWatchingPanel(route.playlist[route.index + 1].title, ::goOn) { navigator.back() }
         }
         // Over the controls, which come up right where VLC draws its subtitles
-        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles) { focus.requestFocus() }
+        if (engine.hasPicture) WordLayer(words, engine.videoAspect, settings.subtitleScale, controlsVisible && !searchingSubtitles && !review.isOpen) { focus.requestFocus() }
     }
 }
 

@@ -18,11 +18,11 @@ internal object LineBreaks {
     private const val OPENING = "«“‘(（《「『【¿¡"
     private const val CLOSING = "»)）》」』】"
 
-    /** [text] in the pieces it may be broken into. With [author] also where the file has a new line, which is a good place then. */
-    fun pieces(text: String, locale: String): List<Piece> {
+    /** [text] in the pieces it may be broken into, but never at the places of [together] */
+    fun pieces(text: String, locale: String, together: Set<Int> = emptySet()): List<Piece> {
         if (text.isEmpty()) return emptyList()
         val words = if (text.any(::isHan)) boundaries(BreakIterator.makeWordInstance(locale), text).toSet() else null
-        val ends = boundaries(BreakIterator.makeLineInstance(locale), text).filter { it > 0 && (it == text.length || isAllowed(text, it)) }
+        val ends = boundaries(BreakIterator.makeLineInstance(locale), text).filter { it > 0 && (it == text.length || it !in together && isAllowed(text, it)) }
         var start = 0
         return ends.map { end -> Piece(start, end, bonus(text, end, words)).also { start = end } }
     }

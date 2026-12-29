@@ -8,6 +8,8 @@ import com.lagradost.cloudstream4.desktop.downloads.FollowedShows
 import com.lagradost.cloudstream4.desktop.failover.OtherSources
 import com.lagradost.cloudstream4.desktop.notify.EpisodeAlerts
 import com.lagradost.cloudstream4.desktop.notify.SeenEpisodes
+import com.lagradost.cloudstream4.desktop.player.text.SubtitlePlace
+import com.lagradost.cloudstream4.desktop.player.text.SubtitlePlaces
 import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWord
 import com.lagradost.cloudstream4.desktop.subtitles.words.SavedWords
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -153,6 +155,21 @@ class ProfileData internal constructor(
         val next = LinkedHashMap(map)
         next.remove(mediaUrl)
         next[mediaUrl] = language
+        if (next.size > 1000) next.keys.take(next.size - 1000).forEach { next.remove(it) }
+        next
+    }
+
+    /** Where the subtitles of a show were moved to, by its url, with "second:" before it for the second one */
+    private val _subtitlePlaces = MutableStateFlow(store.get("subtitlePlaces", emptyMap<String, SubtitlePlace>()))
+
+    fun subtitlePlaces(mediaUrl: String) = SubtitlePlaces(_subtitlePlaces.value[mediaUrl], _subtitlePlaces.value["second:$mediaUrl"])
+
+    /** Null puts it back to its normal place */
+    fun setSubtitlePlace(mediaUrl: String, isSecond: Boolean, place: SubtitlePlace?) = _subtitlePlaces.persist("subtitlePlaces") { map ->
+        val key = if (isSecond) "second:$mediaUrl" else mediaUrl
+        val next = LinkedHashMap(map)
+        next.remove(key)
+        if (place != null) next[key] = place
         if (next.size > 1000) next.keys.take(next.size - 1000).forEach { next.remove(it) }
         next
     }
@@ -411,6 +428,7 @@ class ProfileData internal constructor(
             "positions" to _positions,
             "audioPreferences" to _audioPreferences,
             "subtitlePreferences" to _subtitlePreferences,
+            "subtitlePlaces" to _subtitlePlaces,
             "episodeChecks" to _episodeChecks,
             "importedRatings" to _importedRatings,
             "dismissedRecommendations" to _dismissedRecommendations,
@@ -449,6 +467,7 @@ class ProfileData internal constructor(
             "positions" to object : TypeReference<LinkedHashMap<String, Position>>() {},
             "audioPreferences" to object : TypeReference<LinkedHashMap<String, String>>() {},
             "subtitlePreferences" to object : TypeReference<LinkedHashMap<String, String>>() {},
+            "subtitlePlaces" to object : TypeReference<LinkedHashMap<String, SubtitlePlace>>() {},
             "episodeChecks" to object : TypeReference<Map<String, EpisodeCheck>>() {},
             "importedRatings" to object : TypeReference<Map<String, ImportedRating>>() {},
             "dismissedRecommendations" to object : TypeReference<Set<String>>() {},

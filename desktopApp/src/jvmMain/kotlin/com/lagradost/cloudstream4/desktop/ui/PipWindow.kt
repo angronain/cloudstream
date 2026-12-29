@@ -82,6 +82,7 @@ fun PipWindow(
     onExpand: () -> Unit,
     onClose: () -> Unit,
     asksStillWatching: Boolean = false,
+    mover: SubtitleMover? = null,
 ) {
     // The window is created here instead of by Compose, its type has to be set before it exists natively
     val initialAspect = remember { engine.videoAspect ?: DEFAULT_ASPECT }
@@ -152,7 +153,7 @@ fun PipWindow(
                     contentAlignment = Alignment.Center,
                 ) {
                     VideoFrame(engine)
-                    SubtitleLayer(engine, second, first = first)
+                    SubtitleLayer(engine, second, first = first, mover = mover)
                 }
             }
             if (engine.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)

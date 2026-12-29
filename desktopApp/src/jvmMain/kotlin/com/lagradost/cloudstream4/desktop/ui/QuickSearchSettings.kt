@@ -97,6 +97,7 @@ internal val quickSettings: List<QuickSetting> = listOf(
     QuickSetting("Subtitles in the black bar", "Subtitles", "captions letterbox below picture position place sous-titres bande noire sous image 字幕 黑边 位置", under = "Sharp subtitles"),
 
     QuickSetting("Look up words", "Words", "dictionary vocabulary learn anki cedict dictionnaire vocabulaire apprendre 词典 字典 生词 学习", at = "Words"),
+    QuickSetting("Pinyin over Chinese subtitles", "Words", "mandarin reading pronunciation tones learn captions chinois mandarin prononciation tons apprendre sous-titres 拼音 声调 注音 读音 汉语 字幕", at = "Words"),
 
     QuickSetting("Download folder", "Downloads", "directory location path save files dossier emplacement fichiers 目录 位置 保存"),
     QuickSetting("Next episodes to keep downloaded", "Downloads", "automatic auto download offline automatiques hors ligne 自动 离线"),

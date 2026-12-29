@@ -2,6 +2,7 @@ package com.lagradost.cloudstream4.desktop.subtitles.words
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -179,7 +180,11 @@ private val TITLE = 88.dp
 
 /** Makes the words of the subtitles clickable right where the app draws them */
 @Composable
-internal fun WordTargets(player: WordPlayer, items: List<SubtitleStage.Item>) {
+internal fun WordTargets(
+    player: WordPlayer, items: List<SubtitleStage.Item>,
+    /** What a double click does besides, only asked for where it does something: a click has to wait for a second one then */
+    onDoubleClick: (isSecond: Boolean) -> (() -> Unit)? = { null },
+) {
     if (!player.isOn || player.card != null) return
     val density = LocalDensity.current
     items.forEach { item ->
@@ -191,7 +196,7 @@ internal fun WordTargets(player: WordPlayer, items: List<SubtitleStage.Item>) {
                 WordBox(
                     word.span.of(text), Modifier.offset { IntOffset((item.at.x + box.left).roundToInt(), (item.at.y + box.top).roundToInt()) }
                         .size(with(density) { box.width.toDp() }, with(density) { box.height.toDp() }),
-                    0.22f,
+                    0.22f, onDoubleClick = onDoubleClick(item.isSecond),
                 ) { player.open(WordLine(text, item.cue.startMs), words, word, item.isSecond) }
             }
         }
@@ -199,14 +204,14 @@ internal fun WordTargets(player: WordPlayer, items: List<SubtitleStage.Item>) {
 }
 
 @Composable
-private fun WordBox(word: String, modifier: Modifier, highlight: Float, content: @Composable () -> Unit = {}, onClick: () -> Unit) {
+private fun WordBox(word: String, modifier: Modifier, highlight: Float, content: @Composable () -> Unit = {}, onDoubleClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     Box(
         modifier.clip(RoundedCornerShape(5.dp)).background(if (hovered) Color.White.copy(alpha = highlight) else Color.Transparent)
             .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
             .focusProperties { canFocus = false }
-            .clickable(interaction, indication = null, onClickLabel = tr("Look up"), role = Role.Button, onClick = onClick)
+            .combinedClickable(interaction, indication = null, onClickLabel = tr("Look up"), role = Role.Button, onDoubleClick = onDoubleClick, onClick = onClick)
             .semantics { contentDescription = word },
     ) { content() }
 }

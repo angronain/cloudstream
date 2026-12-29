@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,26 +19,33 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lagradost.cloudstream3.SubtitleFile
+import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream4.desktop.data.AppData
 import com.lagradost.cloudstream4.desktop.data.Settings
 import com.lagradost.cloudstream4.desktop.player.SubtitleClock
 import com.lagradost.cloudstream4.desktop.player.SubtitleCue
 import com.lagradost.cloudstream4.desktop.player.SubtitleCues
 import com.lagradost.cloudstream4.desktop.player.VlcEngine
+import com.lagradost.cloudstream4.desktop.player.text.Reading
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleArea
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleLook
+import com.lagradost.cloudstream4.desktop.player.text.SubtitlePlaces
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleRule
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleScene
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleSetting
 import com.lagradost.cloudstream4.desktop.player.text.SubtitleStage
 import com.lagradost.cloudstream4.desktop.player.text.Writing
+import com.lagradost.cloudstream4.desktop.subtitles.words.PinyinLines
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordPlayer
 import com.lagradost.cloudstream4.desktop.subtitles.words.WordTargets
 import com.lagradost.cloudstream4.desktop.subtitles.words.fileOfTrack
+import com.lagradost.cloudstream4.desktop.subtitles.words.pinyinLines
+import com.lagradost.cloudstream4.desktop.subtitles.words.wordDictionaries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -80,6 +88,9 @@ fun SubtitleLayer(
     words: WordPlayer? = null,
     /** A word of the first one is being looked up, right where it is */
     hidesFirst: Boolean = false,
+    mover: SubtitleMover? = null,
+    /** The small window is moved with the mouse, and not what is in it */
+    canDrag: Boolean = false,
 ) {
     // The TV had it as a file, which is shown here as well
     val own = engine.ownLines ?: first?.translation?.takeIf { engine.subtitleFile == null }?.cues
@@ -95,18 +106,25 @@ fun SubtitleLayer(
     val firstWriting = remember(own) { Writing.of(own?.texts().orEmpty()) }
     val secondCues = second.shown
     val secondWriting = remember(secondCues) { Writing.of(secondCues?.texts().orEmpty()) }
+    val dictionaries by wordDictionaries.installed.collectAsState()
+    // What is written over the lines, null where nothing is
+    val firstPinyin = remember(own, settings.pinyin, dictionaries) { pinyinLines.takeIf { settings.pinyin && own != null && PinyinLines.isFor(own.texts()) } }
+    val secondPinyin = remember(secondCues, settings.pinyin, dictionaries) { pinyinLines.takeIf { settings.pinyin && secondCues != null && PinyinLines.isFor(secondCues.texts()) } }
     val clock = remember(engine) { SubtitleClock() }
     var shown by remember(second) { mutableStateOf(SubtitleScene()) }
     var next by remember(second) { mutableStateOf(SubtitleScene()) }
-    LaunchedEffect(engine, second, own, linesOfVlc) {
+    LaunchedEffect(engine, second, own, linesOfVlc, firstPinyin, secondPinyin) {
         snapshotFlow {
             Moment(engine.timeMs, engine.isPlaying && !engine.isBuffering, engine.rate, second.shown, second.delayMs, own ?: linesOfVlc, engine.subtitleDelayMs)
         }.collectLatest { moment ->
             clock.update(moment.timeMs, moment.running, moment.rate, System.nanoTime())
             val cues = moment.cues
-            fun at(ms: Long): SubtitleScene {
+            suspend fun at(ms: Long): SubtitleScene {
                 val firstNow = moment.first?.at(ms - moment.firstDelayMs).orEmpty()
-                return SubtitleScene(if (own != null) firstNow else emptyList(), cues?.at(ms - moment.delayMs).orEmpty(), secondPlace(firstNow).key, firstWriting, secondWriting)
+                val firstShown = if (own != null) firstNow else emptyList()
+                val secondShown = cues?.at(ms - moment.delayMs).orEmpty()
+                val readings = readings(firstPinyin, firstShown) + readings(secondPinyin, secondShown)
+                return SubtitleScene(firstShown, secondShown, secondPlace(firstNow).key, firstWriting, secondWriting, readings)
             }
             fun changeAfter(ms: Long) = listOfNotNull(
                 cues?.nextChange(ms - moment.delayMs)?.plus(moment.delayMs), moment.first?.nextChange(ms - moment.firstDelayMs)?.plus(moment.firstDelayMs),
@@ -117,41 +135,71 @@ fun SubtitleLayer(
                 shown = at(now)
                 val change = changeAfter(now)
                 // When nothing is shown for a while the line after that is the one to paint
-                next = change?.let { ms -> at(ms).takeUnless { it.isEmpty } ?: changeAfter(ms)?.let(::at) } ?: SubtitleScene()
+                next = change?.let { ms -> at(ms).takeUnless { it.isEmpty } ?: changeAfter(ms)?.let { at(it) } } ?: SubtitleScene()
                 if (!moment.running || change == null) awaitCancellation()
                 delay(((change - now) / moment.rate).toLong().coerceAtLeast(5))
             }
         }
     }
+    mover?.StepEffect()
+    val drawn = mover?.let { held(it, shown) } ?: shown
+    val isFree = mover?.ignoresControls == true
     SubtitleLines(
-        if (hidesFirst) shown.copy(first = shown.first.filter { it.top }) else shown, next, engine.videoAspect,
-        settings.subtitleScale, settings.subtitleLook, settings.subtitlesInBar, topInset, bottomInset, words,
+        if (hidesFirst) drawn.copy(first = drawn.first.filter { it.top }) else drawn, next, engine.videoAspect,
+        settings.subtitleScale, settings.subtitleLook, settings.subtitlesInBar, if (isFree) 0.dp else topInset, if (isFree) 0.dp else bottomInset, words, mover, canDrag,
     )
+}
+
+/** What is said over the words of [cues]. Nearly always known already, the lines that come next are asked for ahead. */
+private suspend fun readings(pinyin: PinyinLines?, cues: List<SubtitleCue>): Map<String, List<Reading>> =
+    if (pinyin == null || cues.isEmpty()) emptyMap() else withContext(Dispatchers.IO) {
+        cues.associate { cue -> cue.text.text.let { text -> text to runCatching { pinyin.of(text) }.onFailure { logError(it) }.getOrDefault(emptyList()) } }
+    }
+
+/** The line that is moved stays in the hand until the next one is there, also when its time is over */
+@Composable
+private fun held(mover: SubtitleMover, shown: SubtitleScene): SubtitleScene {
+    val last = remember(mover) { arrayOf(SubtitleScene()) }
+    val drawn = when (mover.dragged) {
+        false -> if (shown.first.isEmpty()) shown.copy(first = last[0].first, readings = last[0].readings + shown.readings) else shown
+        true -> if (shown.second.isEmpty()) shown.copy(second = last[0].second, readings = last[0].readings + shown.readings) else shown
+        null -> shown
+    }
+    SideEffect { last[0] = drawn }
+    return drawn
 }
 
 /** Draws [shown] once for each change, not with every picture of the video. [next] is painted ahead. */
 @Composable
 internal fun SubtitleLines(
     shown: SubtitleScene, next: SubtitleScene, aspect: Float?, scale: Int, look: SubtitleLook, inBar: Boolean, topInset: Dp = 0.dp, bottomInset: Dp = 0.dp, words: WordPlayer? = null,
+    mover: SubtitleMover? = null, canDrag: Boolean = false,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val stage = remember { SubtitleStage() }
+    DisposableEffect(stage) { onDispose { stage.close() } }
+    val area = remember { mutableStateOf<SubtitleArea?>(null) }
+    val drags = if (mover == null || !canDrag) Modifier else Modifier.pointerInput(mover, stage) { with(mover) { watch(stage) { area.value!! } } }
+    BoxWithConstraints(Modifier.fillMaxSize().then(drags)) {
         val density = LocalDensity.current
         val window = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val setting = with(density) {
             SubtitleSetting(SubtitleArea(window, videoSize(window, aspect), topInset.toPx(), bottomInset.toPx(), inBar), scale, 13.dp.toPx(), look)
         }
-        val stage = remember { SubtitleStage() }
-        DisposableEffect(stage) { onDispose { stage.close() } }
+        val places = mover?.places ?: SubtitlePlaces()
         LaunchedEffect(stage, next, setting) { withContext(Dispatchers.Default) { stage.prepare(next, setting) } }
-        val items = remember(stage, shown, setting) {
-            stage.show(shown, setting)
+        val items = remember(stage, shown, setting, places) {
+            stage.show(shown, setting, places)
             stage.items
+        }
+        SideEffect {
+            area.value = setting.area
+            mover?.stands(stage, setting.area)
         }
         // A layer of its own, a new picture of the video does not paint it again
         if (items.isNotEmpty()) Canvas(Modifier.fillMaxSize().graphicsLayer()) {
             if (items === stage.items) drawIntoCanvas { stage.draw(it.nativeCanvas) }
         }
-        if (words != null) WordTargets(words, items)
+        if (words != null) WordTargets(words, items) { isSecond -> mover?.takeIf { canDrag && it.places.of(isSecond) != null }?.let { { it.putBack(isSecond) } } }
     }
 }
 

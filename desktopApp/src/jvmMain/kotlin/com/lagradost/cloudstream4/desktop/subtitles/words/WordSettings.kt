@@ -38,8 +38,9 @@ fun WordSettings() {
     val saved by AppData.savedWords.collectAsState()
     val navigator = LocalNavigator.current
     WordSettings(
-        settings.wordLookup, installed, states, wordDictionaries::bytes, saved.size,
+        settings.wordLookup, settings.pinyin, installed, states, wordDictionaries::bytes, saved.size,
         { AppData.updateSettings { settings -> settings.copy(wordLookup = it) } },
+        { AppData.updateSettings { settings -> settings.copy(pinyin = it) } },
         wordDictionaries::download, wordDictionaries::cancel, wordDictionaries::delete, ::openInBrowser,
     ) { navigator.push(Route.Words) }
 }
@@ -47,11 +48,13 @@ fun WordSettings() {
 @Composable
 internal fun WordSettings(
     on: Boolean,
+    pinyin: Boolean,
     installed: Set<String>,
     states: Map<String, DictionaryState>,
     bytes: (String) -> Long,
     savedWords: Int,
     onChange: (Boolean) -> Unit,
+    onPinyin: (Boolean) -> Unit,
     onDownload: (DictionarySource) -> Unit,
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -63,11 +66,26 @@ internal fun WordSettings(
         tr("Click a word in a subtitle, or press W, to see what it means and save it to a list. It needs a dictionary and works for subtitles that are files, not for those inside the video."),
         on, onChange,
     )
+    SwitchRow(
+        tr("Pinyin over Chinese subtitles"),
+        tr("How each word is said, small above it. It needs a dictionary for Chinese, and is also in the Subtitles menu of the player."),
+        pinyin, onPinyin,
+    )
     if (savedWords > 0) TextButton(onClick = onWords) { Text(tr("Your words: {0}", savedWords)) }
-    if (!on) return
+    if (!on && !pinyin) return
     // Those that explain in the language of the app are what is wanted most
     val sources = remember { DictionarySources.all.sortedByDescending { it.meanings == I18n.current } }
-    sources.forEach { source -> DictionaryRow(source, source.id in installed, states[source.id], bytes, onDownload, onCancel, onDelete, onOpen) }
+    sources.filter { on || it.language == WordLanguage.Chinese }.forEach { source -> DictionaryRow(source, source.id in installed, states[source.id], bytes, onDownload, onCancel, onDelete, onOpen) }
+}
+
+/** The first dictionary for [language] to download, with how that goes, as long as none is there */
+@Composable
+internal fun DictionaryOffer(language: WordLanguage) {
+    val installed by wordDictionaries.installed.collectAsState()
+    val states by wordDictionaries.states.collectAsState()
+    if (DictionarySources.all.any { it.language == language && it.id in installed }) return
+    val source = DictionarySources.all.firstOrNull { it.language == language } ?: return
+    DictionaryRow(source, false, states[source.id], wordDictionaries::bytes, wordDictionaries::download, wordDictionaries::cancel, wordDictionaries::delete, ::openInBrowser)
 }
 
 @Composable
