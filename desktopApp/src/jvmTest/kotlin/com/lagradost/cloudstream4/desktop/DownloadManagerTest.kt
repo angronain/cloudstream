@@ -100,7 +100,12 @@ class DownloadManagerTest {
         threads.shutdownNow()
         APIHolder.removePluginMapping(api)
         AppData.updateSettings { it.copy(downloadDirectory = "", maxQuality = 0) }
-        folder.deleteRecursively()
+        // A download that was just cancelled may take its own files away at the same moment, which Kotlin asserts against
+        try {
+            folder.deleteRecursively()
+        } catch (_: AssertionError) {
+            folder.deleteRecursively()
+        }
     }
 
     private fun on(path: String, answer: (HttpExchange) -> Unit) = server.createContext(path) { exchange ->
