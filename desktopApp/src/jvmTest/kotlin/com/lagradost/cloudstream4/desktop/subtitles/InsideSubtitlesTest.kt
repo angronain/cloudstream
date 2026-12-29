@@ -11,7 +11,9 @@ import com.lagradost.cloudstream4.desktop.subtitles.inside.InsideReader
 import com.lagradost.cloudstream4.desktop.subtitles.inside.InsideSubtitles
 import com.lagradost.cloudstream4.desktop.subtitles.inside.TextFormat
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
@@ -261,6 +263,25 @@ class InsideSubtitlesTest {
         assertTrue(asked.size <= longTalk.size + 5, "Nothing is read twice: ${asked.size}")
         inside.close()
         assertTrue(inside.files(names).isEmpty())
+    }
+
+    @Test
+    fun `a file is still there for somebody who is slow to read it`() = runBlocking {
+        val film = SmallMkv.film(listOf(SmallMkv.Track(3, "S_TEXT/UTF8", longTalk)), padding = 1_000, clusterMs = 4_000)
+        val url = serve(film, CopyOnWriteArrayList())
+        val inside = InsideSubtitles.ofStream("test", null, playing(400_000), dir) { url }
+        inside.time(400_000)
+        val names = tracks(3 to "Track 1 - [English]")
+        var files = 0
+        withTimeout(20_000) {
+            inside.growing(inside.files(names).single(), names).take(3).collect { file ->
+                files++
+                delay(400)
+                assertTrue(file.isFile, "file $files is gone")
+            }
+        }
+        assertEquals(3, files)
+        inside.close()
     }
 
     @Test

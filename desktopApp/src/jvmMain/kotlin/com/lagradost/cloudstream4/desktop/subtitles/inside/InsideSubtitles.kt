@@ -25,10 +25,12 @@ import com.lagradost.cloudstream4.desktop.player.preview.isDownload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
@@ -168,7 +170,8 @@ class InsideSubtitles internal constructor(
             shown = file
             if (mutex.withLock { readings.values.any { it.file == file && it.isWhole } }) return@flow
         }
-    }.flowOn(dispatcher)
+        // No files are written ahead of whoever reads them, only the last two are kept
+    }.buffer(Channel.RENDEZVOUS).flowOn(dispatcher)
 
     /** If lines are missing between a little before where the video is and [aheadMs] after it */
     private fun isMissing(reading: Reading, aheadMs: Long): Boolean {
