@@ -11,6 +11,10 @@ It is one file, `src/worker.js`, without any dependencies.
 You need a free account at [cloudflare.com](https://dash.cloudflare.com/sign-up) (no card, no domain) and
 [Node](https://nodejs.org).
 
+On a Mac or Linux, `./setup.sh` in this folder does all of it: it opens the browser to sign in, puts the relay online, makes
+a key and copies the address for CloudStream, to paste under Settings, Watching together. It keeps a sign-in of its own, so
+another Cloudflare account you use with wrangler is left alone. By hand it goes like this:
+
 1. Open a terminal in this folder.
 2. `npx wrangler login` opens the browser, where you allow it to use your account.
 3. `npx wrangler deploy` puts the relay online and prints its address, like `https://together.yourname.workers.dev`.
@@ -21,9 +25,10 @@ You need a free account at [cloudflare.com](https://dash.cloudflare.com/sign-up)
    `https://together.yourname.workers.dev/#the-key`
 
 Friends need nothing of this. The invite you send them has the address, but not the key. Only give the key to people who
-should be able to open rooms on your account. To take it back, repeat step 5 with a new one.
+should be able to open rooms on your account. To take it back, run
+`./setup.sh --new-key` or repeat step 5 with a new one.
 
-To update the relay, repeat step 3. To remove it, `npx wrangler delete`.
+To update the relay, run `./setup.sh` again or repeat step 3. To remove it, `npx wrangler delete`.
 
 ## What it can see
 
