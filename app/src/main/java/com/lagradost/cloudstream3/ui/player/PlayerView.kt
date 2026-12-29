@@ -169,6 +169,8 @@ class PlayerView @JvmOverloads constructor(
     /** Player state */
 
     var player: IPlayer = CS3IPlayer()
+    /** In a room with others and where they are, see [PlayerCompany] */
+    val isInCompany: Boolean get() = (player as? CS3IPlayer)?.company?.isFollowing == true
     var resizeMode: Int = 0
     var hasPipModeSupport: Boolean = true
     var currentPlayerStatus: CSPlayerLoading = CSPlayerLoading.IsBuffering
@@ -305,7 +307,8 @@ class PlayerView @JvmOverloads constructor(
                         val cs3 = player as? CS3IPlayer ?: return
                         val hasPreview = cs3.hasPreview()
                         progressBar.isPreviewEnabled = hasPreview
-                        resume = cs3.getIsPlaying()
+                        // Only this person looks for a place, the others go on watching until it is chosen
+                        resume = cs3.getIsPlaying() && !isInCompany
                         if (resume) cs3.handleEvent(CSPlayerEvent.Pause, PlayerEventSource.Player)
                         // No clashing UI
                         if (hasPreview) subView?.isVisible = false
@@ -645,7 +648,8 @@ class PlayerView @JvmOverloads constructor(
     private fun playerUpdated(player: Any?) {
         if (player is ExoPlayer) {
             mMediaSession?.release()
-            mMediaSession = MediaSession.Builder(context, player)
+            val asking = (this.player as? CS3IPlayer)?.askingPlayer ?: player
+            mMediaSession = MediaSession.Builder(context, asking)
                 // Ensure unique ID for concurrent players.
                 .setId(System.currentTimeMillis().toString())
                 .build()
@@ -653,7 +657,7 @@ class PlayerView @JvmOverloads constructor(
             // Necessary for multiple combined videos.
             @Suppress("DEPRECATION")
             exoPlayerView?.setShowMultiWindowTimeBar(true)
-            exoPlayerView?.player = player
+            exoPlayerView?.player = asking
             exoPlayerView?.performClick()
         }
         callbacks?.playerUpdated(player)
@@ -662,7 +666,7 @@ class PlayerView @JvmOverloads constructor(
     private fun onSubStyleChanged(style: SaveCaptionStyle) {
         player.updateSubtitleStyle(style)
         // Forcefully update the subtitle encoding in case the edge size is changed.
-        player.seekTime(-1)
+        player.seekTime(-1, PlayerEventSource.Player)
     }
 
     /** Error handling */

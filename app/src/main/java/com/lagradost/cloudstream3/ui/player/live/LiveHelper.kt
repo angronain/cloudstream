@@ -5,6 +5,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import com.lagradost.cloudstream3.mvvm.debugWarning
+import com.lagradost.cloudstream3.ui.player.exo
 import java.util.WeakHashMap
 
 object LiveHelper {
@@ -73,5 +74,5 @@ object LiveHelper {
         }
     }
 
-    fun getLiveManager(player: Player?) = liveManagers[player]?.first
+    fun getLiveManager(player: Player?) = liveManagers[player?.exo ?: player]?.first
 }

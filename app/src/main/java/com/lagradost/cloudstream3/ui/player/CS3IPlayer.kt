@@ -91,6 +91,8 @@ import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mvvm.debugAssert
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.safe
+import com.lagradost.cloudstream3.together.EngineStage
+import com.lagradost.cloudstream3.together.PlayerEngine
 import com.lagradost.cloudstream3.ui.player.CustomDecoder.Companion.fixSubtitleAlignment
 import com.lagradost.cloudstream3.ui.player.live.LiveHelper
 import com.lagradost.cloudstream3.ui.player.live.PREFERRED_LIVE_OFFSET
@@ -217,6 +219,45 @@ class CS3IPlayer : IPlayer {
         val licenseUrl: String? = null,
         val keyRequestParameters: HashMap<String, String>,
     )
+
+    /** Null unless this player is in a room with others, and all is as if there were none then */
+    var company: PlayerCompany? = null
+
+    /** What the media session, the notification and the time bar get */
+    var askingPlayer: AskingPlayer? = null
+        private set
+
+    /** Set by [company] while it keeps this player with the others. The person's own speed is only kept then. */
+    private var companySpeed: Float? = null
+    private var loads = 0
+
+    /** This player for [company], everything it does is not asked for again */
+    val engine = object : PlayerEngine {
+        override val load get() = loads
+        override val stage
+            get() = when (exoPlayer?.playbackState) {
+                Player.STATE_BUFFERING -> EngineStage.Buffering
+                Player.STATE_READY -> EngineStage.Ready
+                Player.STATE_ENDED -> EngineStage.Ended
+                else -> EngineStage.None
+            }
+        override val wantsToPlay get() = exoPlayer?.playWhenReady == true
+        override val isSuppressed
+            get() = exoPlayer?.let { it.playWhenReady && it.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE } == true
+        override val positionMs get() = exoPlayer?.currentPosition ?: 0
+        override val lengthMs get() = exoPlayer?.duration?.takeIf { it != TIME_UNSET } ?: 0
+        override val canSeek get() = isMediaSeekable && exoPlayer?.isCurrentMediaItemDynamic != true
+        override val speed get() = exoPlayer?.playbackParameters?.speed ?: 1f
+
+        // Also starts it again after it was stopped
+        override fun play() = handleEvent(CSPlayerEvent.Play, PlayerEventSource.Sync)
+        override fun pause() = handleEvent(CSPlayerEvent.Pause, PlayerEventSource.Sync)
+        override fun seekTo(ms: Long) = this@CS3IPlayer.seekTo(ms, PlayerEventSource.Sync)
+        override fun playAt(speed: Float?) {
+            companySpeed = speed
+            exoPlayer?.setPlaybackSpeed(speed ?: playBackSpeed)
+        }
+    }
 
     override fun getDuration(): Long? = exoPlayer?.duration
     override fun getPosition(): Long? = exoPlayer?.currentPosition
@@ -793,6 +834,7 @@ class CS3IPlayer : IPlayer {
         //simpleCache?.release()
 
         exoPlayer = null
+        askingPlayer = null
         event(PlayerAttachedEvent(null))
         //simpleCache = null
     }
@@ -802,6 +844,7 @@ class CS3IPlayer : IPlayer {
 
         saveData()
         if (!isAudioOnlyBackground) {
+            company?.left()
             handleEvent(CSPlayerEvent.Pause, PlayerEventSource.Player)
         }
         //releasePlayer()
@@ -811,6 +854,7 @@ class CS3IPlayer : IPlayer {
         Log.i(TAG, "onPause")
         saveData()
         if (!isAudioOnlyBackground) {
+            company?.left()
             handleEvent(CSPlayerEvent.Pause, PlayerEventSource.Player)
         }
         //releasePlayer()
@@ -818,6 +862,7 @@ class CS3IPlayer : IPlayer {
 
     override fun onResume(context: Context) {
         isAudioOnlyBackground = false
+        company?.returned()
         if (exoPlayer == null)
             reloadPlayer(context)
     }
@@ -829,7 +874,7 @@ class CS3IPlayer : IPlayer {
     }
 
     override fun setPlaybackSpeed(speed: Float) {
-        exoPlayer?.setPlaybackSpeed(speed)
+        if (companySpeed == null) exoPlayer?.setPlaybackSpeed(speed)
         playBackSpeed = speed
     }
 
@@ -1101,6 +1146,7 @@ class CS3IPlayer : IPlayer {
 
     override fun seekTo(time: Long, source: PlayerEventSource) {
         if (isMediaSeekable) {
+            if (isForAll(source, seekMs = time)) return
             updatedTime(time, source)
             exoPlayer?.seekTo(time)
         } else {
@@ -1110,11 +1156,18 @@ class CS3IPlayer : IPlayer {
 
     private fun ExoPlayer.seekTime(time: Long, source: PlayerEventSource) {
         if (isMediaSeekable) {
+            if (isForAll(source, seekMs = currentPosition + time)) return
             updatedTime(currentPosition + time, source)
             seekTo(currentPosition + time)
         } else {
             Log.i(TAG, "Media is not seekable, we can not seek to $time")
         }
+    }
+
+    /** If [company] takes care of what is wanted. Only what a person does is for everybody. */
+    private fun isForAll(source: PlayerEventSource, play: Boolean? = null, seekMs: Long? = null): Boolean {
+        if (source != PlayerEventSource.UI) return false
+        return company?.asked(play, seekMs) == true
     }
 
     override fun handleEvent(event: CSPlayerEvent, source: PlayerEventSource) {
@@ -1123,6 +1176,7 @@ class CS3IPlayer : IPlayer {
             exoPlayer?.apply {
                 when (event) {
                     CSPlayerEvent.Play -> {
+                        if (isForAll(source, play = true)) return
                         event(PlayEvent(source))
                         // If the player was stopped (e.g. notification dismissed) it lands in
                         // STATE_IDLE. A bare play() call is a no-op in that state, re-prepare and
@@ -1144,6 +1198,7 @@ class CS3IPlayer : IPlayer {
                     }
 
                     CSPlayerEvent.Pause -> {
+                        if (isForAll(source, play = false)) return
                         event(PauseEvent(source))
                         pause()
                     }
@@ -1173,12 +1228,16 @@ class CS3IPlayer : IPlayer {
 
                     CSPlayerEvent.Restart -> seekTo(0, source)
 
-                    CSPlayerEvent.NextEpisode -> event(
-                        EpisodeSeekEvent(
-                            offset = 1,
-                            source = source
+                    CSPlayerEvent.NextEpisode -> {
+                        // The end of the video is not a wish to leave the others behind
+                        if (source == PlayerEventSource.Player && company?.waitsAtEnd() == true) return
+                        event(
+                            EpisodeSeekEvent(
+                                offset = 1,
+                                source = source
+                            )
                         )
-                    )
+                    }
 
                     CSPlayerEvent.PrevEpisode -> event(
                         EpisodeSeekEvent(
@@ -1195,7 +1254,8 @@ class CS3IPlayer : IPlayer {
                             } else {
                                 // A small margin past the end so the last frames
                                 // of the skipped section are not shown
-                                seekTo(lastTimeStamp.timestamp.endMs + SKIP_CHAPTER_END_MARGIN_MS)
+                                val end = lastTimeStamp.timestamp.endMs + SKIP_CHAPTER_END_MARGIN_MS
+                                if (!isForAll(source, seekMs = end)) seekTo(end)
                             }
                             event(TimestampSkippedEvent(timestamp = lastTimeStamp, source = source))
                         }
@@ -1654,7 +1714,7 @@ class CS3IPlayer : IPlayer {
         try {
             hasUsedFirstRender = false
 
-            val playWhenReady = if (settings.player.startPaused.get()) {
+            val playWhenReady = if (settings.player.startPaused.get() || company?.waitsAtStart() == true) {
                 false
             } else {
                 isPlaying // this keep the current state of the player
@@ -1668,7 +1728,7 @@ class CS3IPlayer : IPlayer {
                 subSources,
                 currentWindow,
                 playbackPosition,
-                playBackSpeed,
+                companySpeed ?: playBackSpeed,
                 cacheSize = cacheSize,
                 videoBufferMs = videoBufferMs,
                 playWhenReady = playWhenReady,
@@ -1679,6 +1739,8 @@ class CS3IPlayer : IPlayer {
                 tunnelingEnabled = tunnelingEnabled
             )
 
+            loads++
+            askingPlayer = exoPlayer?.let { AskingPlayer(it) { company } }
             event(PlayerAttachedEvent(exoPlayer))
             exoPlayer?.prepare()
 
@@ -1856,6 +1918,13 @@ class CS3IPlayer : IPlayer {
                 //override fun onCues(cues: MutableList<Cue>) {
                 //    super.onCues(cues.map { cue -> cue.buildUpon().setText("Hello world").setSize(Cue.DIMEN_UNSET).build() })
                 //}
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    // A headset that was pulled out, or another app that wants to be heard
+                    if (!playWhenReady && (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                                || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                    ) company?.held()
+                }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     super.onIsPlayingChanged(isPlaying)
