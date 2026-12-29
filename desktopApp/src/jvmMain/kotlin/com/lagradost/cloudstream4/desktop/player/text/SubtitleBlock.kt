@@ -27,11 +27,14 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.use
 import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.paragraph.Alignment
+import org.jetbrains.skia.paragraph.BaselineMode
 import org.jetbrains.skia.paragraph.DecorationStyle
 import org.jetbrains.skia.paragraph.Direction
 import org.jetbrains.skia.paragraph.Paragraph
 import org.jetbrains.skia.paragraph.ParagraphBuilder
 import org.jetbrains.skia.paragraph.ParagraphStyle
+import org.jetbrains.skia.paragraph.PlaceholderAlignment
+import org.jetbrains.skia.paragraph.PlaceholderStyle
 import org.jetbrains.skia.paragraph.RectHeightMode
 import org.jetbrains.skia.paragraph.RectWidthMode
 import org.jetbrains.skia.paragraph.TextStyle
@@ -44,9 +47,13 @@ enum class SubtitleLook { Outline, Shadow, Box }
 /** How subtitles are drawn: letters of [size] pixels, in lines no wider than [maxWidth] */
 internal data class SubtitleStyle(val size: Float, val maxWidth: Float, val look: SubtitleLook, val writing: Writing) {
     val lineHeight: Float get() = size * LINE
+    /** Letters of the readings, and what they add to the height of a line that has some */
+    val readingSize: Float get() = size * READING
+    val readingHeight: Float get() = readingSize * 1.15f
 
     companion object {
         const val LINE = 1.2f
+        private const val READING = 0.48f
     }
 }
 
@@ -54,9 +61,20 @@ internal data class SubtitleStyle(val size: Float, val maxWidth: Float, val look
  * One line of a subtitle file as it is drawn, in one or more lines on the screen. It is made once, and then painted once
  * into a picture of its own. Any thread can do that, but Skia's fonts take one at a time.
  */
-internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle) : AutoCloseable {
-    /** A line on the screen. The characters from [start] to [end], [x] and [y] in the block. */
-    private class Line(val start: Int, val end: Int, val paragraph: Paragraph, val width: Float, val x: Float, val y: Float)
+internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle, readings: List<Reading> = emptyList()) : AutoCloseable {
+    /** A line on the screen. The characters from [start] to [end], [x] and [y] in the block. Its letters start [lead] after [x]. */
+    private class Line(val laid: Laid, val x: Float, val y: Float, val height: Float) {
+        val start get() = laid.start
+        val end get() = laid.end
+        val lead get() = laid.lead
+        val width get() = laid.width
+    }
+
+    /** The characters of a line with [gaps] before some of them, by where those are, and the [readings] with how far from the first letter */
+    private class Laid(val start: Int, val end: Int, val paragraph: Paragraph, val width: Float, val lead: Float = 0f, val gaps: Map<Int, Float> = emptyMap(), val readings: List<Triple<Reading, Paragraph, Float>> = emptyList()) {
+        /** A gap counts as a character for Skia. The one before [at] is only part of what comes before with [after]. */
+        fun place(at: Int, after: Boolean): Int = at - start + gaps.keys.count { if (after) it <= at else it < at }
+    }
 
     /** Broken files have a whole chapter in one line, which would take long to lay out and nobody could read */
     private val plain = text.text.take(LONGEST)
@@ -65,6 +83,9 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
     /** Lines of two speakers start below each other, else one does not see where the second one begins */
     private val isDialogue = isDialogue(plain)
 
+    /** Those of whole words of Chinese, which is never written from the right */
+    private val readings = if (isRightToLeft) emptyList() else readings.filter { it.start < it.end && it.end <= plain.length }
+
     private val lines: List<Line>
     val width: Float
     val height: Float
@@ -72,15 +93,37 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
     val fits: Boolean
 
     init {
-        val made = synchronized(SubtitleFonts) { ranges().map { (start, end) -> Triple(start, end, paragraph(start, end, outline = false)) } }
-        width = made.maxOfOrNull { it.third.width() } ?: 0f
-        height = made.size * style.lineHeight
+        val made = synchronized(SubtitleFonts) { ranges().map { (start, end) -> laid(start, end) } }
+        width = made.maxOfOrNull { it.width } ?: 0f
         fits = width <= style.maxWidth * 1.01f
-        lines = made.mapIndexed { i, (start, end, paragraph) ->
-            val own = paragraph.width()
-            val x = if (!isDialogue) (width - own) / 2 else if (isRightToLeft) width - own else 0f
-            Line(start, end, paragraph, own, x, i * style.lineHeight)
+        var y = 0f
+        lines = made.map { laid ->
+            val x = if (!isDialogue) (width - laid.width) / 2 else if (isRightToLeft) width - laid.width else 0f
+            val high = style.lineHeight + if (laid.readings.isEmpty()) 0f else style.readingHeight
+            Line(laid, x, y, high).also { y += high }
         }
+        height = y
+    }
+
+    private fun laid(start: Int, end: Int): Laid {
+        val natural = paragraph(start, end, outline = false)
+        val own = readings.filter { it.start >= start && it.end <= end }
+        if (own.isEmpty()) return Laid(start, end, natural, natural.width())
+        val small = own.map { reading(it, outline = false) }
+        val words = own.map { natural.span(it.start - start, it.end - start) }
+        val row = ReadingRow.spread(
+            FloatArray(own.size) { words[it].start }, FloatArray(own.size) { words[it].endInclusive }, FloatArray(own.size) { small[it].width() },
+            natural.width(), style.readingSize * READING_SPACE,
+        )
+        val gaps = own.indices.filter { row.gaps[it] > 0f }.associate { own[it].start to row.gaps[it] }
+        val paragraph = if (gaps.isEmpty()) natural else paragraph(start, end, outline = false, gaps).also { natural.close() }
+        return Laid(start, end, paragraph, row.width, row.lead, gaps, own.indices.map { Triple(own[it], small[it], row.at[it]) })
+    }
+
+    /** From where to where the characters are, 0 to 0 for none */
+    private fun Paragraph.span(from: Int, to: Int): ClosedFloatingPointRange<Float> {
+        val rects = if (from >= to) emptyArray() else getRectsForRange(from, to, RectHeightMode.MAX, RectWidthMode.TIGHT)
+        return if (rects.isEmpty()) 0f..0f else rects.minOf { it.rect.left }..rects.maxOf { it.rect.right }
     }
 
     private fun Paragraph.width() = maxIntrinsicWidth
@@ -104,16 +147,27 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
 
     private fun broken(start: Int, end: Int): List<Pair<Int, Int>> {
         val part = plain.substring(start, end)
-        val pieces = paragraph(start, end, outline = false).use { whole ->
-            if (whole.width() <= style.maxWidth) return listOf(start to end)
-            val pieces = LineBreaks.pieces(part, style.writing.locale)
-            fun width(from: Int, to: Int) = if (from >= to) 0f else whole.getRectsForRange(from, to, RectHeightMode.MAX, RectWidthMode.TIGHT).sumOf { (it.rect.right - it.rect.left).toDouble() }.toFloat()
+        val whole = laid(start, end)
+        val pieces = try {
+            if (whole.width <= style.maxWidth) return listOf(start to end)
+            // A reading is above its whole word, and may stick out on both sides of a line
+            val inside = whole.readings.flatMapTo(HashSet()) { (reading) -> reading.start - start + 1 until reading.end - start }
+            val max = style.maxWidth - if (whole.readings.isEmpty()) 0f else style.size * READING_ROOM
+            val pieces = LineBreaks.pieces(part, style.writing.locale, inside)
+            fun width(from: Int, to: Int): Float {
+                if (from >= to) return 0f
+                val first = whole.place(start + from, after = true)
+                val rects = whole.paragraph.getRectsForRange(first, whole.place(start + to, after = false), RectHeightMode.MAX, RectWidthMode.TIGHT)
+                return rects.sumOf { (it.rect.right - it.rect.left).toDouble() }.toFloat() + (whole.gaps[start + from] ?: 0f)
+            }
             pieces to LineBreaks.choose(
                 FloatArray(pieces.size) { width(pieces[it].start, pieces[it].end) },
                 FloatArray(pieces.size) { i -> width(pieces[i].start + part.substring(pieces[i].start, pieces[i].end).trimEnd().length, pieces[i].end) },
                 FloatArray(pieces.size) { pieces[it].bonus },
-                style.maxWidth,
+                max,
             )
+        } finally {
+            whole.close()
         }
         var first = 0
         return pieces.second.map { last ->
@@ -126,12 +180,32 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
         }.filter { it.first < it.second }
     }
 
-    private fun paragraph(start: Int, end: Int, outline: Boolean): Paragraph {
+    private fun Laid.close() {
+        paragraph.close()
+        readings.forEach { it.second.close() }
+    }
+
+    /** [reading] in the colour of the word under it */
+    private fun reading(reading: Reading, outline: Boolean): Paragraph {
+        val made = TextStyle()
+        made.fontFamilies = SubtitleFonts.of(style.writing, reading.text)
+        made.fontSize = style.readingSize
+        made.fontEdging = FontEdging.ANTI_ALIAS
+        made.fontHinting = FontHinting.NONE
+        made.subpixel = true
+        made.fontStyle = FontStyle(500, 5, FontSlant.UPRIGHT)
+        if (outline) made.foreground = stroke(style.readingSize)
+        else made.color = (text.spanStyles.lastOrNull { it.start <= reading.start && it.end > reading.start && it.item.color.isSpecified }?.item?.color ?: Color.White).toArgb()
+        return ParagraphBuilder(ParagraphStyle().also { it.textStyle = made }, SubtitleFonts.collection).pushStyle(made).addText(reading.text).build().layout(ENDLESS)
+    }
+
+    /** [gaps] by the character they are before */
+    private fun paragraph(start: Int, end: Int, outline: Boolean, gaps: Map<Int, Float> = emptyMap()): Paragraph {
         val part = plain.substring(start, end).replace('\n', ' ')
         val families = SubtitleFonts.of(style.writing, part)
         // A little stronger than text on paper. Arabic fonts have no such weight, and bold instead is too much.
         val weight = if (isRightToLeft) 400 else 500
-        val black = if (outline) stroke() else null
+        val black = if (outline) stroke(style.size) else null
         fun style(at: Int): TextStyle {
             val spans = if (at < 0) emptyList() else text.spanStyles.filter { it.start <= at && it.end > at }.map { it.item }
             val color = spans.lastOrNull { it.color.isSpecified }?.color ?: Color.White
@@ -159,15 +233,18 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
             it.textStyle = style(-1)
         }
         val builder = ParagraphBuilder(paragraphStyle, SubtitleFonts.collection)
-        val changes = (text.spanStyles.flatMap { listOf(it.start, it.end) }.filter { it > start && it < end } + start + end).distinct().sorted()
-        changes.zipWithNext { from, to -> builder.pushStyle(style(from)).addText(part.substring(from - start, to - start)).popStyle() }
+        val changes = (text.spanStyles.flatMap { listOf(it.start, it.end) }.filter { it > start && it < end } + gaps.keys + start + end).distinct().sorted()
+        changes.zipWithNext { from, to ->
+            gaps[from]?.let { builder.addPlaceholder(PlaceholderStyle(it, 1f, PlaceholderAlignment.BASELINE, BaselineMode.ALPHABETIC, 0f)) }
+            builder.pushStyle(style(from)).addText(part.substring(from - start, to - start)).popStyle()
+        }
         return builder.build().layout(ENDLESS)
     }
 
-    private fun stroke() = Paint().apply {
+    private fun stroke(size: Float) = Paint().apply {
         color = BLACK
         mode = PaintMode.STROKE
-        strokeWidth = style.size * (if (style.look == SubtitleLook.Shadow) 0.05f else 0.13f)
+        strokeWidth = size * (if (style.look == SubtitleLook.Shadow) 0.05f else 0.13f)
         strokeJoin = PaintStrokeJoin.ROUND
         isAntiAlias = true
     }
@@ -176,11 +253,12 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
     fun boxes(start: Int, end: Int): List<Rect> = synchronized(SubtitleFonts) {
         if (closed) return emptyList()
         lines.mapNotNull { line ->
-            val from = maxOf(start, line.start) - line.start
-            val to = minOf(end, line.end) - line.start
-            val rects = if (from >= to) emptyArray() else line.paragraph.getRectsForRange(from, to, RectHeightMode.MAX, RectWidthMode.TIGHT)
+            val from = maxOf(start, line.start)
+            val to = minOf(end, line.end)
+            val rects = if (from >= to) emptyArray()
+            else line.laid.paragraph.getRectsForRange(line.laid.place(from, after = true), line.laid.place(to, after = false), RectHeightMode.MAX, RectWidthMode.TIGHT)
             if (rects.isEmpty()) null
-            else Rect(line.x + rects.minOf { it.rect.left }, line.y, line.x + rects.maxOf { it.rect.right }, line.y + style.lineHeight)
+            else Rect(line.x + line.lead + rects.minOf { it.rect.left }, line.y, line.x + line.lead + rects.maxOf { it.rect.right }, line.y + line.height)
         }
     }
 
@@ -203,14 +281,20 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
         closed = true
         painted?.close()
         painted = null
-        lines.forEach { it.paragraph.close() }
+        lines.forEach { it.laid.close() }
     }
 
     private fun draw(canvas: Canvas, x: Float, y: Float) {
-        fun paint(on: Canvas, paragraph: Paragraph, line: Line, down: Float = 0f) {
+        /** Something to paint with where it starts and the line its letters stand on */
+        class Letters(val paragraph: Paragraph, val left: Float, val baseline: Float) {
+            fun paint(on: Canvas, down: Float = 0f) = paragraph.paint(on, left, baseline - paragraph.alphabeticBaseline + down)
+        }
+        fun letters(of: (Line) -> Paragraph, reading: (Triple<Reading, Paragraph, Float>) -> Paragraph): List<Letters> = lines.flatMap { line ->
             // Fonts have their own idea of how high a line is, the letters of all of them stand on the same one here
-            val baseline = floor(y + line.y + style.size * BASELINE + 0.5f)
-            paragraph.paint(on, x + line.x, baseline - paragraph.alphabeticBaseline + down)
+            val baseline = floor(y + line.y + line.height - style.lineHeight + style.size * BASELINE + 0.5f)
+            val small = floor(y + line.y + style.readingSize * READING_BASELINE + 0.5f)
+            val left = x + line.x + line.lead
+            listOf(Letters(of(line), left, baseline)) + line.laid.readings.map { Letters(reading(it), left + it.third, small) }
         }
         if (style.look == SubtitleLook.Box) {
             val pad = style.size * 0.28f
@@ -220,13 +304,13 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
                 // One shape, see-through boxes over each other have darker stripes
                 PathBuilder().use { path ->
                     lines.forEach { line ->
-                        path.addRRect(RRect.makeLTRB(x + line.x - pad, y + line.y - pad * 0.15f, x + line.x + line.width + pad, y + line.y + style.lineHeight + pad * 0.15f, style.size * 0.14f))
+                        path.addRRect(RRect.makeLTRB(x + line.x - pad, y + line.y - pad * 0.15f, x + line.x + line.width + pad, y + line.y + line.height + pad * 0.15f, style.size * 0.14f))
                     }
                     path.detach().use { canvas.drawPath(it, box) }
                 }
             }
         } else {
-            val outlines = lines.map { it to paragraph(it.start, it.end, outline = true) }
+            val outlines = letters({ paragraph(it.start, it.end, outline = true, it.laid.gaps) }, { reading(it.first, outline = true) })
             // Soft and dark behind everything, white letters over a white wall need more than a thin line
             val strong = style.look == SubtitleLook.Shadow
             fun shadow(blur: Float, down: Float, alpha: Int) {
@@ -239,7 +323,7 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
                         layer.imageFilter = ImageFilter.makeBlur(style.size * blur * small, style.size * blur * small, FilterTileMode.DECAL)
                         surface.canvas.saveLayer(null, layer)
                         surface.canvas.scale(small, small)
-                        outlines.forEach { (line, paragraph) -> paint(surface.canvas, paragraph, line, style.size * down) }
+                        outlines.forEach { it.paint(surface.canvas, style.size * down) }
                         surface.canvas.restore()
                     }
                     Paint().use { see ->
@@ -252,12 +336,12 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
                 shadow(0.11f, 0.03f, 255)
                 shadow(0.045f, 0.05f, 235)
             } else shadow(0.06f, 0.04f, 130)
-            outlines.forEach { (line, paragraph) ->
-                paint(canvas, paragraph, line)
-                paragraph.close()
+            outlines.forEach {
+                it.paint(canvas)
+                it.paragraph.close()
             }
         }
-        lines.forEach { paint(canvas, it.paragraph, it) }
+        letters({ it.laid.paragraph }, { it.second }).forEach { it.paint(canvas) }
     }
 
     companion object {
@@ -266,6 +350,11 @@ internal class SubtitleBlock(val text: AnnotatedString, val style: SubtitleStyle
         private const val BOX = 0xa0000000.toInt()
         /** How far below the top of a line its letters stand */
         private const val BASELINE = 0.93f
+        /** The same for readings, close to the word they belong to */
+        private const val READING_BASELINE = 0.97f
+        /** What is left free between two readings, and next to a line for what sticks out, both as a part of the size */
+        private const val READING_SPACE = 0.3f
+        private const val READING_ROOM = 0.7f
         /** Lines are broken here and not by Skia */
         private const val ENDLESS = 1e6f
         private const val LONGEST = 1_000

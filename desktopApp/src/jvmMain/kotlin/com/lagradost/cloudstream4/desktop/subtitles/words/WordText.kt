@@ -63,17 +63,33 @@ object WordText {
 
     private fun next(line: String, at: Int) = at + Character.charCount(line.codePointAt(at))
 
-    /** Always the longest word the dictionary has, a character it does not have stands alone */
+    /** Characters that are often a word of their own */
+    private const val SMALL = "的了是我你您他她它们們在就都也还還很这這那谁誰没沒吗嗎吧呢啊呀嘛啦个個人来來去要会會能想说說看好到和跟给給让讓把被对對从從向为為用做走吃喝买買听聽问問找叫打又太真最更只才快再先不有得着著过過地一二两兩三四五六七八九十几幾"
+    private const val WORD = 20
+    private const val SMALL_ALONE = 19
+    private const val OTHER_ALONE = 22
+
+    /**
+     * As few words of the dictionary as possible, and rather without a rare character left over: 从|小学 and not 从小|学. If
+     * that is the same the longer word goes first. A character the dictionary does not have stands alone.
+     */
     internal fun chinese(line: String, start: Int, end: Int, isWord: (String) -> Boolean): List<WordSpan> {
-        val found = ArrayList<WordSpan>()
-        var at = start
-        while (at < end) {
-            var stop = minOf(end, at + MAX_CHINESE)
-            while (stop > next(line, at) && !isWord(line.substring(at, stop))) stop--
-            found += WordSpan(at, maxOf(stop, next(line, at)))
-            at = found.last().end
+        // What the rest of the line costs from each place on, and where the word there ends. None starts inside a character of two halves.
+        val costs = IntArray(end - start + 1) { if (it == end - start) 0 else Int.MAX_VALUE }
+        val stops = IntArray(end - start)
+        for (at in end - 1 downTo start) {
+            if (at > start && line[at].isLowSurrogate() && line[at - 1].isHighSurrogate()) continue
+            val one = minOf(next(line, at), end)
+            for (stop in minOf(end, at + MAX_CHINESE) downTo one) {
+                if (costs[stop - start] == Int.MAX_VALUE || stop > one && !isWord(line.substring(at, stop))) continue
+                val cost = costs[stop - start] + if (stop > one) WORD else if (line[at] in SMALL) SMALL_ALONE else OTHER_ALONE
+                if (cost < costs[at - start]) {
+                    costs[at - start] = cost
+                    stops[at - start] = stop
+                }
+            }
         }
-        return found
+        return generateSequence(start) { stops[it - start] }.takeWhile { it < end }.map { WordSpan(it, stops[it - start]) }.toList()
     }
 
     private val elided = setOf("l", "d", "j", "m", "t", "s", "c", "n", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu")
