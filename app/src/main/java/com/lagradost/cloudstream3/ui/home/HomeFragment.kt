@@ -5,10 +5,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.Animation
 import android.widget.AbsListView
 import android.widget.ArrayAdapter
 import android.widget.ImageView
@@ -18,11 +20,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.core.net.toUri
+import androidx.core.view.ancestors
 import androidx.core.view.doOnLayout
 import androidx.core.view.isGone
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.fragment.app.activityViewModels
+import androidx.navigation.NavController
+import androidx.navigation.fragment.findNavController
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
 import com.lagradost.cloudstream3.plugins.PluginManager
@@ -50,10 +55,13 @@ import com.lagradost.cloudstream3.mvvm.Resource
 import com.lagradost.cloudstream3.mvvm.logError
 import com.lagradost.cloudstream3.mvvm.observe
 import com.lagradost.cloudstream3.mvvm.observeNullable
+import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.cloudstream3.plugins.Plugin
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.noneApi
 import com.lagradost.cloudstream3.ui.APIRepository.Companion.randomApi
 import com.lagradost.cloudstream3.ui.BaseFragment
+import com.lagradost.cloudstream3.ui.KeptView
+import com.lagradost.cloudstream3.ui.noAnimation
 import com.lagradost.cloudstream3.ui.account.AccountHelper.showAccountSelectLinear
 import com.lagradost.cloudstream3.ui.account.AccountViewModel
 import com.lagradost.cloudstream3.ui.search.SEARCH_ACTION_LOAD
@@ -89,6 +97,7 @@ import com.lagradost.cloudstream3.utils.UIHelper.getSpanCount
 import com.lagradost.cloudstream3.utils.UIHelper.navigate
 import com.lagradost.cloudstream3.utils.UIHelper.popupMenuNoIconsAndNoStringRes
 import com.lagradost.cloudstream3.utils.UIHelper.toPx
+import java.lang.ref.WeakReference
 
 private const val TAG = "HomeFragment"
 
@@ -612,14 +621,132 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         savedInstanceState: Bundle?
     ): View? {
         bottomSheetDialog?.ownShow()
+        val before = kept?.takeBack(builtFrom())
+        kept = null
+        isBroughtBack = before != null
+        if (before != null) {
+            _binding = before
+            return before.root
+        }
         return super.onCreateView(inflater, container, savedInstanceState)
     }
 
     override fun onDestroyView() {
         (activity as? ComponentActivity)?.detachBackPressedCallback("HomeFragment_BackPress")
         bottomSheetDialog?.ownHide()
+        safe { findNavController().removeOnDestinationChangedListener(leaving) }
+        val view = binding
         super.onDestroyView()
+        // Phones build it fast enough, and are turned around
+        val isOver = activity?.let { it.isFinishing || it.isChangingConfigurations } ?: true
+        if (view != null && !isOver && isLayout(TV or EMULATOR)) kept = KeptView(view, builtFrom())
     }
+
+    override fun onResume() {
+        super.onResume()
+        // Someone who goes back while the title still slides in finds the view where it was
+        binding?.let(::focusWhereItWas)
+    }
+
+    override fun onDestroy() {
+        kept?.letGo()
+        kept = null
+        super.onDestroy()
+    }
+
+    /** The view while something else is open, so that it is there at once on the way back */
+    private var kept: KeptView<FragmentHomeBinding>? = null
+
+    /** If the view is a kept one and still shows everything */
+    private var isBroughtBack = false
+
+    /** Everything the view depends on that does not tell when it changes. The lists do, they come from the [homeViewModel]. */
+    private fun builtFrom(): Any = listOf(
+        Configuration(resources.configuration),
+        context?.let { PreferenceManager.getDefaultSharedPreferences(it).all },
+        DataStoreHelper.selectedKeyIndex,
+        homeViewModel.apiName.value,
+        homeViewModel.loads,
+    )
+
+    /** What had the focus when something else was opened */
+    private class LeftFrom(focused: View, val card: CardPlace?, val row: Int, val rowName: String?) {
+        val viewId = focused.id
+        val view = WeakReference(focused)
+    }
+
+    private var leftFrom: LeftFrom? = null
+
+    /** Called before the next screen is built, which takes the focus */
+    private val leaving = NavController.OnDestinationChangedListener { _, destination, _ ->
+        if (!isLayout(TV)) return@OnDestinationChangedListener
+        val binding = binding ?: return@OnDestinationChangedListener
+        // The title page takes the focus from the card first, Android gives it to the first thing on the screen then,
+        // and the rows would scroll up to that while they go away
+        val isHome = destination.id == R.id.navigation_home
+        binding.root.descendantFocusability =
+            if (isHome) ViewGroup.FOCUS_BEFORE_DESCENDANTS else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (isHome) return@OnDestinationChangedListener
+        val focused = binding.root.findFocus() ?: return@OnDestinationChangedListener
+        val row = focused.parent as? RecyclerView
+        leftFrom = LeftFrom(
+            focused,
+            row?.let(CardPlace::focusedIn),
+            row?.id ?: View.NO_ID,
+            // Only the rows of the source have a name of their own, the others are always there
+            row?.takeIf { it.id == R.id.home_child_recyclerview }?.let(binding.homeMasterRecycler::findContainingViewHolder)
+                ?.let { (binding.homeMasterRecycler.adapter as? ParentItemAdapter)?.run { getItemOrNull(it.bindingAdapterPosition - headers) } }
+                ?.list?.name
+        )
+    }
+
+    private fun focusWhereItWas(binding: FragmentHomeBinding) {
+        val from = leftFrom ?: return
+        leftFrom = null
+        if (!isLayout(TV)) return
+        val root = binding.root
+        // The outline around the focus was placed before the screen had its size again
+        fun moveOutline() = root.eachFrameUntil(2) {
+            MainActivity.TvFocus.updateFocusView(root.findFocus() ?: return@eachFrameUntil true, same = true)
+            false
+        }
+
+        val view = from.view.get()?.takeIf { root in it.ancestors }
+        if (view?.requestFocus() == true) {
+            // The card remembers that it was opened, for when it has to be built again. It did not have to be.
+            (view.parent as? RecyclerView)?.let { row ->
+                (row.findContainingViewHolder(view) as? HomeScrollViewHolderState)?.wasFocused = false
+                (row.adapter as? HomeChildItemAdapter)?.clearState()
+            }
+            return moveOutline()
+        }
+        // Built again, so the rows only appear in the next frames
+        root.eachFrameUntil { focusAgain(binding, from).also { if (it) moveOutline() } }
+    }
+
+    /** True when there is nothing more to do */
+    private fun focusAgain(binding: FragmentHomeBinding, from: LeftFrom): Boolean {
+        if (from.card == null) {
+            return binding.root.findViewById<View>(from.viewId)?.takeIf { it.isShown }?.requestFocus() == true
+        }
+        if (from.rowName == null) {
+            return binding.root.findViewById<RecyclerView>(from.row)?.tryToFocus(from.card) == true
+        }
+        val recycler = binding.homeMasterRecycler
+        val adapter = recycler.adapter as? ParentItemAdapter ?: return true
+        val rows = adapter.immutableCurrentList
+        if (rows.isEmpty() || recycler.hasPendingAdapterUpdates()) return false
+        val index = rows.indexOfFirst { it.list.name == from.rowName }
+        // Another source has other rows
+        if (index < 0) return true
+        val row = recycler.findViewHolderForAdapterPosition(index + adapter.headers)?.itemView
+        if (row == null) recycler.scrollToPosition(index + adapter.headers)
+        return row?.findViewById<RecyclerView>(from.row)?.tryToFocus(from.card) == true
+    }
+
+    /** Growing and fading in a whole screen of posters is a lot of work for a TV, and it is all there already */
+    override fun onCreateAnimation(transit: Int, enter: Boolean, nextAnim: Int): Animation? =
+        if (enter && isBroughtBack && isLayout(TV)) noAnimation() else super.onCreateAnimation(transit, enter, nextAnim)
 
     private val apiChangeClickListener = View.OnClickListener { view ->
         view.context.selectHomepage(currentApiName) { api ->
@@ -674,12 +801,22 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         configEvent.invoke()
     }
 
-    @SuppressLint("SetTextI18n")
     override fun onBindingCreated(binding: FragmentHomeBinding) {
         context?.let { HomeChildItemAdapter.updatePosterSize(it) }
         (activity as? ComponentActivity)?.attachBackPressedCallback("HomeFragment_BackPress") {
             handleTvBackPress(this)
         }
+        safe { findNavController().addOnDestinationChangedListener(leaving) }
+        if (isBroughtBack) (binding.homeMasterRecycler.adapter as? HomeParentItemAdapterPreview)?.watchAgain()
+        else setUp(binding)
+        binding.homeMasterRecycler.doOnLayout { updateTvRailFocus() }
+        watch(binding)
+        focusWhereItWas(binding)
+    }
+
+    /** What a view needs once, no matter how often it is shown */
+    @SuppressLint("SetTextI18n")
+    private fun setUp(binding: FragmentHomeBinding) {
         binding.apply {
             //homeChangeApiLoading.setOnClickListener(apiChangeClickListener)
             //homeChangeApiLoading.setOnClickListener(apiChangeClickListener)
@@ -806,8 +943,6 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
                 }
             })
 
-            homeMasterRecycler.doOnLayout { updateTvRailFocus() }
-
         }
 
         //Load value for toggling Random button. Hide at startup
@@ -821,7 +956,9 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             binding.homeRandom.visibility = View.GONE
             binding.homeRandomButtonTv.visibility = View.GONE
         }
+    }
 
+    private fun watch(binding: FragmentHomeBinding) {
         observe(homeViewModel.apiName) { apiName ->
             currentApiName = apiName
             val displayApiName = context?.getDisplayName(apiName) ?: apiName

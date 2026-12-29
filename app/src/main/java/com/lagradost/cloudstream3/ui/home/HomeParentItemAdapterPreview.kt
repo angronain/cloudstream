@@ -109,7 +109,15 @@ class HomeParentItemAdapterPreview(
             )
         }
 
-        return HeaderViewHolder(binding, viewModel, accountViewModel)
+        return HeaderViewHolder(binding, viewModel, accountViewModel).also { header = it }
+    }
+
+    private var header: HeaderViewHolder? = null
+
+    /** What the header watches ends with the view of the fragment. For when the same view is used again. */
+    fun watchAgain() {
+        header?.watchAccount()
+        header?.watch()
     }
 
     override fun onBindHeader(holder: ViewHolderState<Bundle>) {
@@ -558,10 +566,7 @@ class HomeParentItemAdapterPreview(
             headProfilePicCard?.isGone = isLayout(TV or EMULATOR)
             alternateHeadProfilePicCard?.isGone = isLayout(TV or EMULATOR)
 
-            (headProfilePic ?: alternateHeadProfilePic)?.observe(viewModel.currentAccount) { currentAccount ->
-                headProfilePic?.loadImage(currentAccount?.image)
-                alternateHeadProfilePic?.loadImage(currentAccount?.image)
-            }
+            watchAccount()
 
             headProfilePicCard?.setOnClickListener {
                 activity?.showAccountSelectLinear()
@@ -747,8 +752,12 @@ class HomeParentItemAdapterPreview(
         }
 
         private fun updateResume(resumeWatching: List<SearchResponse>) {
+            // The focus would jump to the menu if its row goes away
+            if (resumeWatching.isEmpty() && resumeHolder.hasFocus()) {
+                itemView.findFocus()?.focusSearch(View.FOCUS_DOWN)?.requestFocus()
+            }
             resumeHolder.isVisible = resumeWatching.isNotEmpty()
-            resumeAdapter.submitList(resumeWatching)
+            resumeRecyclerView.submitAndKeepFocus(resumeWatching)
 
             if (
                 binding is FragmentHomeHeadBinding ||
@@ -778,7 +787,7 @@ class HomeParentItemAdapterPreview(
         private fun updateBookmarks(data: Pair<Boolean, List<SearchResponse>>) {
             val (visible, list) = data
             bookmarkHolder.isVisible = visible
-            bookmarkAdapter.submitList(list)
+            bookmarkRecyclerView.submitAndKeepFocus(list)
 
             if (
                 binding is FragmentHomeHeadBinding ||
@@ -809,9 +818,19 @@ class HomeParentItemAdapterPreview(
             }
         }
 
+        fun watchAccount() {
+            (headProfilePic ?: alternateHeadProfilePic)?.observe(viewModel.currentAccount) { currentAccount ->
+                headProfilePic?.loadImage(currentAccount?.image)
+                alternateHeadProfilePic?.loadImage(currentAccount?.image)
+            }
+        }
+
         fun onViewAttachedToWindow() {
             previewViewpager.registerOnPageChangeCallback(previewCallback)
+            watch()
+        }
 
+        fun watch() {
             previewViewpager.apply {
                 observe(viewModel.preview) {
                     updatePreview(it)
