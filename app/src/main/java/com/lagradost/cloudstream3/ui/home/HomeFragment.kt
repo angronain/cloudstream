@@ -721,7 +721,13 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
             return moveOutline()
         }
         // Built again, so the rows only appear in the next frames
-        root.eachFrameUntil { focusAgain(binding, from).also { if (it) moveOutline() } }
+        root.eachFrameUntil(otherwise = {
+            // The row is gone, as another profile or source has others. Better the top of the page than the menu.
+            // By name, as the preview starts with a view that is not seen and only turns the page.
+            val top = root.findViewById<View>(R.id.home_preview_info_btt)?.takeIf { it.isShown }
+                ?: binding.homeMasterRecycler
+            if (!root.hasFocus() && top.requestFocus()) moveOutline()
+        }) { focusAgain(binding, from).also { if (it) moveOutline() } }
     }
 
     /** True when there is nothing more to do */
@@ -737,8 +743,7 @@ class HomeFragment : BaseFragment<FragmentHomeBinding>(
         val rows = adapter.immutableCurrentList
         if (rows.isEmpty() || recycler.hasPendingAdapterUpdates()) return false
         val index = rows.indexOfFirst { it.list.name == from.rowName }
-        // Another source has other rows
-        if (index < 0) return true
+        if (index < 0) return false
         val row = recycler.findViewHolderForAdapterPosition(index + adapter.headers)?.itemView
         if (row == null) recycler.scrollToPosition(index + adapter.headers)
         return row?.findViewById<RecyclerView>(from.row)?.tryToFocus(from.card) == true

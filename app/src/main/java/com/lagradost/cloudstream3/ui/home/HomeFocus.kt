@@ -27,10 +27,11 @@ data class CardPlace(val url: String, val name: String, val index: Int) {
 /** How many frames a row gets to show a card that it has to scroll to first */
 private const val TRIES = 12
 
-/** Calls [attempt] once in each frame until it says that it is done */
-internal fun View.eachFrameUntil(tries: Int = TRIES, attempt: () -> Boolean) {
-    if (attempt() || tries <= 0) return
-    postOnAnimation { eachFrameUntil(tries - 1, attempt) }
+/** Calls [attempt] once in each frame until it says that it is done, or [otherwise] when it never does */
+internal fun View.eachFrameUntil(tries: Int = TRIES, otherwise: () -> Unit = {}, attempt: () -> Boolean) {
+    if (attempt()) return
+    if (tries <= 0) return otherwise()
+    postOnAnimation { eachFrameUntil(tries - 1, otherwise, attempt) }
 }
 
 /** False if the row has to scroll to the card first, ask again in the next frame */
