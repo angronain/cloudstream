@@ -10,10 +10,18 @@ preview_urls = false
 name = "ROOMS"
 class_name = "Room"
 
+[[durable_objects.bindings]]
+name = "DOOR"
+class_name = "Door"
+
 # The kind of Durable Object that the free plan has
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Door"]
 
 # Nothing about who uses it is kept
 [observability]

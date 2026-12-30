@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLOSE, LIMITS, proofOf } from '../src/worker.js'
+import { CLOSE, LIMITS, OPEN_LIMITS, networkOf, proofOf } from '../src/worker.js'
 import { relay, serve } from './local.js'
 
 const ROOM = 'ab'.repeat(16)
@@ -144,6 +144,74 @@ test('a number is not given again right away', async () => {
   kim.socket.send(bytes(2))
   await settle()
   assert.deepEqual(alex.got.map(list), [[0, 2, 1], [0, 3, 2]])
+})
+
+const roomOf = (number) => number.toString(16).padStart(32, '0')
+const openHost = (here, { token = TOKEN, room = ROOM, from = '203.0.113.7' } = {}) =>
+  join(here, { 'X-Room-Open': '1', 'X-Room-Token': token, 'CF-Connecting-IP': from }, room)
+
+test('without the key a room is only opened where the relay is for everybody', async () => {
+  assert.equal((await openHost(relay())).status, 401)
+  const here = relay({ isOpen: true })
+  const alex = await openHost(here)
+  assert.equal(alex.status, 101)
+  assert.equal((await openHost(here, { token: '34'.repeat(16) })).status, 403, 'nobody takes it over')
+  assert.equal((await openHost(here, { token: 'short', room: roomOf(1) })).status, 400)
+  const sam = await join(here)
+  sam.socket.send(bytes(5))
+  await settle()
+  assert.deepEqual(alex.got.map(list), [[0, 1, 5]])
+  assert.ok(here.rooms.get(ROOM).alarmAt <= Date.now() + OPEN_LIMITS.ageMs)
+  assert.equal((await host(here, { key: 'another', room: roomOf(2) })).status, 401)
+  assert.equal((await host(here, { room: roomOf(3) })).status, 101, 'the key still counts')
+})
+
+test('one address opens only so many rooms in a day, and all together too', async () => {
+  const here = relay({ isOpen: true })
+  for (let i = 0; i < OPEN_LIMITS.ofOne; i++) assert.equal((await openHost(here, { room: roomOf(i) })).status, 101)
+  assert.equal((await openHost(here, { room: roomOf(1000) })).status, 429)
+  assert.equal(here.rooms.get(roomOf(1000)).writes, 0, 'nothing is kept of it')
+  assert.equal((await openHost(here, { room: roomOf(3) })).status, 101, 'coming back to a room is not another one')
+  assert.equal((await openHost(here, { room: roomOf(1000), from: '203.0.113.8' })).status, 101)
+  assert.equal((await host(here, { room: roomOf(1001) })).status, 101, 'who has the key is not counted')
+  const door = here.doors.get('door')
+  assert.equal(door.values.get('all'), OPEN_LIMITS.ofOne + 1)
+  assert.ok(![...door.values.keys(), ...door.values.values()].join().includes('203.0.113'), 'no address is kept')
+  door.values.set('all', OPEN_LIMITS.ofAll)
+  assert.equal((await openHost(here, { room: roomOf(1002), from: '203.0.113.9' })).status, 429)
+  // The next day
+  door.values.set('day', 1)
+  assert.equal((await openHost(here, { room: roomOf(1002) })).status, 101)
+  assert.equal(door.values.size, 4)
+  await door.run((instance) => instance.alarm())
+  assert.equal(door.values.size, 0)
+})
+
+test('a room without the key has less to say', async () => {
+  const here = relay({ isOpen: true, forgets: false })
+  const alex = await openHost(here)
+  const sam = await join(here)
+  const before = Date.now
+  let ahead = 0
+  Date.now = () => before() + ahead
+  try {
+    for (let i = 0; i < 200 && sam.end.code === undefined; i++) {
+      ahead += 125
+      sam.socket.send(bytes(1))
+      await settle()
+    }
+  } finally {
+    Date.now = before
+  }
+  assert.equal(sam.end.code, CLOSE.tooMuch, 'eight a second are too many')
+  assert.equal(alex.end.code, undefined)
+})
+
+test('an IPv6 address stands for its network', () => {
+  assert.equal(networkOf('203.0.113.7'), '203.0.113.7')
+  assert.equal(networkOf('2001:db8:1:2:3:4:5:6'), networkOf('2001:db8:1:2::9'))
+  assert.notEqual(networkOf('2001:db8:1:2::9'), networkOf('2001:db8:1:3::9'))
+  assert.equal(networkOf('2001:db8::1'), '2001:db8:0:0')
 })
 
 test('everything else is refused', async () => {

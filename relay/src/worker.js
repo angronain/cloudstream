@@ -4,6 +4,7 @@
  * number of a room, sizes, times and the addresses that connect. It writes no logs, and a room is forgotten with its end.
  *
  *   GET /v1/room/<32 hex digits>   a WebSocket. The host proves the key of this relay, guests need a room that is open.
+ *                                  With OPEN_ROOMS set, a host without a key can open one too, within narrower limits.
  *   GET /j                         the page an invite leads to, which opens the app
  *
  * A guest sends and gets packets as they are. The host has one connection for all: two bytes in front of each packet
@@ -23,6 +24,17 @@ export const LIMITS = {
   // The host's computer can sleep or change its network for this long
   withoutHostMs: 10 * 60_000,
   ageMs: 24 * 3600_000,
+}
+
+/** For rooms that were opened without the key, so nobody uses up what is there for all in a day */
+export const OPEN_LIMITS = {
+  // An app needs less than one a second, with some more after a jump
+  guestRate: [60, 4],
+  hostRate: [300, 20],
+  ageMs: 12 * 3600_000,
+  // Rooms in a day, of one internet address and of all together
+  ofOne: 30,
+  ofAll: 500,
 }
 
 /** Why a connection ends, the apps know these */
@@ -46,6 +58,13 @@ function isSame(a, b) {
   return difference === 0
 }
 
+/** Whoever has an IPv6 address has all that start the same */
+export function networkOf(address) {
+  if (!address.includes(':')) return address
+  const start = address.split('::')[0].split(':').filter(Boolean)
+  return [...start, '0', '0', '0', '0'].slice(0, 4).join(':')
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname
@@ -58,15 +77,18 @@ export default {
     if ((request.headers.get('Upgrade') || '').toLowerCase() !== 'websocket') return say(400, 'Only for the app')
     const room = match[2]
     const proof = request.headers.get('X-Room-Proof')
+    const isOpen = proof === null && request.headers.get('X-Room-Open') !== null
     let token = ''
-    if (proof !== null) {
+    if (proof !== null || isOpen) {
       // Before anything of the room is touched, so this costs strangers a request and the relay nothing else
-      if (!env.ROOM_KEY || !isSame(proof, await proofOf(env.ROOM_KEY, room))) return say(401, 'Not the key of this relay')
+      const isAllowed = isOpen ? env.OPEN_ROOMS === 'yes' : env.ROOM_KEY && isSame(proof, await proofOf(env.ROOM_KEY, room))
+      if (!isAllowed) return say(401, 'Not the key of this relay')
       token = request.headers.get('X-Room-Token') || ''
       if (!/^[0-9a-f]{32}$/.test(token)) return say(400, 'No token')
     }
     // Nothing else of the request is passed on, only what was checked
     const headers = { Upgrade: 'websocket', 'X-Host-Token': token }
+    if (isOpen) headers['X-Open-By'] = networkOf(request.headers.get('CF-Connecting-IP') || 'unknown')
     return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(new Request('https://room/', { headers }))
   },
 }
@@ -90,12 +112,44 @@ class Allowance {
 }
 
 /**
+ * Counts the rooms that are opened without the key, there is only one of it. It keeps no addresses: only what comes out
+ * when they are mixed with a number that is another one each day, and all of it is deleted when the day is over.
+ */
+export class Door {
+  constructor(state) {
+    this.state = state
+  }
+
+  async fetch(request) {
+    const { storage } = this.state
+    const day = Math.floor(Date.now() / 86400_000)
+    if ((await storage.get('day')) !== day) {
+      await storage.deleteAll()
+      await storage.put({ day, all: 0, mix: crypto.randomUUID() })
+      await storage.setAlarm((day + 1) * 86400_000)
+    }
+    const text = new TextEncoder().encode((await storage.get('mix')) + ' ' + request.headers.get('X-Open-By'))
+    const who = 'by ' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', text)).slice(0, 12), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    const all = (await storage.get('all')) || 0
+    const own = (await storage.get(who)) || 0
+    if (all >= OPEN_LIMITS.ofAll || own >= OPEN_LIMITS.ofOne) return say(429, 'Enough rooms for today')
+    await storage.put({ all: all + 1, [who]: own + 1 })
+    return say(200, 'Come in')
+  }
+
+  async alarm() {
+    await this.state.storage.deleteAll()
+  }
+}
+
+/**
  * One room. Cloudflare takes it out of memory while nobody says anything and makes a new one for the next message, so
  * all that has to last is with the connections themselves or in the storage.
  */
 export class Room {
-  constructor(state) {
+  constructor(state, env) {
     this.state = state
+    this.env = env
     this.allowances = new Map()
   }
 
@@ -112,14 +166,22 @@ export class Room {
   async fetch(request) {
     if (!this.allows('join', LIMITS.joinRate)) return say(503, 'Too many at once')
     const token = request.headers.get('X-Host-Token')
-    const known = await this.state.storage.get('token')
+    const openBy = request.headers.get('X-Open-By')
+    let known = await this.state.storage.get('token')
+    if (token && !known && openBy) {
+      const door = this.env.DOOR.get(this.env.DOOR.idFromName('door'))
+      const answer = await door.fetch(new Request('https://door/', { headers: { 'X-Open-By': openBy } }))
+      if (answer.status !== 200) return say(429, 'Enough rooms for today')
+      // Somebody else can have been faster meanwhile
+      known = await this.state.storage.get('token')
+    }
     let id = 0
     if (token) {
       // Somebody else with the key of the relay cannot take over a room
       if (known && !isSame(known, token)) return say(403, 'Someone else is the host')
-      if (!known) await this.state.storage.put({ token, openedAt: Date.now() })
+      if (!known) await this.state.storage.put({ token, openedAt: Date.now(), isOpen: !!openBy })
       for (const old of this.open('host')) old.close(CLOSE.replaced, 'The host is here again')
-      await this.state.storage.setAlarm(((await this.state.storage.get('openedAt')) || Date.now()) + LIMITS.ageMs)
+      await this.state.storage.setAlarm(((await this.state.storage.get('openedAt')) || Date.now()) + (await this.ageMs()))
     } else {
       // Nothing is written for a room that is not there, however many are asked for
       if (!known) return say(404, 'No such room')
@@ -131,14 +193,15 @@ export class Room {
     }
     const { 0: outside, 1: inside } = new WebSocketPair()
     this.state.acceptWebSocket(inside, [token ? 'host' : 'guest'])
-    inside.serializeAttachment({ id })
+    inside.serializeAttachment({ id, isOpen: !!(await this.state.storage.get('isOpen')) })
     return new Response(null, { status: 101, webSocket: outside })
   }
 
   async webSocketMessage(socket, message) {
-    const { id } = socket.deserializeAttachment()
+    const { id, isOpen } = socket.deserializeAttachment()
     const isHost = id === 0
-    if (!this.allows(socket, isHost ? LIMITS.hostRate : LIMITS.guestRate)) return socket.close(CLOSE.tooMuch, 'Too many messages')
+    const { hostRate, guestRate } = isOpen ? OPEN_LIMITS : LIMITS
+    if (!this.allows(socket, isHost ? hostRate : guestRate)) return socket.close(CLOSE.tooMuch, 'Too many messages')
     if (typeof message === 'string') {
       if (isHost && message === 'end') await this.end()
       return
@@ -180,10 +243,15 @@ export class Room {
     if (await this.state.storage.get('token')) await this.state.storage.setAlarm(Date.now() + LIMITS.withoutHostMs)
   }
 
-  /** The host did not come back, or the room is a day old. An app that is still there opens it again by itself. */
+  async ageMs() {
+    return (await this.state.storage.get('isOpen')) ? OPEN_LIMITS.ageMs : LIMITS.ageMs
+  }
+
+  /** The host did not come back, or the room is too old. An app that is still there opens it again by itself. */
   async alarm() {
+    const ageMs = await this.ageMs()
     const age = Date.now() - ((await this.state.storage.get('openedAt')) || 0)
-    if (this.open('host').length && age < LIMITS.ageMs) await this.state.storage.setAlarm(Date.now() + LIMITS.ageMs - age)
+    if (this.open('host').length && age < ageMs) await this.state.storage.setAlarm(Date.now() + ageMs - age)
     else await this.end()
   }
 

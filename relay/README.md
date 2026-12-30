@@ -2,7 +2,8 @@
 
 CloudStream can keep the films of several people in step while each of them plays from their own source. At home the apps
 talk to each other directly. For friends in other places they need something in between that both can reach: this small
-program, on your own free Cloudflare account. Without one, watching together works on the home network only.
+program on a free Cloudflare account. CloudStream has one built in, so nobody has to set anything up. This is for whoever
+wants a relay of their own.
 
 It is one file, `src/worker.js`, without any dependencies.
 
@@ -30,17 +31,25 @@ should be able to open rooms on your account. To take it back, run
 
 To update the relay, run `./setup.sh` again or repeat step 3. To remove it, `npx wrangler delete`.
 
+## For everybody or only with the key
+
+A relay opens rooms for those who have its key. `./setup.sh --open` lets everybody open rooms without one, like the relay
+that is built into the app (`--closed` ends that, by hand it is `npx wrangler deploy --var OPEN_ROOMS:yes`). Rooms without
+the key have narrower limits: 30 a day from one internet address and 500 a day in all, 4 messages a second from each guest,
+and half a day until they end.
+
 ## What it can see
 
 Everything the apps say to each other is encrypted with keys that come from the code in the invite, which never reaches
 the relay: in the link it is behind the `#`, a part that browsers and apps keep to themselves. The relay sees a random
 number for the room, when and how much is sent, and the internet addresses that connect. It does not see titles, names or
-codes. It writes no logs, and all it keeps of a room are a random token and the time it was opened, until the room ends.
+codes. It writes no logs, and all it keeps of a room are a random token and the time it was opened, until the room ends. To
+count the rooms that are opened without the key it keeps a scrambled form of the addresses that did, until the end of the day.
 Cloudflare, who runs the computers, sees the same and counts how much is used.
 
 ## What it is protected against
 
-- Rooms are only opened by an app that proves the key. Someone without it can join no room but the one they have an invite
+- Rooms are only opened by an app that proves the key, unless the relay is for everybody. Someone without it can join no room but the one they have an invite
   for, and cannot use the relay for anything else.
 - A room has at most 10 connections, 8 KB for each message and 20 messages a second from each guest. It ends when the
   host closes it, ten minutes after the host is gone, or after a day.
@@ -48,13 +57,13 @@ Cloudflare, who runs the computers, sees the same and counts how much is used.
   question counts towards what is free in a day. If somebody does that on purpose, the relay stops until the next day
   (midnight UTC). Nothing is charged on the free plan. It helps to deploy it again under another `name` in `wrangler.toml`.
 - **Never put the key into an app that others can download.** Whoever has the app can read the key out of it, however it is
-  hidden, and then open rooms on your account. That is why the app has an empty setting instead of a built in relay.
+  hidden, and then open rooms on your account without any of the narrower limits. A relay for everybody needs no key.
 
 ## What is free
 
 When this was written the free plan had 100,000 requests a day, where 20 messages of a WebSocket count as one request, and
-13,000 GB-seconds a day for the rooms. An hour with four people takes about 550 requests and 450 GB-seconds, so the rooms
-run out first, after about 28 hours of watching in a day. Please check the current numbers on
+13,000 GB-seconds a day for the rooms. An hour with four people takes about 300 requests and at most 450 GB-seconds, so
+there is enough for at least 28 hours of watching in a day. Please check the current numbers on
 [Cloudflare's page](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 ## Trying it without Cloudflare

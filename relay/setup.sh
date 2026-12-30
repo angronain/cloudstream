@@ -1,6 +1,7 @@
 #!/bin/bash
 # Puts the relay online on your own free Cloudflare account, makes its key and copies the address for CloudStream's
-# settings. Run it again to update the relay, or with --new-key to take the old key back.
+# settings. Run it again to update the relay, or with --new-key to take the old key back. With --open anybody can open rooms
+# on it without the key, within limits, and with --closed nobody can anymore. It stays as it was without either.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -32,15 +33,27 @@ case "$answer" in
         ;;
 esac
 
+has_new_key=
+for option in "$@"; do
+    case "$option" in
+        --new-key) has_new_key=1 ;;
+        --open) touch "$XDG_CONFIG_HOME/open" ;;
+        --closed) rm -f "$XDG_CONFIG_HOME/open" ;;
+        *) echo "Unknown option $option"; exit 1 ;;
+    esac
+done
+is_open=no
+[ ! -e "$XDG_CONFIG_HOME/open" ] || is_open=yes
+
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-wrangler deploy | tee "$log"
+wrangler deploy --var "OPEN_ROOMS:$is_open" | tee "$log"
 address=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' "$log" | head -1)
 [ -n "$address" ] || { echo "It is online, but its address was not found above."; exit 1; }
 
 # Kept here as well, so an update does not need a new one. Cloudflare shows it to nobody again.
 file="$XDG_CONFIG_HOME/address"
-if [ "${1:-}" = "--new-key" ] || [ ! -s "$file" ] || [ "$(cut -d'#' -f1 "$file")" != "$address/" ]; then
+if [ -n "$has_new_key" ] || [ ! -s "$file" ] || [ "$(cut -d'#' -f1 "$file")" != "$address/" ]; then
     key=$(openssl rand -hex 20)
     printf '%s' "$key" | wrangler secret put ROOM_KEY >/dev/null
     (umask 077 && printf '%s/#%s' "$address" "$key" > "$file")
@@ -48,6 +61,7 @@ fi
 
 echo
 echo "The relay is online at $address"
+[ $is_open = no ] || echo "Anybody can open rooms on it, within limits."
 for copy in pbcopy wl-copy "xclip -selection clipboard"; do
     if command -v "${copy%% *}" >/dev/null; then
         $copy < "$file"

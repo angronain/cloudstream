@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import worker, { Room } from '../src/worker.js'
+import worker, { Door, Room } from '../src/worker.js'
 
 const events = (socket) => (socket.server ? socket.room : null)
 
@@ -93,8 +93,9 @@ class RoomState {
   alarmAt = null
   instance = null
 
-  constructor(forgets) {
+  constructor(forgets, make) {
     this.forgets = forgets
+    this.make = make
     const { values } = this
     this.storage = {
       get: async (key) => structuredClone(values.get(key)),
@@ -126,7 +127,7 @@ class RoomState {
   /** One after another, like in a Durable Object */
   run(block) {
     const result = this.queue.then(() => {
-      if (!this.instance || this.forgets) this.instance = new Room(this)
+      if (!this.instance || this.forgets) this.instance = this.make(this)
       return block(this.instance)
     })
     this.queue = result.catch(() => {})
@@ -134,22 +135,24 @@ class RoomState {
   }
 }
 
-export function relay({ key = 'the key', forgets = true } = {}) {
+export function relay({ key = 'the key', forgets = true, isOpen = false } = {}) {
   installCloudflare()
   const rooms = new Map()
-  const env = {
-    ROOM_KEY: key,
-    ROOMS: {
-      idFromName: (name) => name,
-      get: (name) => ({
-        fetch: (request) => {
-          if (!rooms.has(name)) rooms.set(name, new RoomState(forgets))
-          return rooms.get(name).run((room) => room.fetch(request))
-        },
-      }),
-    },
-  }
-  return { env, rooms, fetch: (path, headers = {}) => worker.fetch(new Request('https://relay.test' + path, { headers }), env) }
+  const doors = new Map()
+  const env = { ROOM_KEY: key }
+  if (isOpen) env.OPEN_ROOMS = 'yes'
+  const namespace = (all, make) => ({
+    idFromName: (name) => name,
+    get: (name) => ({
+      fetch: (request) => {
+        if (!all.has(name)) all.set(name, new RoomState(forgets, make))
+        return all.get(name).run((instance) => instance.fetch(request))
+      },
+    }),
+  })
+  env.ROOMS = namespace(rooms, (state) => new Room(state, env))
+  env.DOOR = namespace(doors, (state) => new Door(state))
+  return { env, rooms, doors, fetch: (path, headers = {}) => worker.fetch(new Request('https://relay.test' + path, { headers }), env) }
 }
 
 /** Real WebSockets (RFC 6455) in front of it, only as much as an app needs */
@@ -208,7 +211,7 @@ export function serve(here, port = 0) {
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  const { port } = await serve(relay({ key: process.env.ROOM_KEY || 'the key' }), Number(process.env.PORT || 0))
+  const { port } = await serve(relay({ key: process.env.ROOM_KEY || 'the key', isOpen: process.env.OPEN_ROOMS === 'yes' }), Number(process.env.PORT || 0))
   console.log(port)
   // Ends with whoever started it
   process.stdin.on('end', () => process.exit()).resume()
