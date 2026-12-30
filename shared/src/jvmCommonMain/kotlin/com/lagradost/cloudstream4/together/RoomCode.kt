@@ -33,8 +33,8 @@ object RoomCode {
 data class HomePlace(val host: String, val port: Int)
 
 /**
- * The address of a relay, a small program of the user's own on Cloudflare, see the folder relay. Its [key] lets a room be
- * opened there and is only for those who host, it is never part of an invite.
+ * The address of a relay, a small program on Cloudflare, see the folder relay. Its [key] lets a room be opened there and is
+ * only for those who host, it is never part of an invite. The one that is [BUILT_IN] is for everybody and needs none.
  */
 data class RelayAddress(val url: String, val key: String = "") {
     // Neither ends up in a log by accident
@@ -46,6 +46,16 @@ data class RelayAddress(val url: String, val key: String = "") {
     fun text() = if (key.isEmpty()) url else "$url/#$key"
 
     companion object {
+        /** For who has none of their own. It lets everybody open rooms, but only so many a day. */
+        val BUILT_IN = RelayAddress("https://together.angronaingames.workers.dev")
+        /** Written in place of an address by somebody who only wants the home network */
+        const val OFF = "off"
+
+        fun isOff(setting: String) = setting.trim().equals(OFF, ignoreCase = true)
+
+        /** What the [setting] of a person means, null for only the home network */
+        fun chosen(setting: String): RelayAddress? = if (isOff(setting)) null else if (setting.isBlank()) BUILT_IN else read(setting)
+
         /** "https://name.workers.dev/#key", null if it is none. [allowPlain] is for a relay on this computer, in tests. */
         fun read(text: String, allowPlain: Boolean = false): RelayAddress? {
             val trimmed = text.trim().let { if ("://" in it) it else "https://$it" }

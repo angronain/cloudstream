@@ -43,11 +43,11 @@ class RoomLinksTest {
     }
 
     /** The relay as it would run at Cloudflare, with a stand-in for what is around it. Left out where there is no Node. */
-    private fun startRelay(port: Int = 0): RelayAddress {
+    private fun startRelay(port: Int = 0, isOpen: Boolean = false): RelayAddress {
         val script = File("../relay/test/local.js").canonicalFile
         val node = (System.getenv("PATH").orEmpty().split(File.pathSeparator) + "/opt/homebrew/bin" + "/usr/local/bin").map { File(it, "node") }.firstOrNull { it.canExecute() }
         assumeTrue("Needs Node", node != null && script.exists())
-        val process = ProcessBuilder(node!!.path, script.path).apply { environment() += mapOf("PORT" to "$port", "ROOM_KEY" to "the-key") }.redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val process = ProcessBuilder(node!!.path, script.path).apply { environment() += mapOf("PORT" to "$port", "ROOM_KEY" to "the-key", "OPEN_ROOMS" to if (isOpen) "yes" else "no") }.redirectError(ProcessBuilder.Redirect.INHERIT).start()
         relay = process
         val chosen = process.inputReader().readLine().toInt()
         return assertNotNull(RelayAddress.read("http://127.0.0.1:$chosen/#the-key", allowPlain = true))
@@ -238,6 +238,28 @@ class RoomLinksTest {
         assertEquals("ABC0E12145", Invite.read(" abcoe-12i45 ")!!.code)
         assertEquals("https://own.example", Invite.read("ABCDE12345", relay = "https://own.example")!!.relay)
         assertNull(Invite.read(invite.copy(relay = "http://example.com").link()))
+    }
+
+    @Test
+    fun `nobody needs a key for a relay that is for everybody`() {
+        val relay = startRelay(isOpen = true).copy(key = "")
+        val host = host(relay)
+        waitFor("the relay") { host.relayTrouble == null }
+        // Only over the relay, and with nothing but the code
+        val guest = join(assertNotNull(Invite.read(host.invite!!.code, relay.url, allowPlain = true)), DatagramSocket().use { it.localPort })
+        waitFor("joining") { guest.guest.hasJoined }
+        assertEquals(false, guest.guest.isDirect)
+        this.relay?.destroy()
+        val closed = host(startRelay().copy(key = ""))
+        waitFor("the refusal") { closed.relayTrouble == LinkTrouble.WrongKey }
+    }
+
+    @Test
+    fun `what the setting of the relay means`() {
+        assertEquals(RelayAddress.BUILT_IN, RelayAddress.chosen(" "))
+        assertEquals(RelayAddress.BUILT_IN, RelayAddress.read(RelayAddress.BUILT_IN.text()))
+        assertNull(RelayAddress.chosen(" Off"))
+        assertEquals(RelayAddress("https://a.example", "k"), RelayAddress.chosen("a.example/#k"))
     }
 
     @Test

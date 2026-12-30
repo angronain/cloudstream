@@ -134,7 +134,8 @@ internal object Together {
     private var watching: Job? = null
     private var notices = 0
 
-    val relay: RelayAddress? get() = RelayAddress.read(AppData.settings.value.togetherRelay)
+    /** Null for only the home network, and for tests */
+    val relay: RelayAddress? get() = if (testPort != null) null else RelayAddress.chosen(AppData.settings.value.togetherRelay)
     private val name get() = AppData.settings.value.togetherName.ifBlank { tr("Somebody") }
 
     private val _clickedLinks = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)

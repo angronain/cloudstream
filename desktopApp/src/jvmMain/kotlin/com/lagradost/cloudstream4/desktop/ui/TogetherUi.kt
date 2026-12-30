@@ -162,7 +162,7 @@ private fun StartOrJoin() {
         TextButton(onClick = { Together.dialog = TogetherDialog.Plan(null) }) { Text(tr("Plan an evening")) }
         if (Together.isBusy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
     }
-    if (Together.relay == null) TogetherHint(tr("Without a relay this only works on your home network. Settings, Watching together, tells how to get one for friends elsewhere."))
+    if (Together.relay == null) TogetherHint(tr("This only works on your home network, as the relay is off in Settings."))
     HorizontalDivider()
     OutlinedTextField(
         text, { text = it; isWrong = false }, label = { Text(tr("Invite link or code")) }, singleLine = true, isError = isWrong,
@@ -285,7 +285,7 @@ internal fun RoomPanel(view: RoomView, isFollowing: Boolean = false) {
             }
             TogetherHint(
                 if (view.hasRelay) tr("Send the invite to your friends. On the same relay or at home the code is enough.")
-                else tr("Works on your home network only, there the code is enough. For friends elsewhere set up a relay in Settings."),
+                else tr("Works on your home network only, as the relay is off in Settings. The code is enough there."),
             )
         }
     }
@@ -481,23 +481,25 @@ private fun Bubble(text: String, size: TextUnit) = Text(
 internal fun TogetherSettings() {
     val settings by AppData.settings.collectAsState()
     var address by remember { mutableStateOf(settings.togetherRelay) }
+    val isOff = RelayAddress.isOff(address)
     val read = RelayAddress.read(address)
-    TogetherHint(tr("Friends in other places need a relay in between: a small program on your own free Cloudflare account, which cannot read anything. The folder relay of CloudStream's source code has it and tells how to set it up. Without one, watching together works on your home network."))
+    TogetherHint(tr("Friends in other places are reached over CloudStream's relay. It cannot read anything, but it sees the internet addresses that connect. You can enter the address of your own instead, the folder relay of the source code tells how to set one up. Write off to only watch together on your home network."))
     NameField()
     OutlinedTextField(
         address, { value ->
             address = value.take(300)
-            // Half an address is not kept, an empty one turns it off
-            if (address.isBlank()) AppData.updateSettings { it.copy(togetherRelay = "") }
+            // Half an address is not kept, an empty one stands for the app's own relay
+            if (address.isBlank() || RelayAddress.isOff(address)) AppData.updateSettings { it.copy(togetherRelay = address.trim().lowercase()) }
             else RelayAddress.read(address)?.let { relay -> AppData.updateSettings { it.copy(togetherRelay = relay.text()) } }
         },
         label = { Text(tr("Address of your relay")) }, placeholder = { Text("https://together.name.workers.dev/#key") }, singleLine = true,
-        isError = address.isNotBlank() && read == null, modifier = Modifier.fillMaxWidth(),
+        isError = address.isNotBlank() && !isOff && read == null, modifier = Modifier.fillMaxWidth(),
     )
     when {
         address.isBlank() -> Unit
+        isOff -> TogetherHint(tr("Only your home network"))
         read == null -> TogetherHint(tr("This is no address of a relay"), isError = true)
-        read.key.isEmpty() -> TogetherHint(tr("The key after the # is missing. You can join rooms on this relay, but not open one."), isError = true)
+        read.key.isEmpty() -> TogetherHint(tr("There is no key after the #, so you can only open rooms there if the relay is for everybody."), isError = true)
         else -> TogetherHint(tr("Your invites have the address, but not the key."))
     }
 }

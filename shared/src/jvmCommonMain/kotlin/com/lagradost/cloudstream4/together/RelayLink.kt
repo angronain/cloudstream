@@ -47,8 +47,9 @@ class RelayLink private constructor(
         next = null
         val request = Request.Builder().url("${relay.url}/v$VERSION/room/$room")
         if (hostToken != null) {
+            if (relay.key.isEmpty()) request.header("X-Room-Open", "1")
             // Proves to know the key without telling it
-            request.header("X-Room-Proof", RoomCrypto.hex(RoomCrypto.hmac(relay.key.toByteArray(), "open $room".toByteArray())))
+            else request.header("X-Room-Proof", RoomCrypto.hex(RoomCrypto.hmac(relay.key.toByteArray(), "open $room".toByteArray())))
             request.header("X-Room-Token", hostToken)
         }
         peers = LinkedHashMap()
@@ -110,7 +111,7 @@ class RelayLink private constructor(
                 404 -> LinkTrouble.NoRoom
                 409 -> LinkTrouble.Full
                 426 -> LinkTrouble.OtherVersion
-                // Cloudflare itself, the relay's own limits have another number
+                // Cloudflare itself, or the relay as there were enough rooms today
                 429 -> LinkTrouble.OverQuota
                 else -> LinkTrouble.Unreachable
             },

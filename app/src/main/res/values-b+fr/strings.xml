@@ -866,7 +866,7 @@
     <string name="together_paste_wrong">Il n’y a pas d’invitation complète dans le presse-papiers. Copiez le lien entier.</string>
     <string name="together_code_wrong">Cette invitation est incomplète. Copiez le lien entier, ou tapez les dix lettres et chiffres.</string>
     <string name="together_join">Rejoindre</string>
-    <string name="together_no_relay">Sans relais, cela ne marche que sur votre réseau domestique. Paramètres, Regarder ensemble, explique comment en obtenir un pour des amis ailleurs.</string>
+    <string name="together_no_relay">Cela ne marche que sur votre réseau domestique, car le relais est désactivé dans les Paramètres.</string>
     <string name="together_invited">Vous êtes invité à regarder quelque chose ensemble. Les autres voient votre nom, ce que fait votre lecteur et où il en est dans la vidéo.</string>
     <string name="together_invited_relay_format">Cela passe par %s, chiffré pour que seul le salon puisse le lire.</string>
     <string name="together_invited_leaves">Vous quitterez le salon où vous êtes.</string>
@@ -887,7 +887,7 @@
     <string name="together_share">Envoyer l’invitation</string>
     <string name="together_copy">Copier l’invitation</string>
     <string name="together_invite_relay">Envoyez l’invitation à vos amis. Avec le même relais ou à la maison, le code suffit.</string>
-    <string name="together_invite_home">Ne marche que sur votre réseau domestique, où le code suffit. Pour des amis ailleurs, ajoutez un relais dans les Paramètres.</string>
+    <string name="together_invite_home">Ne marche que sur votre réseau domestique, car le relais est désactivé dans les Paramètres. Le code y suffit.</string>
     <string name="together_close">Fermer le salon</string>
     <string name="together_leave">Quitter le salon</string>
     <string name="together_elsewhere">Votre lecteur n’est pas là où est le salon.</string>
@@ -936,7 +936,7 @@
     <string name="together_plan_minutes">Heure, en minutes</string>
     <string name="together_plan_title_format">Dire dans l’invitation que vous regarderez %s</string>
     <string name="together_plan_do">Planifier</string>
-    <string name="together_plan_home">Ne marche que sur votre réseau domestique. Pour des amis ailleurs, ajoutez un relais dans les Paramètres avant de planifier.</string>
+    <string name="together_plan_home">Cela ne marche que sur votre réseau domestique, car le relais est désactivé dans les Paramètres.</string>
     <string name="together_plan_full_format">Il y a déjà %d soirées. Annulez-en une d’abord.</string>
     <string name="together_plan_own">Planifiée par vous</string>
     <string name="together_plan_invited">Vous êtes invité</string>
@@ -970,10 +970,11 @@
     <string name="together_news_asks_format">%s ne le trouve pas. Voir Regarder ensemble.</string>
     <string name="together_news_told_format">%s vous a dit quelle extension l’a</string>
     <string name="together_relay">Adresse de votre relais</string>
-    <string name="together_relay_none">Aucun, seulement votre réseau domestique</string>
-    <string name="together_relay_info">Pour des amis ailleurs, il faut un relais entre vous : un petit programme sur votre propre compte Cloudflare gratuit, qui ne peut rien lire. Le dossier relay du code source de CloudStream le contient et explique son installation. Sans relais, regarder ensemble marche sur votre réseau domestique.</string>
+    <string name="together_relay_none">Seulement votre réseau domestique</string>
+    <string name="together_relay_built_in">Celui de CloudStream</string>
+    <string name="together_relay_info">Vos amis ailleurs sont joints par le relais de CloudStream. Il ne peut rien lire, mais il voit les adresses internet qui s’y connectent. Vous pouvez saisir l’adresse du vôtre à la place, le dossier relay du code source explique son installation. Écrivez off pour ne regarder ensemble que sur votre réseau domestique.</string>
     <string name="together_relay_wrong">Ce n’est pas l’adresse d’un relais</string>
-    <string name="together_relay_no_key">La clé après le # manque. Vous pouvez rejoindre des salons sur ce relais, mais pas en ouvrir.</string>
+    <string name="together_relay_no_key">Il n’y a pas de clé après le #, vous ne pouvez donc y ouvrir des salons que si le relais est ouvert à tous.</string>
     <string name="together_relay_key">Vos invitations contiennent l’adresse, mais pas la clé.</string>
     <string name="suggested_for_you">Recommandé pour vous</string>
     <string name="suggested_because_format">Proche de %s</string>

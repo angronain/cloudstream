@@ -929,7 +929,7 @@
     <string name="together_paste_wrong">There is no complete invite in the clipboard. Copy the whole link.</string>
     <string name="together_code_wrong">This is no complete invite. Copy the whole link, or type the ten letters and digits.</string>
     <string name="together_join">Join</string>
-    <string name="together_no_relay">Without a relay this only works on your home network. Settings, Watch together, tells how to get one for friends elsewhere.</string>
+    <string name="together_no_relay">This only works on your home network, as the relay is off in Settings.</string>
     <string name="together_invited">You are invited to watch something together. The others see your name, what your player does and where in the video it is.</string>
     <string name="together_invited_relay_format">It goes over %s, encrypted so that only the room can read it.</string>
     <string name="together_invited_leaves">You leave the room you are in now.</string>
@@ -950,7 +950,7 @@
     <string name="together_share">Send the invite</string>
     <string name="together_copy">Copy invite</string>
     <string name="together_invite_relay">Send the invite to your friends. On the same relay or at home the code is enough.</string>
-    <string name="together_invite_home">Works on your home network only, there the code is enough. For friends elsewhere set up a relay in Settings.</string>
+    <string name="together_invite_home">Works on your home network only, as the relay is off in Settings. The code is enough there.</string>
     <string name="together_close">Close the room</string>
     <string name="together_leave">Leave the room</string>
     <string name="together_elsewhere">Your player is not where the room is.</string>
@@ -999,7 +999,7 @@
     <string name="together_plan_minutes">Time, in minutes</string>
     <string name="together_plan_title_format">Say in the invite that you will watch %s</string>
     <string name="together_plan_do">Plan it</string>
-    <string name="together_plan_home">Works on your home network only. For friends elsewhere set up a relay in Settings before you plan.</string>
+    <string name="together_plan_home">This only works on your home network, as the relay is off in Settings.</string>
     <string name="together_plan_full_format">There are %d evenings already. Cancel one first.</string>
     <string name="together_plan_own">Planned by you</string>
     <string name="together_plan_invited">You are invited</string>
@@ -1033,10 +1033,11 @@
     <string name="together_news_asks_format">%s does not find it. Watch together has more.</string>
     <string name="together_news_told_format">%s told you which extension has it</string>
     <string name="together_relay">Address of your relay</string>
-    <string name="together_relay_none">None, only your home network</string>
-    <string name="together_relay_info">Friends in other places need a relay in between: a small program on your own free Cloudflare account, which cannot read anything. The folder relay of CloudStream\'s source code has it and tells how to set it up. Without one, watching together works on your home network.</string>
+    <string name="together_relay_none">Only your home network</string>
+    <string name="together_relay_built_in">The one of CloudStream</string>
+    <string name="together_relay_info">Friends in other places are reached over CloudStream\'s relay. It cannot read anything, but it sees the internet addresses that connect. You can enter the address of your own instead, the folder relay of the source code tells how to set one up. Write off to only watch together on your home network.</string>
     <string name="together_relay_wrong">This is no address of a relay</string>
-    <string name="together_relay_no_key">The key after the # is missing. You can join rooms on this relay, but not open one.</string>
+    <string name="together_relay_no_key">There is no key after the #, so you can only open rooms there if the relay is for everybody.</string>
     <string name="together_relay_key">Your invites have the address, but not the key.</string>
     <string name="suggested_for_you">Recommended for you</string>
     <string name="suggested_because_format">Because of %s</string>

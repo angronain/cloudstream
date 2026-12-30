@@ -79,7 +79,7 @@ internal fun PlanEvening(title: RoomTitle?, close: () -> Unit) {
             }
         }
     }
-    if (Together.relay == null) TogetherHint(tr("Works on your home network only. For friends elsewhere set up a relay in Settings before you plan."))
+    if (Together.relay == null) TogetherHint(tr("This only works on your home network, as the relay is off in Settings."))
     if (isWrong) TogetherHint(tr("There are {0} evenings already. Cancel one first.", EveningBook.MAX), isError = true)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Button(onClick = {

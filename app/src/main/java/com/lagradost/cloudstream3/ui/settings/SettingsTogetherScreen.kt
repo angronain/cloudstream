@@ -12,6 +12,7 @@ import com.lagradost.cloudstream3.R
 import com.lagradost.cloudstream3.together.TextDialog
 import com.lagradost.cloudstream3.together.TogetherHost
 import com.lagradost.cloudstream3.together.TogetherSettings
+import com.lagradost.cloudstream4.together.RelayAddress
 import com.mihon.presentation.settings.Preference
 import com.mihon.presentation.settings.SearchableSettings
 import kotlinx.collections.immutable.persistentListOf
@@ -34,7 +35,7 @@ object SettingsTogetherScreen : SearchableSettings {
         }
         // Only whoever types it sees the key, the page itself shows where the relay is
         if (isAddressing) TextDialog(
-            stringResource(R.string.together_relay), relay?.text().orEmpty(), { isAddressing = false }, stringResource(R.string.together_relay_wrong), TogetherSettings::setRelay,
+            stringResource(R.string.together_relay), TogetherSettings.typedRelay(), { isAddressing = false }, stringResource(R.string.together_relay_wrong), TogetherSettings::setRelay,
         )
 
         val address = relay
@@ -58,6 +59,7 @@ object SettingsTogetherScreen : SearchableSettings {
                         title = stringResource(R.string.together_relay),
                         subtitle = when {
                             address == null -> stringResource(R.string.together_relay_none)
+                            address == RelayAddress.BUILT_IN -> stringResource(R.string.together_relay_built_in)
                             address.key.isEmpty() -> address.name + "\n" + stringResource(R.string.together_relay_no_key)
                             else -> address.name + "\n" + stringResource(R.string.together_relay_key)
                         },
