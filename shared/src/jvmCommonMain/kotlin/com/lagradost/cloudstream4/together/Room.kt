@@ -70,7 +70,7 @@ abstract class Room internal constructor(name: String, protected val now: () -> 
     protected companion object {
         /** Everything is said again this often, sooner when something changed */
         const val DIRECT_EVERY_MS = 1_000L
-        const val RELAY_EVERY_MS = 4_000L
+        const val RELAY_EVERY_MS = 2_000L
         /** While the video stands and nobody does anything, the free use of a relay is not endless */
         const val RESTING_EVERY_MS = 5_000L
         /** What was asked for is said again after this long without an answer */

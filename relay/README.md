@@ -62,8 +62,8 @@ Cloudflare, who runs the computers, sees the same and counts how much is used.
 ## What is free
 
 When this was written the free plan had 100,000 requests a day, where 20 messages of a WebSocket count as one request, and
-13,000 GB-seconds a day for the rooms. An hour with four people takes about 300 requests and at most 450 GB-seconds, so
-there is enough for at least 28 hours of watching in a day. Please check the current numbers on
+13,000 GB-seconds a day for the rooms. An hour with four people takes about 550 requests and at most 450 GB-seconds, so
+there is enough for about 28 hours of watching in a day. Please check the current numbers on
 [Cloudflare's page](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 ## Trying it without Cloudflare

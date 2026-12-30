@@ -18,7 +18,9 @@ wrangler() {
     else npx wrangler "$@"; fi
 }
 
-if ! wrangler whoami 2>/dev/null | grep -q "Account ID"; then
+# Read to its end first: a grep that is done early would end wrangler with an error, which counts as signed out
+who=$(wrangler whoami 2>/dev/null || true)
+if [[ "$who" != *"Account ID"* ]]; then
     echo "Your browser opens now. Check there that it shows the account the relay is meant for."
     wrangler login --scopes account:read user:read workers:write workers_scripts:write
 fi
