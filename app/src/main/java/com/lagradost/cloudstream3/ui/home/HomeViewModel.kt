@@ -340,7 +340,13 @@ class HomeViewModel : ViewModel() {
         }
     }
 
+    /** Counts how often the page was loaded from a source. Everything on it is different then. */
+    @Volatile
+    var loads = 0
+        private set
+
     private fun load(api: MainAPI): Job = ioSafe {
+        loads++
         repo = //if (api != null) {
             APIRepository(api)
         //} else {

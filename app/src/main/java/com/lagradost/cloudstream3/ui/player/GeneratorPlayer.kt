@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -30,6 +31,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import androidx.core.text.buildSpannedString
+import androidx.core.text.inSpans
 import androidx.core.text.toSpanned
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -87,6 +90,7 @@ import com.lagradost.cloudstream3.ui.download.DownloadButtonSetup
 import com.lagradost.cloudstream3.ui.player.CS3IPlayer.Companion.preferredAudioTrackLanguage
 import com.lagradost.cloudstream3.ui.player.CustomDecoder.Companion.updateForcedEncoding
 import com.lagradost.cloudstream3.ui.player.PlayerSubtitleHelper.Companion.toSubtitleMimeType
+import com.lagradost.cloudstream3.ui.player.source_priority.ChipDecoding
 import com.lagradost.cloudstream3.ui.player.source_priority.LinkSource
 import com.lagradost.cloudstream3.ui.player.source_priority.ProfileSettings
 import com.lagradost.cloudstream3.ui.player.source_priority.QualityDataHelper
@@ -1037,6 +1041,12 @@ class GeneratorPlayer : FullScreenPlayer() {
             }
         }
 
+    /** [line] below [text], smaller */
+    private fun withSmallLine(text: String, line: String): CharSequence = buildSpannedString {
+        append(text.trimEnd())
+        append("\n")
+        inSpans(RelativeSizeSpan(0.8f)) { append(line) }
+    }
 
     override fun showMirrorsDialogue() {
         onPlayerInteraction()
@@ -1160,12 +1170,15 @@ class GeneratorPlayer : FullScreenPlayer() {
                         sourceIndex = startSource
 
                         val sourcesArrayAdapter =
-                            ArrayAdapter<String>(ctx, R.layout.sort_bottom_single_choice)
+                            ArrayAdapter<CharSequence>(ctx, R.layout.sort_bottom_single_choice)
 
                         sourcesArrayAdapter.addAll(filteredLinks.map { displayLink ->
                             val (link, uri) = displayLink.link
                             val name = link?.name ?: uri?.name ?: "NULL"
-                            "$name ${Qualities.getStringByInt(link?.quality)}"
+                            val text = "$name ${Qualities.getStringByInt(link?.quality)}"
+                            if (ChipDecoding.mayStutter(link)) withSmallLine(
+                                text, ctx.getString(R.string.link_may_stutter)
+                            ) else text
                         })
 
                         providerList.choiceMode = AbsListView.CHOICE_MODE_SINGLE

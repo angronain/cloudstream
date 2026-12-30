@@ -96,6 +96,7 @@ import com.lagradost.cloudstream3.together.PlayerEngine
 import com.lagradost.cloudstream3.ui.player.CustomDecoder.Companion.fixSubtitleAlignment
 import com.lagradost.cloudstream3.ui.player.live.LiveHelper
 import com.lagradost.cloudstream3.ui.player.live.PREFERRED_LIVE_OFFSET
+import com.lagradost.cloudstream3.ui.player.source_priority.ChipDecoding
 import com.lagradost.cloudstream3.ui.settings.Globals.EMULATOR
 import com.lagradost.cloudstream3.ui.settings.Globals.PHONE
 import com.lagradost.cloudstream3.ui.settings.Globals.isLayout
@@ -2340,6 +2341,7 @@ class CS3IPlayer : IPlayer {
             format: Format,
             decoderReuseEvaluation: DecoderReuseEvaluation?
         ) {
+            ChipDecoding.onPlayed(currentLink, format)
             event(TracksChangedEvent())
         }
 

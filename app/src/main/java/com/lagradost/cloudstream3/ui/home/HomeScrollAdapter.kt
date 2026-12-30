@@ -39,10 +39,13 @@ class HomeScrollAdapter(
         when (val binding = holder.view) {
             is HomeScrollViewBinding -> {
                 clearImage(binding.homeScrollPreview)
+                binding.homeScrollPreview.setImageDrawable(null)
             }
 
             is HomeScrollViewTvBinding -> {
                 clearImage(binding.homeScrollPreview)
+                // It fills the screen and takes 8 MB there, too much for a view that waits to be used again
+                binding.homeScrollPreview.setImageDrawable(null)
             }
         }
     }

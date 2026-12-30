@@ -31,6 +31,7 @@ import coil3.request.crossfade
 import coil3.util.DebugLogger
 import com.lagradost.cloudstream3.BuildConfig
 import com.lagradost.cloudstream3.USER_AGENT
+import com.lagradost.cloudstream3.ui.KeptView
 import com.lagradost.cloudstream3.network.buildDefaultClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
@@ -48,7 +49,7 @@ object ImageLoader {
             .memoryCache {
                 // Without strong references a poster is gone as soon as its card leaves the screen, and is
                 // read and decoded again on the way back. A poster on a TV takes about 0.3 MB.
-                MemoryCache.Builder().maxSizeBytes(memoryCacheSize(largestHeapMb(context)))
+                MemoryCache.Builder().maxSizeBytes(memoryLimit(context))
                     .build()
             }
             .diskCache {
@@ -78,12 +79,18 @@ object ImageLoader {
     private fun largestHeapMb(context: PlatformContext): Int =
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.largeMemoryClass ?: 128
 
+    /** How much memory the pictures of the menus may take */
+    internal fun memoryLimit(context: PlatformContext): Long = memoryCacheSize(largestHeapMb(context))
+
     /** 10% of the heap, but never over 32 MB: that is the posters of several screens, and boxes with 1 GB have no more to spare */
     internal fun memoryCacheSize(heapMb: Int): Long =
         (heapMb * 1024L * 1024L / 10).coerceAtMost(32L * 1024 * 1024)
 
     /** Forgets the pictures of the menus, for when a video needs the memory. They are still on the disk. */
     fun releaseMemory(context: Context) {
+        val memory = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memory)
+        KeptView.makeRoom(memory.lowMemory)
         SingletonImageLoader.get(context).memoryCache?.clear()
     }
 
